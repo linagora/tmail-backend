@@ -251,6 +251,79 @@ twp.rabbitmq.management.uri=http://twp-rabbitmq:15672
 
 The same default applies to Twake Space, which reuses it.
 
+### SMTP: verify the sender identity on submission ports
+
+Concerned products: Memory, Distributed and Postgres TMail, and the migration proxy backends, whose `smtpserver.xml` sets `verifyIdentity` to `false` on submission listeners
+
+The shipped `smtpserver.xml` set `verifyIdentity` to `false` on ports 465 and 587. Any authenticated user could then send with the `MAIL FROM` and `From:` of another local user. The shipped files now use `true` on these ports, as upstream James does. The same applies to the adapted backend `smtpserver.xml` shipped for the migration proxy, where the port 25 of the proxy stays relaxed. A user can still send as themselves, their aliases and the users who delegated to them. Other identities are refused with `550 5.7.1`, or `554 5.5.4` for a message without a `From` field.
+
+This does not change already deployed configurations. On each submission listener (typically ports 465 and 587) of your `smtpserver.xml`, set:
+
+```xml
+<verifyIdentity>true</verifyIdentity>
+```
+
+Check beforehand that no client or application sends as an address its account does not own.
+
+### Postgres: reject unknown local recipients at RCPT time
+
+Concerned products: Postgres TMail with its own `smtpserver.xml`
+
+The shipped Postgres `smtpserver.xml` only loaded `CoreCmdHandlerLoader`, so `RCPT TO` an unknown local user was accepted. The mail then reached the `local-address-error` processor, which bounced the full message to the (forgeable) sender, causing backscatter. `TMailValidRcptHandler` is now in the three handler chains of the shipped file, as in the distributed image.
+
+On each listener of your own `smtpserver.xml`, add the `TMailValidRcptHandler` handler declaration, copied from the `smtpserver.xml` of the distributed image, to the handler chain.
+
+### Sub-addressing of team mailbox folders requires TMailSubAdressing
+
+Concerned products: Memory, Distributed and Postgres TMail with a customised `mailetcontainer.xml`
+
+`PUT /domains/{domain}/team-mailboxes/{name}/mailboxes/{folder}/subaddressing` grants the Post right so that `team+folder@domain` lands in that folder. The folder is chosen by the `TMailSubAdressing` mailet, which the former default `mailetcontainer.xml` did not run. Such mails were filed in INBOX. The shipped files now run it before `TmailLocalDelivery`.
+
+In your own `mailetcontainer.xml`, add `TMailSubAdressing` in the `local-delivery` processor, before `TmailLocalDelivery`, as in the shipped file of your application. Without it, sub-addressed mails keep going to the INBOX.
+
+### LDAP: ldaps connections verify the server host name
+
+Concerned products: deployments whose `usersrepository.xml` uses an `ldaps://` LDAP server
+
+The host name of the server certificate is now verified on `ldaps` connections. The new `verifyHostname` option defaults to `true`. A certificate not issued for the host name used in `ldapHost` now makes the connection fail. Either reissue the certificate with the right name, or turn the check off explicitly:
+
+```xml
+<verifyHostname>false</verifyHostname>
+```
+
+`trustAllCerts` and `verifyHostname=false` are reported by a warning at start.
+
+### Blob ids use the full SHA-256 by default
+
+Concerned products: all TMail applications
+
+New blob ids are now built from the full SHA-256. To keep the shorter ids, set the JVM system property `james.blobid.entropy=128`, for instance in `jvm.properties`.
+
+### WebAdmin: cors.origin is required when CORS is enabled
+
+Concerned products: deployments with `cors.enable=true` in `webadmin.properties`
+
+`cors.enable` is now honoured, and preflight requests are answered with fixed allow-lists. `cors.origin` is required when CORS is enabled. Set it to the origin(s) of your web clients:
+
+```properties
+cors.enable=true
+cors.origin=https://admin.example.com
+```
+
+WebAdmin also rejects requests carrying `X-HTTP-Method-Override`, and authentication now applies to every route whatever the `Accept` header. Check that your scripts and proxies do not rely on the header or on unauthenticated access.
+
+### Encrypted mailbox: PGP keys per user are capped
+
+Concerned products: deployments using `Keystore/set`
+
+A user can now hold at most `tmail.keystore.max.keys.per.user` PGP public keys, 10 by default. A new key beyond that is refused by `Keystore/set`, while re-uploading a stored key is still accepted. Existing keys are kept. Raise the property if some users legitimately hold more.
+
+### IMAP: string literals and SETMETADATA values are limited to 8 KiB
+
+Concerned products: all TMail applications with IMAP
+
+A literal read as a string, including a `SETMETADATA` value, is refused with `BAD` above 8 KiB, before being read. Message literals (APPEND) keep their own limits. An annotation size limit configured above 8 KiB is capped to 8 KiB. Check that clients storing large annotations are not impacted.
+
 ## 1.0.23.1
 
 Note: this section is in progress. It will be updated during all the development process until the release.

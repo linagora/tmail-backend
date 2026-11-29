@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 
 - JAMES-4235 Lucene as a search implementation for the Postgres app (the distributed apps refuse it), the default of the Postgres single node sample. The index is stored under `var/store/lucene`, or in the folder set by the `james.lucene.index.folder` JVM property.
 - [ENHANCEMENT] IMAP `LIST` accepts several mailbox patterns (RFC 5258), `APPEND` and `REPLACE` accept the `UTF8` message data of RFC 6855 (Thunderbird with `UTF8=ACCEPT`), and `CONDSTORE` is advertised and enabled by default (it can still be listed in the disabled capabilities).
+- [ENHANCEMENT] `ClamAVScan`: the optional `notScannedProcessor` sends a mail CLAMD could not scan (unreachable, or replying an error such as its size limit) to a processor, for instance to store it in a mail repository. None by default: such a mail keeps flowing, unmarked.
 
 #### Changes
 
@@ -21,6 +22,19 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 - [ENHANCEMENT] Local delivery: when a Sieve `fileinto` targets a folder that can never be created, the mail is delivered to the INBOX instead of failing the delivery.
 - [ENHANCEMENT] IMAP: `PERMANENTFLAGS` lists only the flags the session may change, `BADCHARSET` lists each charset once by its canonical name, `SEARCH RETURN (SAVE)` alone returns no result, `MOVE` is refused in a mailbox selected read-only and sends `COPYUID` in an untagged `OK` before the `EXPUNGE` responses, and `HIGHESTMODSEQ` is never `0`.
 - [ENHANCEMENT] Mailbox names containing control characters are refused.
+- [ENHANCEMENT] Blob ids use the full SHA-256 by default; `james.blobid.entropy=128` keeps the shorter ids.
+- [ENHANCEMENT] LDAP: the server host name of `ldaps` connections is verified (`verifyHostname`, `true` by default, can turn the check off). `trustAllCerts` and `verifyHostname=false` are reported by a warning at start.
+- [ENHANCEMENT] Postgres: TLS is preferred by default, and a CA file can be configured.
+- [ENHANCEMENT] Pulsar: the TLS host name of the broker and admin endpoints is verified (`tls.hostname.verification`, `true` by default), with `tls.trust.certs.file.path` for the trusted certificates.
+- [ENHANCEMENT] Users repository: new SHA family digests are computed on the UTF-8 bytes of the password (algorithm suffixed `-utf8`, such as `SHA-512-utf8`; digests without the suffix still verify), and a password stored with an outdated algorithm is hashed again after a successful login. The sample configurations hash with PBKDF2-SHA512 and an explicit iteration count.
+- [ENHANCEMENT] Sample configurations: `RemoteDelivery` uses opportunistic STARTTLS (without checking the certificate) when the receiving server offers it.
+- [ENHANCEMENT] `POP3BeforeSMTPHandler` is deprecated.
+- [ENHANCEMENT] Rate limiters count sub-addresses and case variants as one address.
+- [ENHANCEMENT] `RemoteDelivery`: `REQUIRETLS` mail leaves only over an actual TLS session, to a server announcing `REQUIRETLS` (STARTTLS is attempted), and bounces otherwise; host names coming from MX records use the default port and are ignored when they are not host names; gateway credentials are used only with a gateway.
+- [ENHANCEMENT] Spring app: STARTTLS is enabled on IMAP with a self-signed keystore generated at first start when none exists, and the JMX password is generated at start (in a file readable by its owner only) when the shipped one is the published template.
+- [ENHANCEMENT] WebAdmin honours `cors.enable` (`cors.origin` is then required) and answers preflights with fixed allow-lists; request bodies are logged in DEBUG only.
+- [ENHANCEMENT] JMAP: result references resolve to at most 10 MiB (`invalidResultReference` beyond), and `Core/echo` bounds the echoed arguments.
+- [ENHANCEMENT] IMAP `LIST` bounds its patterns (1024 characters each, 32 patterns and 8 KiB per list), string literals are at most 8 KiB (including `SETMETADATA` values, refused with `BAD` before being read; an annotation size limit above 8 KiB is capped to it).
 
 #### Fixes
 
@@ -44,12 +58,50 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 - [FIX] IMAP selection: `QRESYNC` `SELECT` reports the flag changes since the known mod-sequence, `UIDNEXT` is above every announced UID, `RECENT` no longer exceeds `EXISTS` after an expunge, `COPYUID` lists the UIDs actually copied, and a selection stops tracking a mailbox once the user loses its `Read` right.
 - [FIX] Cassandra: the first UIDs allocated by `COPY` and `MOVE` in a new mailbox start at 1.
 - [FIX] OpenSearch: an IMAP `TEXT` search also matches the headers, or at least the addresses, subject and `Message-ID` when `opensearch.indexHeaders=false`.
+- [FIX] IMAP: `GETMETADATA` accepts `/private`, `/shared` and partial vendor entries (`DEPTH`) and `""` designates the server annotations; a TAB in a `LIST` pattern list is `BAD` instead of looping forever; `ENABLE` lists only the newly enabled extensions; `LISTRIGHTS` lists the always granted rights first; `GETQUOTA`/`GETQUOTAROOT` answer a single `QUOTA` response per root, also for a root without limits; undefined system flags (`\Bogus`) are refused with `BAD`, and stored keywords that are not atoms are no longer written; `QRESYNC` known sequence and UID sets are paired item by item; INBOX as first level of a name only folds the ASCII case.
+- [FIX] IMAP: `COMPRESS` requires authentication, pipelined requests are bounded, and a `STARTTLS` followed by pipelined data or queued behind a `LOGIN` is refused.
+- [FIX] IMAP framing: literals (spooled to a file or not, several per command, close to 2 GiB) and over-long lines are handled the same whatever the segmentation, lines are no longer scanned quadratically, and a line of `maxLineLength` octets is accepted when its CR and LF arrive apart.
+- [FIX] IMAP: authentication failures are counted atomically and the connection is closed at the third one, and `AUTHENTICATE` handles one response per challenge.
+- [FIX] Mailbox modification sequences: deleting messages (POP3 `DELE`, JMAP destroy and moves) and `MOVE` raise `HIGHESTMODSEQ` (before the expunge is notified), while a flags update changing nothing does not.
+- [FIX] Mailbox: `COPY`/`MOVE` of a single range run entirely under the JVM locker (memory, JPA); a copy by message id is `\Recent` as a range copy and honours `james.mailbox.handleRecent`; `RENAME` creates the missing parents of the target.
+- [FIX] ManageSieve `HAVESPACE` rejects an empty script name as `PUTSCRIPT` does.
+- [FIX] MDN: an `Error` field ending with whitespace is no longer read as an extension field.
+- [FIX] Mailbox export: a failed backup is no longer reported as completed with a truncated archive.
+- [FIX] Quota: a zero limit gives a ratio of 0 (nothing used) or 1 instead of `NaN`/`Infinity`, which made the quota search listener dead-letter its events; `GET /quota/users` supports `offset + limit` above 10000.
+- [FIX] WebAdmin answers `400` instead of `500` for a JSON `null` body, a body with trailing content or duplicated keys, an invalid DLP regex or missing DLP `rules`, an invalid identity `bcc`/`replyTo`, an out of range vacation date, an empty password at user creation, an invalid sender or recipients of `mail-transfer-service`, a mail repository without protocol, a reprocessing into an unknown queue or processor, a mailbox content clearing on an invalid name, a re-indexing with a non positive `messagesPerSecond` or an unknown `mode`, a mapping of a domain to itself, and a vault criterion with an unparsable or missing value or a non-boolean `hasAttachment`.
+- [FIX] WebAdmin: identity routes and `reIndex` of an unknown user answer `404`, a Cassandra upgrade to an unplannable version answers `410`, and error messages of sieve quota, mail queues, tasks, DLP and mappings are readable and correctly typed.
+- [FIX] Users: local parts holding invisible characters (soft hyphen, zero-width spaces, control characters) or misplaced dots (`..`, `.a`, `a.`, `a..b`) are refused at user creation; deleting a user removes its delegations; `Delegate/set` refuses delegating an account to its owner.
+- [FIX] Recipient rewrite table: a group can no longer be its own member (`409`), and mapping sources without a domain part can be read back (`GET /mappings` no longer answers `400`).
+- [FIX] `SMIMECheckSignature` selects the signer certificate named by the signer id, bounds the certification path searches, honours the revocation lists carried by the message and requires the signer certificate to match the sender (otherwise `Signer mismatch`); only well-formed signed messages are recognised as S/MIME signed.
+- [FIX] OIDC: the JWKS key set is cached for 10 minutes instead of being fetched for each token.
+- [FIX] Sender header checks: the domain of `Sender` must already be local before IDNA mapping, messages with several `From` or `Sender` fields, or header names that are not printable characters followed by `:`, are refused; sender identity refusals answer `550 5.7.1` (`554 5.5.4` for a missing `From`) instead of `503`.
+- [FIX] SMTP: line endings are checked once the message size limit is exceeded, `SIZE` is counted as a long (a message over 2 GiB is no longer accepted), and the STARTTLS check is turned back on after `DATA`.
+- [FIX] CrowdSec: the client address is checked once the PROXY header is read (SMTP, POP3, IMAP) before any command, decisions are queried by IP (`failClosed` optionally refuses the client on timeout), only a ban refuses a client, and the SMTP session of a banned client is closed; the POP3 check no longer sends an extra `+OK`.
+- [FIX] `ClamAVScan`: a mail that could not be scanned is no longer marked clean; the documented `socketTimeout` is accepted.
+- [FIX] `ICalendarParser`: inline `ATTACH` values are no longer decoded into temporary files, and the custom timezones of a mail share a bounded budget instead of emptying the ical4j zone ID pool.
+- [FIX] Mailets: `AddDeliveredToHeader` replaces the `Delivered-To` fields already present, `UseHeaderRecipients` and `ServerTime` only keep local recipients unless the mail may relay, `Bounce`, `NotifySender` and `NotifyPostmaster` use postmaster as the default sender, `ToSenderFolder` no longer always logs an error, `StripAttachment` counts duplicated names, `MailAttributesListToMimeHeaders` ignores values holding a line break, bounce attachments replace control characters of the Subject, `AttachmentFileNameIs` checks every file name of a part and attached messages, DLP applies the rules of the domain of the authenticated user to a null sender, Rspamd classification reads the last flag header, `ReverseEqualsEhloHeloHandler` calls the reverse DNS check, `DNSRBLHandler` queries IPv6 clients with reversed nibbles, `REQUIRETLS` is recorded whenever the session uses TLS.
+- [FIX] `SubAddressing` resolves the `Post` right for the authenticated user; the drop list lower-cases addresses on write and query; `CanSendFrom` grants an alias domain address only when it reaches the user.
+- [FIX] JMS mail queue: removal selector values are escaped and recipients are stored without ambiguity (a mail with an unparsable recipient is dequeued in error instead of being lost).
+- [FIX] WebAdmin authentication applies whatever the method override and `Accept` header (requests carrying `X-HTTP-Method-Override` are rejected); `Disconnectors` also match the authenticated user; a JMAP WebSocket disconnect closes the socket.
+- [FIX] Bounded cost on crafted input: `URIScanner`, `UnitParser`, `MessageContentExtractor`, `SearchUtil`, `MimeDescriptorImpl` embedded messages (64 levels), `SubjectsDto`, `FlowedMessageUtils`, `AddressFields`, the `References` header, `Inet6Network` (an address without prefix defaults to `/128`).
+- [FIX] Blob export refuses user names that are not plain file names.
+- [FIX] Search: blank message ids are ignored when guessing the thread; `MimeWalk` no longer skips a part with an unknown charset.
+- [FIX] Quota: a move to another quota root checks the destination quota; user deletion and rename handle ACL entries without the `Lookup` right; the in-memory mailbox mapper keeps the stored ACL on rename; subscription events are only dispatched for visible mailboxes.
 
 #### Security
 
 - [FIX] Mailbox rename: a caller who does not own a mailbox can no longer move it out of its owner's namespace (the `x` right allows renaming and deleting, not taking ownership). JMAP `Mailbox/set` refuses to move another user's shared mailbox under the caller's mailbox.
 - [FIX] Mailet errors: the stack trace is no longer copied into the error message of the mail, hence no longer disclosed to senders in bounces.
 - [FIX] ManageSieve responses no longer echo client input as quoted strings or literals.
+- [FIX] Mailbox rights: removing or deleting messages requires the `e`/`t` rights (`mayRemoveItems` included), flags of `APPEND`, `COPY`, `MOVE` and added messages are filtered by the rights on the target mailbox, `LIST RETURN (STATUS)` and the owner quotas of `Mailbox/get` require the read right, and negative ACL entries are honoured when listing delegated mailboxes and accessible quota roots; a mailbox the user cannot look up is reported as not found.
+- [FIX] `/private` mailbox annotations are no longer shared with the users a mailbox is shared with.
+- [FIX] IMAP: the size of literals still needed is computed without overflow, and `STARTTLS` injection checks run once a line is complete (no quadratic cost).
+- [FIX] JMAP: oversized requests are rejected while being read (`Content-Length` above `maxSizeRequest` before reading), the response of a Web Push server is no longer aggregated in memory, `PushSubscription` answers the same generic error for refused and unknown push hosts, and the URI tags of the server metrics are bounded.
+- [FIX] WebAdmin: `X-HTTP-Method-Override` can no longer bypass authentication.
+- [FIX] PROXY protocol: commands sent with the header are held until the connection checks pass.
+- [FIX] Plain authentication requires TLS in the postgres app and the Spring IMAP processor, and POP3 `USER` follows the policy (neither announced nor accepted before `STLS`).
+- [FIX] JMX password files are created readable by their owner only; the connector is not started when they cannot be created.
+- [FIX] `scaling-pulsar-smtp` no longer ships a keystore and verifies the sender identity on every listener; `jpa-smtp-app` no longer bounces mail refused for local address or relay.
 
 #### Upgrades
 
@@ -62,11 +114,20 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 
 - AI: `list_mailboxes` tool for `GET`/`POST /ai/v1/tools`, listing the user's mailboxes sorted by name with their id, name, JMAP role and email counts, so an assistant can find the mailbox ids that `list_emails` and `search_emails` take. It only reads, so it needs no confirmation.
 - ISSUE-3047 `opensearch.mailbox.index.codec` (default `best_compression`) sets the codec of the mailbox index, whose stored fields hold the full text of every mail. It only applies to indices created afterwards.
+- `tmail.keystore.max.keys.per.user` (default 10) caps the number of PGP public keys a user can store (#3140): `Keystore/set` rejects a new key beyond it, while re-uploading a stored key is still accepted.
 
 #### Changes
 
 - `RestrictiveCalDavCollect` with `alignmentMode` `none` or `sameDomain` only forwards a calendar `REQUEST` or `CANCEL`: esn-sabre 2.5.0.3 refuses it unless its `ORGANIZER` is its sender, and refuses an organizer takeover that the sender only claims.
 - [ENHANCEMENT] SMTP `AUTH`: TMail follows the James default, `auth.requireSSL` is `true` when unset, for `PLAIN`, `LOGIN`, `XOAUTH2` and `OAUTHBEARER`. Clients authenticating in clear text need `auth.requireSSL=false` or STARTTLS. See the release instructions.
+- [ENHANCEMENT] The default `mailetcontainer.xml` of the memory, distributed and postgres apps runs `TMailSubAdressing` before `TmailLocalDelivery`, so that mails to `team+folder@` land in that folder instead of the INBOX. Deployments with their own `mailetcontainer.xml` need to add it.
+- [ENHANCEMENT] The shipped configurations set an SMTP `maxmessagesize` on every listener (it was `0`, unbounded) (#3164), and the sample configurations enable opportunistic STARTTLS for outgoing mail (the internal gateway hops of the migration proxy are unchanged).
+- [ENHANCEMENT] The shipped `usersrepository.xml` of the memory, distributed and postgres apps hashes passwords with PBKDF2-SHA512 and an explicit iteration count (`PBKDF2-SHA512-210000-512`) instead of a single unsalted SHA-512 round (#3150). Existing digests keep their algorithm and still verify; they are upgraded on the next password change.
+- [ENHANCEMENT] JMAP `Email/send` applies `maxSizeAttachmentsPerEmail` and a maximum of 256 attachments, answering `tooLarge`.
+- [ENHANCEMENT] Team mailbox identities (and Twake Space ones) are provisioned with sort order 110, after the personal identities of the user, so that users without an LDAP identity no longer send as the team mailbox by default. The LDAP identity is provisioned on INBOX creation even when the user has other identities.
+- [ENHANCEMENT] Contact autocomplete normalizes names to NFC and folds accents both ways: a decomposed (NFD) name is found by composed queries and the other way round (#3186).
+- [ENHANCEMENT] Labels and JMAP settings are bounded, over WebAdmin and JMAP alike: a label `displayName` is not blank and at most 255 characters, its description at most 4096 characters, and JMAP settings are size-limited.
+- [ENHANCEMENT] Username change: on a keyword collision, the label of the new user is kept instead of being replaced by the one of the old user, as rate limits already do.
 
 #### Fixes
 
@@ -74,12 +135,45 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 - [FIX] ISSUE-3018 Postgres app: Lucene search is refused at startup when a `rabbitmq.properties` is present (RabbitMQ or Redis event bus). The Lucene index is local to each node, so it is restricted to single-node deployments using the in-memory event bus. See the RabbitMQ configuration documentation.
 - [FIX] Calendar: an event held only by a subscribed calendar the user does not attend (such as the copy a colleague received from Webex) no longer makes accepting fail with "The attendee is not found in the event"; the event is imported.
 - ISSUE-3033 Without `twp.rabbitmq.management.uri`, the TWP dead letter health checks use the host of `twp.rabbitmq.uri` (user information dropped) instead of calling TMail's RabbitMQ management API with the TWP credentials.
+- [FIX] Migration proxy: the `/mailRepositories` WebAdmin routes are bound (#3122).
+- [FIX] Team mailboxes WebAdmin: refusals on `extraSenders` routes no longer mention `extraAcl`; a name starting with `#` answers `400` instead of `500`; `DELETE .../mailboxes/{folder}` no longer deletes the system folders (INBOX, Sent...) and answers `400` for an invalid folder name; `PUT` refuses folder names starting with `#`.
+- [FIX] Team mailbox vault restore (`POST /deletedMessages/teamMailbox/{address}?action=restore`) answers `400` when a body is supplied instead of silently restoring everything.
+- [FIX] Team mailboxes: deleting one with nested folders no longer leaves its events retried and dead-lettered (degraded `/healthcheck`), and a dangling membership on a team folder whose root is gone no longer makes `GET /users/{u}/team-mailboxes` and `GET /users/{u}/identities` answer `500`.
+- [FIX] Team mailboxes: a team's folders are the folders named after it, no longer every folder its address can see: deleting a team or changing its members no longer deletes or rewrites the ACL of another team's shared folder.
+- [FIX] Team mailboxes: new folders no longer inherit the `Post`/`Lookup` rights of extra senders, and a deleted team mailbox's events subscribe no one.
+- [FIX] `GET /domains/{domain}/tasks` lists the team mailbox vault restore and quota recomputation tasks.
+- [FIX] `DELETE /domains/{domain}/contacts/{localPart}` answers `409` for the contact of an existing team mailbox, which used to vanish from the autocomplete.
+- [FIX] `TMailSubAdressing`: an undecodable detail (such as `bad%`) delivers to the INBOX instead of failing the mail.
+- [FIX] WebAdmin data tiering: `POST /users/{user}/data?tiering=...` answers `404` for an unknown user and `400` unless the tiering is strictly positive.
+- [FIX] WebAdmin JMAP settings: a `null` value or body answers `400` instead of `500`, and error messages no longer show Java internals.
+- [FIX] WebAdmin rate limits: only `-1` or an integer `>= 0` is accepted (`1.0`, `1e0`, negative values, strings and non-object bodies answer `400`), for users and domains, and error messages describe the field instead of the DTO class.
+- [FIX] Postgres: `PublicAssetTotalSizeLimit` is enforced when creating a public asset, as for Cassandra and memory (#3138).
+- [FIX] Postgres app: unknown local recipients are rejected at `RCPT` time (`TMailValidRcptHandler`), no longer producing backscatter bounces (#3141).
+- [FIX] Encrypted mailbox: the encrypted projection (preview, bodies, attachment blobs) is deleted with the message (expunge, vault expiry, account deletion) (#3139).
+- [FIX] Deleted message vault garbage collection purges the entries of every owner present in the vault, including team mailboxes and users removed by the delete-user-data task (#3157).
+- [FIX] Secondary blob store: streamed blobs are buffered in heap up to 100 KiB instead of 100 MiB, so parallel uploads no longer exhaust the heap.
+- [FIX] OpenSearch contacts: `delete(accountId, address)` works for long or mixed case addresses, so user data deletion, username change and queue removals no longer leave contacts behind.
+- [FIX] Contact autocomplete RabbitMQ: the `ssl.*` settings and `useSsl` are applied to the `address.contact.*` connection; with an `amqps://` URI it used to trust any certificate.
+- [FIX] JMAP `Email/send` runs James's submitted header field checks, refusing field names read as `From`/`Sender` by mime4j only (`invalidArguments`) and several `From`/`Sender` fields (`forbiddenFrom`) (#3189); blob based `textBody` and `htmlBody` stay resolvable under the attachment size budget.
+- [FIX] Rate limiting: `SentRateLimiting` and `ReceivedRateLimiting` key their counters and per-user limits on the canonical user (authenticated user or address without `+detail`), so sub-addresses and aliases no longer bypass per-user limits (#3134).
+- [FIX] DMARC report matchers bound the `dkim`/`spf` text accumulation and share the 50 MiB uncompressed budget across all ZIP entries (#3151).
+- [FIX] `OBM` LDAP mailing lists with `mailAccess=REJECT` refuse the null sender (GHSA-vvvh-grmj-8xpv).
 
 #### Security
 
 - SMTP submission (ports 465 and 587): the shipped `smtpserver.xml` (memory, distributed, postgres sample, demo) sets `verifyIdentity` to `true`, so an authenticated user can no longer send with the `MAIL FROM` or `From:` of another local user; aliases and SMTP Auth Delegation still work. Port 25 uses `relaxed`, which checks authenticated sessions the same way. Deployments that copied the former `false` default should update their configuration.
 - ISSUE-2940 Calendar `REPLY` mails: the organizer and attendee names, summary and location of the invitation are HTML-escaped in `text/html` template parts, so an external organizer can no longer inject markup.
 - [FIX] `Email/send` and the calendar event reply send run the configured `send.validate.rcpt` and `send.extra.validations` before sending, as `EmailSubmission/set` does, including the pending domain sending block of SaaS. `Email/send` reports the rejection in `notCreated`.
+- [FIX] Migration proxy: the adapted backends' `smtpserver.xml` verify sender identities as the standard configuration does (`true` on submission ports, `relaxed` on 25 and on the public port 25 of the proxy) (GHSA-8pp8-pcgc-3277), and IMAP `LOGIN` and `AUTHENTICATE PLAIN` honour `plainAuthDisallowed` (GHSA-556m-g3gc-xmmr).
+- [FIX] Calendar: inline `ATTACH` values are no longer decoded into temporary files, the custom timezone IDs a calendar registers are bounded, and recurrence expansion is hardened (#3126).
+- [FIX] Sabre contacts: the vCards parsed by the contact consumer are bounded (#3128), and cards holding an `AGENT` property are refused (GHSA-5rq9-jf4r-568j), so a crafted card can no longer stall contact indexing and autocomplete updates.
+- [FIX] `AiBot/Suggest`: the received email is sent to the LLM as delimited user content (`<email>` tags inside it are defused, nested tags included) instead of a system message, and `ai.jmap.capability.applyWhen` eligibility is enforced before any LLM call (`forbidden` otherwise) (#3152, #3149, #3167).
+- [FIX] RAG: path delimiters are rejected in partition names and OpenRAG path segments are percent-encoded (#3153).
+- [FIX] Templates provisioning: the source must be a Templates folder of an account of the target's domain, so a tenant administrator can no longer copy (or prune) any folder of another tenant's users.
+- [FIX] `Team mailbox` names: `team-mailbox` and `team-mailbox-admin` are reserved (no account, team mailbox, alias or group can take them, case-insensitively), as they own or administer every team mailbox of the domain.
+- [FIX] Twake Space: a space is never given a reserved role address (RFC 2142, CA/B Forum, system senders, team mailbox principals); a space named `Admin` gets `admin-2`.
+- [FIX] `Filter/set`: a delegate can no longer create, change or remove a rule holding a `forwardTo` (`forbidden`).
+- [FIX] Identity annotations under `/private/vendor/tmail/identities` are read-only over IMAP, so a sharee of the INBOX can no longer rewrite the signature, Reply-To and Bcc applied by the Thunderbird add-on.
 
 ## [1.0.23.1] - 2026-11-18
 
