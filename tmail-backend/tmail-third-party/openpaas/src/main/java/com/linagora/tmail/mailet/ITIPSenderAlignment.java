@@ -59,16 +59,32 @@ public final class ITIPSenderAlignment {
     }
 
     /**
+     * The organizer shared by every VEVENT, when each names the same valid address.
+     */
+    public static Optional<MailAddress> singleOrganizer(Calendar calendar) {
+        List<Optional<MailAddress>> organizers = vEvents(calendar).stream()
+            .map(event -> Optional.ofNullable(event.getOrganizer())
+                .flatMap(organizer -> CalendarUserAddresses.toMailAddress(organizer.getCalAddress())))
+            .distinct()
+            .toList();
+        return organizers.size() == 1 ? organizers.getFirst() : Optional.empty();
+    }
+
+    /**
      * The alignment applies to the whole ITIP payload: every VEVENT must satisfy it, otherwise a sender could
      * smuggle VEVENTs it is not entitled to send alongside a single aligned one. A payload without VEVENT is
      * rejected.
      */
     private static boolean everyVEventMatches(Calendar calendar, Predicate<VEvent> alignment) {
-        List<VEvent> events = calendar.getComponents(Component.VEVENT).stream()
+        List<VEvent> events = vEvents(calendar);
+        return !events.isEmpty() && events.stream().allMatch(alignment);
+    }
+
+    private static List<VEvent> vEvents(Calendar calendar) {
+        return calendar.getComponents(Component.VEVENT).stream()
             .filter(VEvent.class::isInstance)
             .map(VEvent.class::cast)
             .toList();
-        return !events.isEmpty() && events.stream().allMatch(alignment);
     }
 
     private static boolean isSenderAlignedWith(AlignmentMode alignmentMode, MailAddress sender, MailAddress address) {

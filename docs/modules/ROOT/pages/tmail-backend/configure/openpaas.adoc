@@ -79,7 +79,14 @@ In `strict` and `sameDomain` modes the check applies to *every* `VEVENT` of the 
 that is not aligned with the `From` address (including a `VEVENT` without `ORGANIZER`), or containing no `VEVENT` at all,
 is rejected as a whole. An `ORGANIZER`/`ATTENDEE` is also considered aligned when its `SENT-BY` delegate matches the `From` address.
 +
-When the alignment check fails the ITIP is silently dropped and a warning is logged.
+When the alignment check fails the ITIP is not forwarded to DAV and a warning is logged.
++
+For an external sender, both `CalDavCollect` and `RestrictiveCalDavCollect` also add
+`X-TWP-Message: level:warn code:calendar-sender-mismatch <fallback text>` for a client warning banner.
+The fallback text includes the sender and, when available, the organizer.
++
+Local senders and `REPLY` messages are not flagged. Incoming `X-TWP-Message` headers with this
+warning code are removed before the server computes its warning; warnings with other codes are preserved.
 
 === Example
 This configuration contains all mailets necessary to read ics attachments in mail and send them to dav server.
@@ -132,6 +139,8 @@ For `REPLY`: behaves identically to `CalDavCollect` — the organizer's calendar
 For `REQUEST`: the alignment check is applied *before* the event-existence check. A misaligned `REQUEST` is dropped even if the event already exists.
 +
 `CANCEL` and `REPLY` follow the same validation rules as `CalDavCollect`.
++
+Misaligned invitations receive the same `X-TWP-Message` warning as with `CalDavCollect`.
 
 === Example
 
