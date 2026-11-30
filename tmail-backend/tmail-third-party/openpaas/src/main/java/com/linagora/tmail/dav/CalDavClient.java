@@ -25,6 +25,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.UnaryOperator;
 
+import org.apache.http.client.utils.URIBuilder;
 import org.apache.james.core.Username;
 import org.apache.james.util.ReactorUtils;
 import org.slf4j.Logger;
@@ -33,8 +34,12 @@ import org.slf4j.LoggerFactory;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.base.Preconditions;
 import com.linagora.tmail.dav.cal.CalendarEventsQueryResponse;
+import com.linagora.tmail.dav.cal.CalendarListResponse;
 import com.linagora.tmail.dav.cal.FreeBusyRequest;
 import com.linagora.tmail.dav.cal.FreeBusyResponse;
+import com.linagora.tmail.dav.request.GetCalendarByEventIdRequestBody;
+import com.linagora.tmail.dav.xml.DavMultistatus;
+import com.linagora.tmail.dav.xml.XMLUtil;
 import com.linagora.tmail.james.jmap.model.CalendarEventParsed;
 
 import io.netty.buffer.ByteBuf;
@@ -270,6 +275,48 @@ public class CalDavClient {
                     LOGGER.debug("Skipping calendar object '{}' while looking for VEvent '{}'", calendarObjectUri, eventUid.value(), e);
                     return Mono.empty();
                 }));
+    }
+
+    /**
+     * Sends a UID-filtered REPORT and returns the deserialized DAV response.
+     */
+    public Mono<DavMultistatus> queryCalendarByUid(URI calendarURI, DavUid eventUid) {
+        return client.headers(headers -> headers.set(HttpHeaderNames.ACCEPT, ACCEPT_XML)
+                .set("Depth", "1"))
+            .request(HttpMethod.valueOf("REPORT"))
+            .uri(calendarURI.getRawPath())
+            .send(Mono.just(new GetCalendarByEventIdRequestBody(eventUid).asByteBuf()))
+            .responseSingle((response, content) -> {
+                if (HttpResponseStatus.MULTI_STATUS.equals(response.status())) {
+                    return content.asString(StandardCharsets.UTF_8)
+                        .switchIfEmpty(Mono.error(new DavClientException("Empty calendar REPORT response")))
+                        .map(body -> XMLUtil.parse(body, DavMultistatus.class));
+                }
+                return DavClientHelper.unexpectedStatus(response, content,
+                    "looking for event '%s' in calendar '%s'".formatted(eventUid.value(), calendarURI));
+            });
+    }
+
+    /**
+     * Lists owned calendars through Sabre's JSON API, which filters out subscriptions and shared instances.
+     */
+    public Mono<CalendarListResponse> findUserOwnedCalendars(DavUser user) {
+        String uri = new URIBuilder()
+            .setPath(CALENDAR_PATH + user.userId().value())
+            .addParameter("personal", "true")
+            .toString();
+        return client.headers(headers -> headers.set(HttpHeaderNames.ACCEPT, CONTENT_TYPE_JSON))
+            .get()
+            .uri(uri)
+            .responseSingle((response, content) -> {
+                if (HttpResponseStatus.OK.equals(response.status())) {
+                    return content.asByteArray()
+                        .switchIfEmpty(Mono.error(new DavClientException("Empty owned calendar list response")))
+                        .map(CalendarListResponse::parse);
+                }
+                return DavClientHelper.unexpectedStatus(response, content,
+                    "finding owned calendars for user '%s'".formatted(user.userId().value()));
+            });
     }
 
     private Flux<URI> findCalendarObjectHrefs(DavUser user, DavUid eventUid) {

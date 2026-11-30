@@ -22,7 +22,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayInputStream;
@@ -53,17 +56,23 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.linagora.tmail.api.OpenPaasRestClient;
 import com.linagora.tmail.configuration.DavConfiguration;
+import com.linagora.tmail.dav.CalDavClient;
 import com.linagora.tmail.dav.CalDavEventRepository;
+import com.linagora.tmail.dav.DavClientException;
 import com.linagora.tmail.dav.DavCalendarObject;
 import com.linagora.tmail.dav.DavClient;
 import com.linagora.tmail.dav.DavUser;
 import com.linagora.tmail.dav.DavUid;
 import com.linagora.tmail.dav.OpenPaasDavUserProvider;
+import com.linagora.tmail.dav.cal.CalendarListResponse;
+import com.linagora.tmail.dav.xml.DavMultistatus;
+import com.linagora.tmail.dav.xml.XMLUtil;
 import com.linagora.tmail.james.jmap.AttendanceStatus;
 import com.linagora.tmail.james.jmap.CalendarEventCancelledException;
 import com.linagora.tmail.james.jmap.CalendarEventNotFoundException;
@@ -87,6 +96,7 @@ import io.netty.handler.codec.http.HttpHeaderNames;
 import io.netty.handler.codec.http.HttpMethod;
 import net.fortuna.ical4j.model.Calendar;
 import net.fortuna.ical4j.model.parameter.PartStat;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scala.publisher.SMono;
 import reactor.netty.ByteBufFlux;
@@ -1000,6 +1010,161 @@ class CalDavEventRepositoryTest {
                 .doesNotContain(openPaasUser.email().asString())
                 .doesNotContain("PARTSTAT=ACCEPTED");
         });
+    }
+
+    @Test
+    void setAttendanceStatusShouldNotImportOverACopyOfTheUserThatDoesNotListIt() {
+        String uid = UUID.randomUUID().toString();
+        pushRawCalendarToDav(uid, calendarForImportGuard(uid, "organizer@external.org", "list@open-paas.org"));
+        BlobId blobId = forgedRequestForImportGuard(uid, "organizer@external.org");
+
+        assertThatThrownBy(() -> testee.setAttendanceStatus(testUser, AttendanceStatus.Accepted, blobId).block())
+            .isInstanceOf(CalendarEventModifier.AttendeeNotFoundException.class);
+
+        assertThat(storedEventForImportGuard(uid))
+            .contains("LOCATION:Meeting room")
+            .contains("DTSTART;TZID=Europe/Paris:20250409T110000")
+            .doesNotContain("Forged location")
+            .doesNotContain("PARTSTAT=ACCEPTED");
+    }
+
+    @Test
+    void setAttendanceStatusShouldNotImportOverAnEventTheUserOrganizes() {
+        String uid = UUID.randomUUID().toString();
+        pushRawCalendarToDav(uid, calendarForImportGuard(uid, testUser.asString(), "attendee@external.org"));
+        BlobId blobId = forgedRequestForImportGuard(uid, testUser.asString());
+
+        assertThatThrownBy(() -> testee.setAttendanceStatus(testUser, AttendanceStatus.Accepted, blobId).block())
+            .isInstanceOf(CalendarEventModifier.AttendeeNotFoundException.class);
+
+        assertThat(storedEventForImportGuard(uid))
+            .contains("LOCATION:Meeting room")
+            .contains("mailto:attendee@external.org")
+            .doesNotContain("Forged location");
+    }
+
+    @Test
+    void setAttendanceStatusShouldNotImportWhenAnOwnedCalendarCannotBeQueried() throws Exception {
+        String uid = UUID.randomUUID().toString();
+        pushRawCalendarToDav(uid, calendarForImportGuard(uid, "organizer@external.org", testUser.asString()));
+        BlobId blobId = forgedRequestForImportGuard(uid, "organizer@external.org");
+        DavClient failingClient = spy(davClient);
+        doAnswer(invocation -> {
+            CalDavClient calDavClient = spy((CalDavClient) invocation.callRealMethod());
+            doReturn(Flux.empty()).when(calDavClient).getCalendarObjects(any(), any());
+            doReturn(Mono.error(new DavClientException("REPORT failed"))).when(calDavClient).queryCalendarByUid(any(), any());
+            return calDavClient;
+        }).when(failingClient).caldav(any());
+        CalDavEventRepository failingRepository = new CalDavEventRepository(failingClient,
+            resources.getMailboxManager().getSessionProvider(),
+            username -> Mono.just(new DavUser(openPaasUser.id(), testUser)), calendarResolver);
+
+        assertThatThrownBy(() -> failingRepository.setAttendanceStatus(testUser, AttendanceStatus.Accepted, blobId).block())
+            .isInstanceOf(DavClientException.class)
+            .hasMessageContaining("REPORT failed");
+
+        assertThat(storedEventForImportGuard(uid)).doesNotContain("PARTSTAT=ACCEPTED");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "/unrelated/calendar.json", "/calendars/OTHER/calendar.json", "not a URI", "/calendars/%s/calendar"})
+    void setAttendanceStatusShouldRejectAnInvalidOwnedCalendarHref(String href) {
+        String uid = UUID.randomUUID().toString();
+        BlobId blobId = forgedRequestForImportGuard(uid, "organizer@external.org");
+        CalDavEventRepository repository = repositoryWithImportResponses(new CalendarListResponse(List.of(href.formatted(openPaasUser.id().value()))),
+            XMLUtil.parse("<d:multistatus xmlns:d=\"DAV:\"/>", DavMultistatus.class));
+
+        assertThatThrownBy(() -> repository.setAttendanceStatus(testUser, AttendanceStatus.Accepted, blobId).block())
+            .isInstanceOf(DavClientException.class)
+            .hasMessageContaining("Invalid owned calendar href");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "not an iCalendar"})
+    void setAttendanceStatusShouldNotImportWhenAReportedCopyCannotBeRead(String data) {
+        String uid = UUID.randomUUID().toString();
+        BlobId blobId = forgedRequestForImportGuard(uid, "organizer@external.org");
+        CalDavEventRepository repository = repositoryWithImportResponses(ownedCalendarResponse(), reportWithCalendarData(data));
+
+        assertThatThrownBy(() -> repository.setAttendanceStatus(testUser, AttendanceStatus.Accepted, blobId).block())
+            .isInstanceOf(CalendarEventNotFoundException.class);
+
+        assertThat(davClient.caldav(testUser).getCalendarObjects(new DavUser(openPaasUser.id(), testUser), new DavUid(uid)).collectList().block())
+            .isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"prefix-event", "EVENT"})
+    void setAttendanceStatusShouldImportWhenTheReportOnlyContainsAnotherUid(String otherUid) {
+        String uid = "event";
+        BlobId blobId = forgedRequestForImportGuard(uid, "organizer@external.org");
+        String otherCalendar = calendarForImportGuard(otherUid, "organizer@external.org", testUser.asString());
+        CalDavEventRepository repository = repositoryWithImportResponses(ownedCalendarResponse(), reportWithCalendarData(otherCalendar));
+
+        assertThatCode(() -> repository.setAttendanceStatus(testUser, AttendanceStatus.Accepted, blobId).block())
+            .doesNotThrowAnyException();
+
+        assertThat(storedEventForImportGuard(uid)).contains("PARTSTAT=ACCEPTED");
+    }
+
+    private CalendarListResponse ownedCalendarResponse() {
+        return new CalendarListResponse(List.of("/calendars/" + openPaasUser.id().value() + "/" + openPaasUser.id().value() + ".json"));
+    }
+
+    private DavMultistatus reportWithCalendarData(String data) {
+        return XMLUtil.parse("""
+            <d:multistatus xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav">
+              <d:response><d:href>/calendar/event.ics</d:href><d:propstat><d:prop>
+                <cal:calendar-data><![CDATA[%s]]></cal:calendar-data>
+              </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+            </d:multistatus>
+            """.formatted(data), DavMultistatus.class);
+    }
+
+    private CalDavEventRepository repositoryWithImportResponses(CalendarListResponse listing, DavMultistatus report) {
+        CalDavClient calDavClient = spy(davClient.caldav(testUser));
+        doReturn(Mono.just(listing)).when(calDavClient).findUserOwnedCalendars(any());
+        doReturn(Mono.just(report)).when(calDavClient).queryCalendarByUid(any(), any());
+        DavClient client = spy(davClient);
+        doReturn(calDavClient).when(client).caldav(testUser);
+        return new CalDavEventRepository(client, resources.getMailboxManager().getSessionProvider(),
+            username -> Mono.just(new DavUser(openPaasUser.id(), testUser)), calendarResolver);
+    }
+
+    private String calendarForImportGuard(String uid, String organizer, String attendee) {
+        return """
+            BEGIN:VCALENDAR
+            VERSION:2.0
+            PRODID:-//Twake Mail//EN
+            BEGIN:VEVENT
+            UID:%s
+            SUMMARY:Original meeting
+            DTSTART;TZID=Europe/Paris:20250409T110000
+            DTEND;TZID=Europe/Paris:20250409T120000
+            LOCATION:Meeting room
+            ORGANIZER:mailto:%s
+            ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:%s
+            DTSTAMP:20250331T083652Z
+            SEQUENCE:1
+            END:VEVENT
+            END:VCALENDAR
+            """.formatted(uid, organizer, attendee);
+    }
+
+    private BlobId forgedRequestForImportGuard(String uid, String organizer) {
+        BlobId blobId = setupCalendarResolver(uid);
+        String request = calendarForImportGuard(uid, organizer, testUser.asString())
+            .replace("BEGIN:VEVENT", "METHOD:REQUEST\nBEGIN:VEVENT")
+            .replace("LOCATION:Meeting room", "LOCATION:Forged location")
+            .replace("20250409", "20250410")
+            .replace("SEQUENCE:1", "SEQUENCE:5");
+        when(calendarResolver.resolveRequestCalendar(any(), any(), any())).thenReturn(SMono.just(stringAsCalendar(request)));
+        return blobId;
+    }
+
+    private String storedEventForImportGuard(String uid) {
+        return davClient.caldav(testUser).getCalendarObject(new DavUser(openPaasUser.id(), testUser), new DavUid(uid)).block()
+            .calendarData().toString();
     }
 
     // The owner publishes its default calendar, which the subscriber then subscribes to, as Twake Calendar does

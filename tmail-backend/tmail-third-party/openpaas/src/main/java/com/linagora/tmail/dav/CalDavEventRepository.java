@@ -29,6 +29,8 @@ import java.util.function.UnaryOperator;
 
 import jakarta.inject.Inject;
 
+import org.apache.commons.lang3.Strings;
+import org.apache.james.core.MailAddress;
 import org.apache.james.core.Username;
 import org.apache.james.jmap.mail.BlobId;
 import org.apache.james.mailbox.MailboxSession;
@@ -39,8 +41,11 @@ import org.slf4j.LoggerFactory;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.common.base.Preconditions;
+import com.linagora.tmail.dav.cal.CalendarListResponse;
 import com.linagora.tmail.dav.cal.FreeBusyRequest;
 import com.linagora.tmail.dav.cal.FreeBusyResponse;
+import com.linagora.tmail.dav.xml.DavResponse;
 import com.linagora.tmail.james.jmap.AttendanceStatus;
 import com.linagora.tmail.james.jmap.CalendarEventCancelledException;
 import com.linagora.tmail.james.jmap.CalendarEventNotFoundException;
@@ -178,13 +183,59 @@ public class CalDavEventRepository implements CalendarEventRepository {
             .flatMap(calendar -> {
                 CalendarUidField eventUid = CalendarUidField.getEventUidFromCalendar(calendar);
                 CalendarEventModifier eventModifier = CalendarEventModifier.withPartStat(username.asString(), attendanceStatus.toPartStat(), calendar);
-                // The event may only be held by calendars the user does not attend, eg the one of a colleague the user subscribed to:
-                // the event is then imported in the user calendar, as when it is missing
+                // The event may only be held by calendars the user does not attend, eg a subscribed calendar.
                 return updateEvent(username, eventUid, eventModifier)
                     .onErrorResume(error -> error instanceof CalendarEventNotFoundException || error instanceof AttendeeNotFoundException,
-                        notInUserCalendar -> importEventViaITIP(username, calendar)
-                            .then(updateEvent(username, eventUid, eventModifier)));
+                        error -> mayImport(username, eventUid)
+                            .flatMap(mayImport -> {
+                                if (mayImport) {
+                                    return importEventViaITIP(username, calendar)
+                                        .then(updateEvent(username, eventUid, eventModifier));
+                                }
+                                return Mono.error(error);
+                            }));
             });
+    }
+
+    /**
+     * Recheck owned calendars before import: the update lookup skips calendars it cannot query.
+     * Existing copies block import, and lookup failures must not be interpreted as absence.
+     */
+    private Mono<Boolean> mayImport(Username username, CalendarUidField eventUid) {
+        DavUid davUid = DavUid.fromCalendarUidField(eventUid);
+        CalDavClient calDavClient = davClient.caldav(username);
+        return davUserProvider.provide(username)
+            .flatMap(davUser -> calDavClient.findUserOwnedCalendars(davUser)
+                .flatMapIterable(CalendarListResponse::hrefs)
+                .map(href -> ownedCalendarURI(href, davUser))
+                .distinct()
+                .concatMap(calendar -> calDavClient.queryCalendarByUid(calendar, davUid))
+                .any(report -> report.getResponses().stream().anyMatch(response -> mayHoldEvent(response, davUid)))
+                .map(held -> !held));
+    }
+
+    private URI ownedCalendarURI(String href, DavUser user) {
+        try {
+            String path = URI.create(href).getRawPath();
+            Preconditions.checkArgument(path != null && path.startsWith(CalDavClient.CALENDAR_PATH + user.userId().value() + "/") && path.endsWith(".json"),
+                "Expected a calendar in the user's home");
+            return URI.create(Strings.CS.removeEnd(path, ".json") + "/");
+        } catch (RuntimeException e) {
+            throw new DavClientException("Invalid owned calendar href: " + href, e);
+        }
+    }
+
+    private static boolean mayHoldEvent(DavResponse response, DavUid eventUid) {
+        try {
+            return DavCalendarObject.fromDavResponse(response)
+                .map(calendarObject -> calendarObject.hasVEventWithUid(eventUid))
+                .orElse(true);
+        } catch (Exception e) {
+            // ical4j may throw undeclared checked exceptions; an unreadable copy must block import.
+            LOGGER.warn("Unparsable calendar object {} while looking for event '{}': treated as an existing copy",
+                response.getHrefValue().orElse(""), eventUid.value(), e);
+            return true;
+        }
     }
 
     private Mono<Void> importEventViaITIP(Username username, Calendar calendar) {

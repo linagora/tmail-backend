@@ -87,6 +87,10 @@ The fallback text includes the sender and, when available, the organizer.
 +
 Local senders and `REPLY` messages are not flagged. Incoming `X-TWP-Message` headers with this
 warning code are removed before the server computes its warning; warnings with other codes are preserved.
++
+Answering an invitation (`CalendarEvent/accept`, `maybe`, `reject`) imports it if missing from the user's calendar.
+Import is refused if an owned calendar already holds the UID or the lookup cannot establish its absence.
+Subscribed and delegated calendars do not block import into an owned calendar.
 
 === Example
 This configuration contains all mailets necessary to read ics attachments in mail and send them to dav server.
