@@ -240,7 +240,7 @@ public class CalDavEventRepository implements CalendarEventRepository {
 
     private Mono<UpdateOutcome> doUpdateCalendarObject(DavUser davUser, DavCalendarObject calendarObject, CalendarEventModifier eventModifier) {
         // PermissionDenied remains the only reliable delegated-calendar guard, hence the outcome aggregation in updateEvent.
-        return davClient.caldav(davUser.username()).updateCalendarObject(calendarObject.uri(), cancellationAwareUpdater(eventModifier))
+        return davClient.caldav(davUser.username()).updateCalendarObject(calendarObject, cancellationAwareUpdater(eventModifier))
             .thenReturn(UpdateOutcome.UPDATED)
             .onErrorResume(CancelledCalendarObjectException.class, e -> {
                 LOGGER.debug("Skipping calendar object '{}': event is cancelled", calendarObject.uri());

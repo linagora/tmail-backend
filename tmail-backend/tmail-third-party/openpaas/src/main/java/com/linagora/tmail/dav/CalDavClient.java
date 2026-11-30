@@ -23,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.UnaryOperator;
 
 import org.apache.james.core.Username;
@@ -81,7 +82,34 @@ public class CalDavClient {
     }
 
     public Mono<Void> updateCalendarObject(URI calendarObjectUri, UnaryOperator<DavCalendarObject> calendarObjectUpdater) {
-        return getCalendarObjectByUri(calendarObjectUri)
+        return updateCalendarObject(getCalendarObjectByUri(calendarObjectUri), calendarObjectUpdater);
+    }
+
+    /**
+     * The first attempt reuses the already known calendar object, eg the one answered by a REPORT, when its ETag is known:
+     * the If-Match of the PUT then guards against concurrent modifications. On an ETag mismatch, or without known ETag,
+     * the latest version is fetched before each attempt.
+     */
+    public Mono<Void> updateCalendarObject(DavCalendarObject knownCalendarObject, UnaryOperator<DavCalendarObject> calendarObjectUpdater) {
+        if (!knownCalendarObject.hasETag()) {
+            return updateCalendarObject(knownCalendarObject.uri(), calendarObjectUpdater);
+        }
+        return Mono.defer(() -> updateCalendarObject(knownThenLatestVersion(knownCalendarObject), calendarObjectUpdater));
+    }
+
+    // Emits the known calendar object on the first subscription, then the latest fetched version on each resubscription (retries)
+    private Mono<DavCalendarObject> knownThenLatestVersion(DavCalendarObject knownCalendarObject) {
+        AtomicBoolean firstAttempt = new AtomicBoolean(true);
+        return Mono.defer(() -> {
+            if (firstAttempt.getAndSet(false)) {
+                return Mono.just(knownCalendarObject);
+            }
+            return getCalendarObjectByUri(knownCalendarObject.uri());
+        });
+    }
+
+    private Mono<Void> updateCalendarObject(Mono<DavCalendarObject> calendarObjectSupplier, UnaryOperator<DavCalendarObject> calendarObjectUpdater) {
+        return calendarObjectSupplier
             .map(calendarObjectUpdater)
             .flatMap(this::doUpdateCalendarObject)
             .retryWhen(Retry.backoff(MAX_CALENDAR_OBJECT_UPDATE_RETRIES, calendarObjectUpdateRetryBackoff)
@@ -100,12 +128,13 @@ public class CalDavClient {
     }
 
     private static Mono<Void> handleCalendarObjectUpdateResponse(DavCalendarObject updatedCalendarObject, HttpClientResponse response) {
-        if (response.status() == HttpResponseStatus.NO_CONTENT) {
+        // Statuses are compared by code: the reason phrase sent by the DAV server can differ from the Netty constant one
+        if (HttpResponseStatus.NO_CONTENT.equals(response.status())) {
             return ReactorUtils.logAsMono(() -> LOGGER.info("Calendar object '{}' updated successfully.", updatedCalendarObject.uri()));
-        } else if (response.status() == HttpResponseStatus.PRECONDITION_FAILED) {
+        } else if (HttpResponseStatus.PRECONDITION_FAILED.equals(response.status())) {
             return Mono.error(new RetriableDavClientException(
                 String.format("Precondition failed (ETag mismatch) when updating calendar object '%s'. Retry may be needed.", updatedCalendarObject.uri())));
-        } else if (response.status() == HttpResponseStatus.FORBIDDEN) {
+        } else if (HttpResponseStatus.FORBIDDEN.equals(response.status())) {
             return Mono.error(new DavClientException.PermissionDenied(
                 String.format("Permission denied (403) when updating calendar object '%s'", updatedCalendarObject.uri())));
         } else {

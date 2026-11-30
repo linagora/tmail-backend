@@ -446,6 +446,62 @@ class DavClientTest {
                 .withHeader("Accept", equalTo("application/xml")));
     }
 
+    private static DavCalendarObject knownCalendarObject(String eTag) {
+        return new DavCalendarObject(URI.create(ALICE_CALENDAR_OBJECT_1),
+            CalendarEventParsed.parseICal4jCalendar(ClassLoaderUtils.getSystemResourceAsSharedStream("VCALENDAR1.ics")),
+            eTag);
+    }
+
+    @Test
+    void updateKnownCalendarObjectShouldNotFetchItAgain() {
+        client.caldav(ALICE_DAV_USER.username()).updateCalendarObject(knownCalendarObject("\"known\""), DUMMY_CALENDAR_OBJECT_UPDATER).block();
+
+        davServerExtension.verify(0, getRequestedFor(urlEqualTo(ALICE_CALENDAR_OBJECT_1)));
+        davServerExtension.verify(1, putRequestedFor(urlEqualTo(ALICE_CALENDAR_OBJECT_1))
+            .withHeader("If-Match", equalTo("\"known\"")));
+    }
+
+    @Test
+    void updateKnownCalendarObjectShouldFetchLatestVersionOnPreconditionFailed() {
+        davServerExtension.stubFor(
+            put(ALICE_CALENDAR_OBJECT_1)
+                .withHeader("Authorization", equalTo(createDelegatedBasicAuthenticationToken(ALICE)))
+                .withHeader("Accept", equalTo("application/xml"))
+                .withHeader("If-Match", equalTo("\"stale\""))
+                .willReturn(aResponse().withStatus(HttpStatus.SC_PRECONDITION_FAILED)));
+
+        assertThatCode(() -> client.caldav(ALICE_DAV_USER.username()).updateCalendarObject(knownCalendarObject("\"stale\""), DUMMY_CALENDAR_OBJECT_UPDATER).block())
+            .doesNotThrowAnyException();
+
+        davServerExtension.verify(1, getRequestedFor(urlEqualTo(ALICE_CALENDAR_OBJECT_1)));
+        davServerExtension.verify(1, putRequestedFor(urlEqualTo(ALICE_CALENDAR_OBJECT_1))
+            .withHeader("If-Match", equalTo("123")));
+    }
+
+    @Test
+    void updateKnownCalendarObjectShouldBoundRetriesOnPreconditionFailed() {
+        davServerExtension.stubFor(
+            put(ALICE_CALENDAR_OBJECT_1)
+                .withHeader("Authorization", equalTo(createDelegatedBasicAuthenticationToken(ALICE)))
+                .withHeader("Accept", equalTo("application/xml"))
+                .willReturn(aResponse().withStatus(HttpStatus.SC_PRECONDITION_FAILED)));
+
+        assertThatThrownBy(() -> client.caldav(ALICE_DAV_USER.username()).updateCalendarObject(knownCalendarObject("\"known\""), DUMMY_CALENDAR_OBJECT_UPDATER).block())
+            .isInstanceOf(DavClientException.class);
+
+        davServerExtension.verify(MAX_CALENDAR_OBJECT_UPDATE_RETRIES, getRequestedFor(urlEqualTo(ALICE_CALENDAR_OBJECT_1)));
+        davServerExtension.verify(MAX_CALENDAR_OBJECT_UPDATE_RETRIES + 1, putRequestedFor(urlEqualTo(ALICE_CALENDAR_OBJECT_1)));
+    }
+
+    @Test
+    void updateKnownCalendarObjectShouldFetchItWhenItsETagIsUnknown() {
+        client.caldav(ALICE_DAV_USER.username()).updateCalendarObject(knownCalendarObject("ETag_NOT_FOUND"), DUMMY_CALENDAR_OBJECT_UPDATER).block();
+
+        davServerExtension.verify(1, getRequestedFor(urlEqualTo(ALICE_CALENDAR_OBJECT_1)));
+        davServerExtension.verify(1, putRequestedFor(urlEqualTo(ALICE_CALENDAR_OBJECT_1))
+            .withHeader("If-Match", equalTo("123")));
+    }
+
     @Test
     void sendITIPRequestShouldSucceedWhenHTTPResponseIs204() {
         davServerExtension.stubFor(
