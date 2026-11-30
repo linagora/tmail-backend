@@ -23,7 +23,10 @@ Concerned products: deployments using the OpenPaaS / esn-sabre calendar integrat
 No configuration change is required. External invitations failing sender alignment receive an `X-TWP-Message` warning
 with code `calendar-sender-mismatch`, for clients to display.
 
-Import is refused if an owned calendar holds the UID or its absence cannot be verified.
+When answering an invitation requires import, its source email must have a valid `From`. A sender not aligned with the
+organizer or its delegate is recorded as the organizer's `SENT-BY`. Import is refused if an owned calendar holds the UID
+or its absence cannot be verified. Uploaded ICS files and emails without a valid `From` cannot be imported through
+`CalendarEvent/accept`, `maybe` or `reject`; updating an existing event does not require import.
 
 ### SMTP: the shipped configurations limit messages to 20M
 

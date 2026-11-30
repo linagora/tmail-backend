@@ -18,6 +18,7 @@
 
 package com.linagora.tmail.mailet;
 
+import java.net.URI;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Predicate;
@@ -28,7 +29,9 @@ import net.fortuna.ical4j.model.Calendar;
 import net.fortuna.ical4j.model.Component;
 import net.fortuna.ical4j.model.Property;
 import net.fortuna.ical4j.model.component.VEvent;
+import net.fortuna.ical4j.model.parameter.SentBy;
 import net.fortuna.ical4j.model.property.Attendee;
+import net.fortuna.ical4j.model.property.Organizer;
 import net.fortuna.ical4j.model.property.immutable.ImmutableMethod;
 
 /**
@@ -68,6 +71,28 @@ public final class ITIPSenderAlignment {
             .distinct()
             .toList();
         return organizers.size() == 1 ? organizers.getFirst() : Optional.empty();
+    }
+
+    /**
+     * The organizer of the first VEVENT naming one.
+     */
+    public static Optional<MailAddress> firstOrganizer(Calendar calendar) {
+        return vEvents(calendar).stream()
+            .flatMap(event -> Optional.ofNullable(event.getOrganizer())
+                .flatMap(organizer -> CalendarUserAddresses.toMailAddress(organizer.getCalAddress()))
+                .stream())
+            .findFirst();
+    }
+
+    /**
+     * Records on the ORGANIZER of every VEVENT the address that actually sent the payload (RFC 5545 section 3.2.18),
+     * replacing any SENT-BY the payload claimed. The given calendar is modified.
+     */
+    public static Calendar withOrganizerSentBy(Calendar calendar, MailAddress sender) {
+        SentBy sentBy = new SentBy(URI.create("mailto:" + sender.asString()));
+        vEvents(calendar).forEach(event -> Optional.ofNullable(event.getOrganizer())
+            .ifPresent(organizer -> event.replace((Organizer) organizer.replace(sentBy))));
+        return calendar;
     }
 
     /**
