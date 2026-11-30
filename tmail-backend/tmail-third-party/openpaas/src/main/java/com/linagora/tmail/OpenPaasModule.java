@@ -31,6 +31,7 @@ import org.apache.commons.configuration2.ex.ConfigurationException;
 import org.apache.james.mailbox.MessageIdManager;
 import org.apache.james.mailbox.SessionProvider;
 import org.apache.james.mailbox.model.MessageId;
+import org.apache.james.rrt.api.AliasReverseResolver;
 import org.apache.james.utils.PropertiesProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -116,9 +117,10 @@ public class OpenPaasModule extends AbstractModule {
                                                                     DavUserProvider davUserProvider,
                                                                     CalendarResolver calendarResolver,
                                                                     MessageIdManager messageIdManager,
-                                                                    MessageId.Factory messageIdFactory) {
+                                                                    MessageId.Factory messageIdFactory,
+                                                                    AliasReverseResolver aliasReverseResolver) {
             return new CalDavEventRepository(davClient, sessionProvider, davUserProvider, calendarResolver,
-                messageIdManager, messageIdFactory);
+                messageIdManager, messageIdFactory, aliasReverseResolver);
         }
 
         @Provides
