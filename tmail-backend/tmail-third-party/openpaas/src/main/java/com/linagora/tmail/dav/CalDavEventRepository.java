@@ -21,20 +21,32 @@ package com.linagora.tmail.dav;
 import static com.linagora.tmail.james.jmap.model.CalendarEventAttendanceResults.AttendanceResult;
 import static org.apache.james.util.ReactorUtils.DEFAULT_CONCURRENCY;
 
+import java.io.ByteArrayInputStream;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
 
 import jakarta.inject.Inject;
+import jakarta.mail.internet.AddressException;
+import jakarta.mail.internet.InternetAddress;
+import jakarta.mail.internet.MimeUtility;
 
 import org.apache.commons.lang3.Strings;
 import org.apache.james.core.MailAddress;
+import org.apache.james.core.MaybeSender;
 import org.apache.james.core.Username;
 import org.apache.james.jmap.mail.BlobId;
 import org.apache.james.mailbox.MailboxSession;
+import org.apache.james.mailbox.MessageIdManager;
 import org.apache.james.mailbox.SessionProvider;
+import org.apache.james.mailbox.exception.MailboxException;
+import org.apache.james.mailbox.model.FetchGroup;
+import org.apache.james.mailbox.model.MessageId;
+import org.apache.james.mailbox.model.MessageResult;
 import org.reactivestreams.Publisher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,6 +54,7 @@ import org.slf4j.LoggerFactory;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.base.Preconditions;
+import com.google.common.collect.Streams;
 import com.linagora.tmail.dav.cal.CalendarListResponse;
 import com.linagora.tmail.dav.cal.FreeBusyRequest;
 import com.linagora.tmail.dav.cal.FreeBusyResponse;
@@ -50,6 +63,7 @@ import com.linagora.tmail.james.jmap.AttendanceStatus;
 import com.linagora.tmail.james.jmap.CalendarEventCancelledException;
 import com.linagora.tmail.james.jmap.CalendarEventNotFoundException;
 import com.linagora.tmail.james.jmap.CalendarEventRepository;
+import com.linagora.tmail.james.jmap.MessagePartBlobId;
 import com.linagora.tmail.james.jmap.calendar.CalendarEventModifier;
 import com.linagora.tmail.james.jmap.calendar.CalendarEventModifier.AttendeeNotFoundException;
 import com.linagora.tmail.james.jmap.calendar.CalendarResolver;
@@ -58,12 +72,13 @@ import com.linagora.tmail.james.jmap.model.CalendarEventParsed;
 import com.linagora.tmail.james.jmap.model.CalendarUidField;
 import com.linagora.tmail.james.jmap.model.EventAttendanceStatusEntry;
 import com.linagora.tmail.james.jmap.model.RecurrenceIdField;
+import com.linagora.tmail.mailet.AlignmentMode;
+import com.linagora.tmail.mailet.ITIPSenderAlignment;
 
 import net.fortuna.ical4j.model.Calendar;
 import net.fortuna.ical4j.model.Component;
 import net.fortuna.ical4j.model.Property;
 import net.fortuna.ical4j.model.component.VEvent;
-import net.fortuna.ical4j.model.property.Organizer;
 import net.fortuna.ical4j.model.property.Status;
 import net.fortuna.ical4j.model.property.immutable.ImmutableMethod;
 import reactor.core.publisher.Flux;
@@ -115,16 +130,22 @@ public class CalDavEventRepository implements CalendarEventRepository {
     private final SessionProvider sessionProvider;
     private final DavUserProvider davUserProvider;
     private final CalendarResolver calendarResolver;
+    private final MessageIdManager messageIdManager;
+    private final MessageId.Factory messageIdFactory;
 
     @Inject
     public CalDavEventRepository(DavClient davClient,
                                  SessionProvider sessionProvider,
                                  DavUserProvider davUserProvider,
-                                 CalendarResolver calendarResolver) {
+                                 CalendarResolver calendarResolver,
+                                 MessageIdManager messageIdManager,
+                                 MessageId.Factory messageIdFactory) {
         this.davClient = davClient;
         this.sessionProvider = sessionProvider;
         this.davUserProvider = davUserProvider;
         this.calendarResolver = calendarResolver;
+        this.messageIdManager = messageIdManager;
+        this.messageIdFactory = messageIdFactory;
     }
 
     @Override
@@ -189,7 +210,7 @@ public class CalDavEventRepository implements CalendarEventRepository {
                         error -> mayImport(username, eventUid)
                             .flatMap(mayImport -> {
                                 if (mayImport) {
-                                    return importEventViaITIP(username, calendar)
+                                    return importEventViaITIP(username, blobId, calendar, session)
                                         .then(updateEvent(username, eventUid, eventModifier));
                                 }
                                 return Mono.error(error);
@@ -238,35 +259,86 @@ public class CalDavEventRepository implements CalendarEventRepository {
         }
     }
 
-    private Mono<Void> importEventViaITIP(Username username, Calendar calendar) {
-        return davUserProvider.provide(username)
-            .flatMap(davUser -> {
+    private Mono<Void> importEventViaITIP(Username username, BlobId blobId, Calendar calendar, MailboxSession session) {
+        return senderOfTheMailHolding(blobId, session)
+            .switchIfEmpty(Mono.error(() -> new CalendarEventImportRefusedException("Can not import the event of blob '%s': it is not part of a mail with a known sender"
+                .formatted(blobId.value()))))
+            .flatMap(sender -> davUserProvider.provide(username)
+                .flatMap(davUser -> importEvent(username, davUser, blobId, calendar, sender)));
+    }
+
+    /**
+     * The event is handed to esn-sabre as sent by its organizer, as only then it creates it, or by the user when it names
+     * none. This can not overwrite a copy of the user: the import only happens once no calendar the user owns holds the
+     * event, see {@link #mayImport}.
+     *
+     * When the mail does not come from the organizer, nor from the delegate its SENT-BY names, the user was warned by the
+     * X-TWP-Message the CalDavCollect mailets added (see ITIPSenderMismatchWarning) and still asked for the event: the
+     * sender of the mail is recorded as the SENT-BY of the organizer, so that the calendar does not present the event as
+     * coming from the organizer alone.
+     */
+    private Mono<Void> importEvent(Username username, DavUser davUser, BlobId blobId, Calendar calendar, MailAddress sender) {
+        Optional<MailAddress> organizer = ITIPSenderAlignment.firstOrganizer(calendar);
+        return Mono.fromCallable(() -> organizer.isPresent() ? organizer.get() : username.asMailAddress())
+            .flatMap(itipSender -> sendITIPRequest(username, davUser, recordingTheSender(username, blobId, calendar, sender, organizer), itipSender));
+    }
+
+    private static Calendar recordingTheSender(Username username, BlobId blobId, Calendar calendar, MailAddress sender, Optional<MailAddress> organizer) {
+        if (organizer.isEmpty() || ITIPSenderAlignment.isSatisfied(AlignmentMode.STRICT, sender, calendar)) {
+            return calendar;
+        }
+        LOGGER.info("Importing the event of blob '{}' for {}: its mail comes from {}, not from its organizer {}",
+            blobId.value(), username.asString(), sender.asString(), organizer.get().asString());
+        return ITIPSenderAlignment.withOrganizerSentBy(copyOf(calendar), sender);
+    }
+
+    private static Calendar copyOf(Calendar calendar) {
+        return CalendarEventParsed.parseICal4jCalendar(new ByteArrayInputStream(calendar.toString().getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private Mono<Void> sendITIPRequest(Username username, DavUser davUser, Calendar calendar, MailAddress sender) {
+        try {
+            VEvent vevent = (VEvent) calendar.getComponent(Component.VEVENT)
+                .orElseThrow(() -> new RuntimeException("No VEVENT found in calendar"));
+
+            ObjectMapper mapper = new ObjectMapper();
+            ObjectNode node = mapper.createObjectNode();
+            node.put("ical", calendar.toString());
+            node.put("sender", sender.asString());
+            node.put("recipient", username.asString());
+            node.put("replyTo", sender.asString());
+            vevent.getUid().ifPresent(uid -> node.put("uid", uid.getValue()));
+            vevent.getDateStamp().ifPresent(ds -> node.put("dtstamp", ds.getValue()));
+            calendar.getProperty(Property.METHOD).ifPresent(m -> node.put("method", m.getValue()));
+            Optional.ofNullable(vevent.getSequence()).ifPresent(seq -> node.put("sequence", seq.getValue()));
+            Optional.ofNullable(vevent.getRecurrenceId()).ifPresent(rid -> node.put("recurrence-id", rid.getValue()));
+
+            return davClient.caldav(username).sendITIPRequest(
+                URI.create(CalDavClient.CALENDAR_PATH + davUser.userId().value()),
+                mapper.writeValueAsBytes(node));
+        } catch (Exception e) {
+            return Mono.error(e);
+        }
+    }
+
+    private Mono<MailAddress> senderOfTheMailHolding(BlobId blobId, MailboxSession session) {
+        return Mono.justOrEmpty(OptionConverters.toJava(MessagePartBlobId.tryParse(messageIdFactory, blobId.value().toString()).toOption())
+                .map(MessagePartBlobId::getMessageId))
+            .flatMap(messageId -> Flux.from(messageIdManager.getMessagesReactive(List.of(messageId), FetchGroup.HEADERS, session)).next())
+            .flatMap(message -> Mono.fromCallable(() -> fromAddress(message)).flatMap(Mono::justOrEmpty));
+    }
+
+    private static Optional<MailAddress> fromAddress(MessageResult message) throws MailboxException {
+        return Streams.stream(message.getHeaders().headers())
+            .filter(header -> header.getName().equalsIgnoreCase("From"))
+            .findFirst()
+            .flatMap(header -> {
                 try {
-                    VEvent vevent = (VEvent) calendar.getComponent(Component.VEVENT)
-                        .orElseThrow(() -> new RuntimeException("No VEVENT found in calendar"));
-
-                    String organizerEmail = Optional.ofNullable(vevent.getOrganizer())
-                        .map(Organizer::getCalAddress)
-                        .map(uri -> uri.getSchemeSpecificPart().isEmpty() ? uri.toString() : uri.getSchemeSpecificPart())
-                        .orElse(username.asString());
-
-                    ObjectMapper mapper = new ObjectMapper();
-                    ObjectNode node = mapper.createObjectNode();
-                    node.put("ical", calendar.toString());
-                    node.put("sender", organizerEmail);
-                    node.put("recipient", username.asString());
-                    node.put("replyTo", organizerEmail);
-                    vevent.getUid().ifPresent(uid -> node.put("uid", uid.getValue()));
-                    vevent.getDateStamp().ifPresent(ds -> node.put("dtstamp", ds.getValue()));
-                    calendar.getProperty(Property.METHOD).ifPresent(m -> node.put("method", m.getValue()));
-                    Optional.ofNullable(vevent.getSequence()).ifPresent(seq -> node.put("sequence", seq.getValue()));
-                    Optional.ofNullable(vevent.getRecurrenceId()).ifPresent(rid -> node.put("recurrence-id", rid.getValue()));
-
-                    return davClient.caldav(username).sendITIPRequest(
-                        URI.create(CalDavClient.CALENDAR_PATH + davUser.userId().value()),
-                        mapper.writeValueAsBytes(node));
-                } catch (Exception e) {
-                    return Mono.error(e);
+                    return Arrays.stream(InternetAddress.parseHeader(MimeUtility.unfold(header.getValue()), false))
+                        .findFirst()
+                        .flatMap(address -> MaybeSender.getMailSender(address.getAddress()).asOptional());
+                } catch (AddressException e) {
+                    return Optional.empty();
                 }
             });
     }

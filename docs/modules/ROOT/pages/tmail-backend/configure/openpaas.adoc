@@ -89,8 +89,9 @@ Local senders and `REPLY` messages are not flagged. Incoming `X-TWP-Message` hea
 warning code are removed before the server computes its warning; warnings with other codes are preserved.
 +
 Answering an invitation (`CalendarEvent/accept`, `maybe`, `reject`) imports it if missing from the user's calendar.
-Import is refused if an owned calendar already holds the UID or the lookup cannot establish its absence.
-Subscribed and delegated calendars do not block import into an owned calendar.
+Import requires a source email with a valid `From`. If the sender is not aligned with the organizer or its delegate,
+that `From` is recorded as the organizer's `SENT-BY`. Import is refused if an owned calendar already holds the UID
+or the lookup cannot establish its absence. Subscribed and delegated calendars do not block import into an owned calendar.
 
 === Example
 This configuration contains all mailets necessary to read ics attachments in mail and send them to dav server.

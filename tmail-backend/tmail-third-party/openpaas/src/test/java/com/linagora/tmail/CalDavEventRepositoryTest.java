@@ -46,7 +46,12 @@ import java.util.stream.Stream;
 import org.apache.james.core.Username;
 import org.apache.james.jmap.mail.BlobId;
 import org.apache.james.jmap.mail.PartId;
+import org.apache.james.mailbox.MessageManager;
+import org.apache.james.mailbox.MailboxSession;
+import org.apache.james.mailbox.model.MailboxPath;
 import org.apache.james.mailbox.inmemory.manager.InMemoryIntegrationResources;
+import org.apache.james.mime4j.dom.Message;
+import org.apache.james.mime4j.stream.RawField;
 import org.assertj.core.api.SoftAssertions;
 import org.awaitility.Awaitility;
 import org.awaitility.core.ConditionFactory;
@@ -64,6 +69,7 @@ import com.linagora.tmail.api.OpenPaasRestClient;
 import com.linagora.tmail.configuration.DavConfiguration;
 import com.linagora.tmail.dav.CalDavClient;
 import com.linagora.tmail.dav.CalDavEventRepository;
+import com.linagora.tmail.dav.CalendarEventImportRefusedException;
 import com.linagora.tmail.dav.DavClientException;
 import com.linagora.tmail.dav.DavCalendarObject;
 import com.linagora.tmail.dav.DavClient;
@@ -109,6 +115,8 @@ class CalDavEventRepositoryTest {
     @RegisterExtension
     static DockerOpenPaasExtension dockerOpenPaasExtension = new DockerOpenPaasExtension(DockerOpenPaasSetup.SINGLETON);
 
+    private static final String ORGANIZER = "user_8f960db2-199e-42d2-97ac-65ddc344b96e@open-paas.org";
+
     private static OpenPaasUser openPaasUser;
     private static OpenPaasUser aliceOpenPaasUser;
 
@@ -138,7 +146,9 @@ class CalDavEventRepositoryTest {
         testee = new CalDavEventRepository(davClient,
             resources.getMailboxManager().getSessionProvider(),
             new OpenPaasDavUserProvider(openPaasRestClient, davClient),
-            calendarResolver);
+            calendarResolver,
+            resources.getMessageIdManager(),
+            resources.getMessageIdFactory());
 
         setupNewTestUser();
     }
@@ -170,7 +180,7 @@ class CalDavEventRepositoryTest {
             "UID:" + eventUid + "\n" +
             "DTSTART;TZID=Europe/Paris:20250409T110000\n" +
             "DTEND;TZID=Europe/Paris:20250409T120000\n" +
-            "ORGANIZER;CN=John1 Doe1:user_8f960db2-199e-42d2-97ac-65ddc344b96e@open-paas.org\n" +
+            "ORGANIZER;CN=John1 Doe1:" + ORGANIZER + "\n" +
             "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE;ROLE=REQ-PARTICIPANT;CUTYPE=INDIVIDUAL;CN=John2 Doe2;SCHEDULE-STATUS=1.2:mailto:" + openPaasUser.email().asString() +"\n" +
             "DTSTAMP:20250331T083652Z\n" + recurrenceIdField.map(rci -> rci + "\n").orElse("") +
             "SEQUENCE:1\n" +
@@ -182,7 +192,27 @@ class CalDavEventRepositoryTest {
         when(calendarResolver.resolveRequestCalendar(any(), any(), any()))
             .thenReturn(SMono.just(calendar));
 
-        return BlobId.of(new Random().nextInt(1_000_000) + "").get();
+        return mailHoldingTheEvent(ORGANIZER);
+    }
+
+    private BlobId mailHoldingTheEvent(String from) {
+        try {
+            var mailboxManager = resources.getMailboxManager();
+            MailboxSession session = mailboxManager.createSystemSession(testUser);
+            MailboxPath inbox = MailboxPath.inbox(testUser);
+            if (!Mono.from(mailboxManager.mailboxExists(inbox, session)).block()) {
+                mailboxManager.createMailbox(inbox, session);
+            }
+            Message.Builder builder = Message.Builder.of().setSubject("Invitation").setBody("An invitation", StandardCharsets.UTF_8);
+            if (from != null) {
+                builder.addField(new RawField("From", from));
+            }
+            var appended = mailboxManager.getMailbox(inbox, session)
+                .appendMessage(MessageManager.AppendCommand.from(builder), session);
+            return BlobId.of(BlobId.of(appended.getId().getMessageId()).get(), PartId.parse("2").get()).get();
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
     }
 
     static Stream<PartStat> providePartStat() {
@@ -904,7 +934,7 @@ class CalDavEventRepositoryTest {
             "UID:" + eventUidA + "\n" +
             "DTSTART;TZID=Europe/Paris:20250409T110000\n" +
             "DTEND;TZID=Europe/Paris:20250409T120000\n" +
-            "ORGANIZER;CN=John1 Doe1:user_8f960db2-199e-42d2-97ac-65ddc344b96e@open-paas.org\n" +
+            "ORGANIZER;CN=John1 Doe1:" + ORGANIZER + "\n" +
             "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE;ROLE=REQ-PARTICIPANT;CUTYPE=INDIVIDUAL;CN=John2 Doe2;SCHEDULE-STATUS=1.2:mailto:" + openPaasUser.email().asString() +"\n" +
             "DTSTAMP:20250331T083652Z\n" +
             "RECURRENCE-ID;TZID=Europe/Paris:20250409T090000\n" +
@@ -932,14 +962,14 @@ class CalDavEventRepositoryTest {
                 "DTSTART;TZID=Europe/Paris:20250328T090000\n" +
                 "DTEND;TZID=Europe/Paris:20250328T100000\n" +
                 "RRULE:FREQ=WEEKLY;COUNT=4;BYDAY=WE\n" +
-                "ORGANIZER;CN=John1 Doe1:user_8f960db2-199e-42d2-97ac-65ddc344b96e@open-paas.org\n" +
+                "ORGANIZER;CN=John1 Doe1:" + ORGANIZER + "\n" +
                 "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE;ROLE=REQ-PARTICIPANT;CUTYPE=INDIVIDUAL;CN=John2 Doe2:mailto:" + openPaasUser.email().asString() +"\n" +
                 "END:VEVENT\n" +
                 "BEGIN:VEVENT\n" +
                 "UID:" + eventUidA + "\n" +
                 "DTSTART;TZID=Europe/Paris:20250409T110000\n" +
                 "DTEND;TZID=Europe/Paris:20250409T120000\n" +
-                "ORGANIZER;CN=John1 Doe1:user_8f960db2-199e-42d2-97ac-65ddc344b96e@open-paas.org\n" +
+                "ORGANIZER;CN=John1 Doe1:" + ORGANIZER + "\n" +
                 "RECURRENCE-ID;TZID=Europe/Paris:20250409T090000\n" +
                 "SEQUENCE:2\n" +
                 "ATTENDEE;RSVP=TRUE;ROLE=REQ-PARTICIPANT;CUTYPE=INDIVIDUAL;CN=John2 Doe2;PARTSTAT=ACCEPTED:mailto:" + openPaasUser.email().asString() +"\n" +
@@ -1057,7 +1087,8 @@ class CalDavEventRepositoryTest {
         }).when(failingClient).caldav(any());
         CalDavEventRepository failingRepository = new CalDavEventRepository(failingClient,
             resources.getMailboxManager().getSessionProvider(),
-            username -> Mono.just(new DavUser(openPaasUser.id(), testUser)), calendarResolver);
+            username -> Mono.just(new DavUser(openPaasUser.id(), testUser)), calendarResolver,
+            resources.getMessageIdManager(), resources.getMessageIdFactory());
 
         assertThatThrownBy(() -> failingRepository.setAttendanceStatus(testUser, AttendanceStatus.Accepted, blobId).block())
             .isInstanceOf(DavClientException.class)
@@ -1128,7 +1159,137 @@ class CalDavEventRepositoryTest {
         DavClient client = spy(davClient);
         doReturn(calDavClient).when(client).caldav(testUser);
         return new CalDavEventRepository(client, resources.getMailboxManager().getSessionProvider(),
-            username -> Mono.just(new DavUser(openPaasUser.id(), testUser)), calendarResolver);
+            username -> Mono.just(new DavUser(openPaasUser.id(), testUser)), calendarResolver,
+            resources.getMessageIdManager(), resources.getMessageIdFactory());
+    }
+
+    @Test
+    void setAttendanceStatusShouldNotImportWhenTheBlobIsNotPartOfAMail() {
+        String uid = UUID.randomUUID().toString();
+        setupCalendarResolver(uid);
+        BlobId uploadedBlob = BlobId.of("uploaded-" + UUID.randomUUID()).get();
+
+        assertThatThrownBy(() -> testee.setAttendanceStatus(testUser, AttendanceStatus.Accepted, uploadedBlob).block())
+            .isInstanceOf(CalendarEventImportRefusedException.class);
+
+        assertThat(davClient.caldav(testUser).getCalendarObjects(new DavUser(openPaasUser.id(), testUser), new DavUid(uid)).collectList().block())
+            .isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "not-an-email", "broken <address"})
+    void setAttendanceStatusShouldNotImportWhenTheMailHasAnInvalidFrom(String from) {
+        String uid = UUID.randomUUID().toString();
+        setupCalendarResolver(uid);
+        BlobId blobId = mailHoldingTheEvent(from);
+
+        assertThatThrownBy(() -> testee.setAttendanceStatus(testUser, AttendanceStatus.Accepted, blobId).block())
+            .isInstanceOf(CalendarEventImportRefusedException.class);
+    }
+
+    @Test
+    void setAttendanceStatusShouldNotImportWhenTheMailHasNoFrom() {
+        String uid = UUID.randomUUID().toString();
+        setupCalendarResolver(uid);
+        BlobId blobId = mailHoldingTheEvent(null);
+
+        assertThatThrownBy(() -> testee.setAttendanceStatus(testUser, AttendanceStatus.Accepted, blobId).block())
+            .isInstanceOf(CalendarEventImportRefusedException.class);
+    }
+
+    @Test
+    void setAttendanceStatusShouldImportWhenTheFromIncludesADisplayName() {
+        String uid = UUID.randomUUID().toString();
+        setupCalendarResolver(uid);
+        BlobId blobId = mailHoldingTheEvent("Organizer <organizer@open-paas.org>");
+
+        assertThatCode(() -> testee.setAttendanceStatus(testUser, AttendanceStatus.Accepted, blobId).block())
+            .doesNotThrowAnyException();
+
+        assertThat(storedEventForImportGuard(uid)).contains("PARTSTAT=ACCEPTED");
+    }
+
+    @Test
+    void setAttendanceStatusShouldImportRecordingTheSenderWhenItIsNotTheOrganizer() {
+        String uid = UUID.randomUUID().toString();
+        setupCalendarResolver(uid);
+        BlobId blobId = mailHoldingTheEvent("attacker@evil.org");
+
+        assertThatCode(() -> testee.setAttendanceStatus(testUser, AttendanceStatus.Accepted, blobId).block())
+            .doesNotThrowAnyException();
+
+        assertThat(storedEventForImportGuard(uid).replace("\r\n ", ""))
+            .contains("PARTSTAT=ACCEPTED")
+            .containsPattern("ORGANIZER;[^\\r\\n]*SENT-BY=\"mailto:attacker@evil.org\"[^\\r\\n]*:(?i:mailto:)?" + ORGANIZER);
+    }
+
+    @Test
+    void setAttendanceStatusShouldPreserveAnAlignedOrganizer() {
+        String uid = UUID.randomUUID().toString();
+        BlobId blobId = setupCalendarResolver(uid);
+
+        testee.setAttendanceStatus(testUser, AttendanceStatus.Accepted, blobId).block();
+
+        assertThat(storedEventForImportGuard(uid)).contains("PARTSTAT=ACCEPTED").doesNotContain("SENT-BY");
+    }
+
+    @Test
+    void setAttendanceStatusShouldRecordASenderSharingTheDomainOfTheOrganizer() {
+        String uid = UUID.randomUUID().toString();
+        setupCalendarResolver(uid);
+        BlobId blobId = mailHoldingTheEvent("calendar@open-paas.org");
+
+        testee.setAttendanceStatus(testUser, AttendanceStatus.Accepted, blobId).block();
+
+        assertThat(storedEventForImportGuard(uid).replace("\r\n ", ""))
+            .contains("SENT-BY=\"mailto:calendar@open-paas.org\"");
+    }
+
+    @Test
+    void setAttendanceStatusShouldKeepTheAlignedSentByDelegate() {
+        String uid = UUID.randomUUID().toString();
+        Calendar request = stringAsCalendar(calendarForImportGuard(uid, "organizer@external.org", testUser.asString())
+            .replace("BEGIN:VEVENT", "METHOD:REQUEST\nBEGIN:VEVENT")
+            .replace("ORGANIZER:", "ORGANIZER;SENT-BY=\"mailto:assistant@external.org\":"));
+        when(calendarResolver.resolveRequestCalendar(any(), any(), any())).thenReturn(SMono.just(request));
+        BlobId blobId = mailHoldingTheEvent("assistant@external.org");
+
+        testee.setAttendanceStatus(testUser, AttendanceStatus.Accepted, blobId).block();
+
+        assertThat(storedEventForImportGuard(uid).replace("\r\n ", ""))
+            .contains("SENT-BY=\"mailto:assistant@external.org\"");
+    }
+
+    @Test
+    void setAttendanceStatusShouldReplaceAnUnalignedSentByAndPreserveTheRequest() {
+        String uid = UUID.randomUUID().toString();
+        Calendar request = stringAsCalendar(calendarForImportGuard(uid, "organizer@external.org", testUser.asString())
+            .replace("BEGIN:VEVENT", "METHOD:REQUEST\nBEGIN:VEVENT")
+            .replace("ORGANIZER:", "ORGANIZER;SENT-BY=\"mailto:assistant@external.org\":"));
+        String originalRequest = request.toString();
+        when(calendarResolver.resolveRequestCalendar(any(), any(), any())).thenReturn(SMono.just(request));
+        BlobId blobId = mailHoldingTheEvent("attacker@evil.org");
+
+        testee.setAttendanceStatus(testUser, AttendanceStatus.Accepted, blobId).block();
+
+        assertThat(storedEventForImportGuard(uid).replace("\r\n ", ""))
+            .contains("SENT-BY=\"mailto:attacker@evil.org\"")
+            .doesNotContain("assistant@external.org");
+        assertThat(request.toString()).isEqualTo(originalRequest);
+    }
+
+    @Test
+    void setAttendanceStatusShouldImportAnEventWithoutOrganizer() {
+        String uid = UUID.randomUUID().toString();
+        Calendar request = stringAsCalendar(calendarForImportGuard(uid, "organizer@external.org", testUser.asString())
+            .replace("BEGIN:VEVENT", "METHOD:REQUEST\nBEGIN:VEVENT")
+            .replace("ORGANIZER:mailto:organizer@external.org\n", ""));
+        when(calendarResolver.resolveRequestCalendar(any(), any(), any())).thenReturn(SMono.just(request));
+        BlobId blobId = mailHoldingTheEvent(ORGANIZER);
+
+        testee.setAttendanceStatus(testUser, AttendanceStatus.Accepted, blobId).block();
+
+        assertThat(storedEventForImportGuard(uid)).contains("PARTSTAT=ACCEPTED");
     }
 
     private String calendarForImportGuard(String uid, String organizer, String attendee) {
@@ -1226,7 +1387,7 @@ class CalDavEventRepositoryTest {
             "END:VCALENDAR\n";
         when(calendarResolver.resolveRequestCalendar(any(), any(), any()))
             .thenReturn(SMono.just(stringAsCalendar(requestCalendar)));
-        BlobId blobId = BlobId.of(new Random().nextInt(1_000_000) + "").get();
+        BlobId blobId = mailHoldingTheEvent("organizer@open-paas.org");
 
         // First reply imports the event via ITIP: CalDAV then stores the lone override, without master event
         assertThatCode(() -> testee.setAttendanceStatus(testUser, AttendanceStatus.Accepted, blobId).block())
