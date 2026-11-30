@@ -33,6 +33,10 @@ For more information about the OpenPaas integration, see xref:tmail-backend/feat
 | Timeout for DAV Rest client. Optional. Duration (support multiple time units cf `DurationParser`, default unit is milliseconds), defaults to 30 seconds.
 |===
 
+NOTE: The CalDAV integration (`CalDavCollect`, `RestrictiveCalDavCollect`, calendar event attendance and updates)
+requires esn-sabre 2.4.7.2 or later: events are looked up by UID with the esn-sabre calendar home event query
+(`POST /calendars/{userId}/events`).
+
 == CardDavCollectedContact
 
 This mailet collects contacts from mail recipients and stores them in a CardDAV server using the HTTP API.

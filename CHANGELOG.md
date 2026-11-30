@@ -128,6 +128,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 - [ENHANCEMENT] Contact autocomplete normalizes names to NFC and folds accents both ways: a decomposed (NFD) name is found by composed queries and the other way round (#3186).
 - [ENHANCEMENT] Labels and JMAP settings are bounded, over WebAdmin and JMAP alike: a label `displayName` is not blank and at most 255 characters, its description at most 4096 characters, and JMAP settings are size-limited.
 - [ENHANCEMENT] Username change: on a keyword collision, the label of the new user is kept instead of being replaced by the one of the old user, as rate limits already do.
+- [ENHANCEMENT] ISSUE-3199 CalDAV client: events are looked up by UID with a single esn-sabre calendar home event query (`POST /calendars/{userId}/events`) instead of a PROPFIND followed by one `REPORT` per calendar. Requires esn-sabre 2.4.7.2 or later.
 
 #### Fixes
 
