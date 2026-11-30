@@ -38,6 +38,7 @@ public class LinagoraTestJMAPServerModule extends TestJMAPServerModule {
     private final Map<String, Object> overrideJmapProperties;
 
     public LinagoraTestJMAPServerModule(Map<String, Object> overrideJmapProperties) {
+        super(overrideJmapProperties);
         this.overrideJmapProperties = overrideJmapProperties;
     }
 

@@ -24,15 +24,18 @@ import org.apache.james.JamesServerExtension;
 import org.apache.james.mailbox.model.MessageId;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
+import com.google.common.collect.ImmutableMap;
 import com.google.inject.util.Modules;
 import com.linagora.tmail.james.app.PostgresEncryptedMailboxModule;
 import com.linagora.tmail.james.common.LinagoraEmailSendMethodContract;
+import com.linagora.tmail.module.LinagoraTestJMAPServerModule;
 
 public class PostgresLinagoraEmailSendMethodTest implements LinagoraEmailSendMethodContract {
 
     @RegisterExtension
     static JamesServerExtension testExtension = JAMES_SERVER_EXTENSION_FUNCTION
-        .apply(Modules.combine(new PostgresEncryptedMailboxModule()))
+        .apply(Modules.combine(new PostgresEncryptedMailboxModule(),
+            new LinagoraTestJMAPServerModule(ImmutableMap.of("max.size.attachments.per.mail", "2000000"))))
         .lifeCycle(JamesServerExtension.Lifecycle.PER_CLASS)
         .build();
 

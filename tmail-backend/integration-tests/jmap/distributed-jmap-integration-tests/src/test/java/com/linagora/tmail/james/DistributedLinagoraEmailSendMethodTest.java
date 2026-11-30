@@ -27,6 +27,7 @@ import org.apache.james.modules.AwsS3BlobStoreExtension;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
 import com.datastax.oss.driver.api.core.uuid.Uuids;
+import com.google.common.collect.ImmutableMap;
 import com.linagora.tmail.blob.guice.BlobStoreConfiguration;
 import com.linagora.tmail.james.app.CassandraExtension;
 import com.linagora.tmail.james.app.DistributedEncryptedMailboxModule;
@@ -66,7 +67,7 @@ public class DistributedLinagoraEmailSendMethodTest implements LinagoraEmailSend
         .extension(new AwsS3BlobStoreExtension())
         .server(configuration -> DistributedServer.createServer(configuration)
             .overrideWith(new DistributedEncryptedMailboxModule())
-            .overrideWith(new LinagoraTestJMAPServerModule()))
+            .overrideWith(new LinagoraTestJMAPServerModule(ImmutableMap.of("max.size.attachments.per.mail", "2000000"))))
         .lifeCycle(JamesServerExtension.Lifecycle.PER_CLASS)
         .build();
 
