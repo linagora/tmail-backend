@@ -16,6 +16,13 @@ You can also find more detailed instructions for releases under the respective s
 
 Note: this section is in progress. It will be updated during all the development process until the release.
 
+### Calendar: invitation sender warnings and imports
+
+Concerned products: deployments using the OpenPaaS / esn-sabre calendar integration (`openpaas.properties`).
+
+No configuration change is required. External invitations failing sender alignment receive an `X-TWP-Message` warning
+with code `calendar-sender-mismatch`, for clients to display.
+
 ### SMTP: the shipped configurations limit messages to 20M
 
 Concerned products: deployments using the `smtpserver.xml` shipped in the images or the sample configurations

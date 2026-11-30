@@ -113,6 +113,7 @@ public class RestrictiveCalDavCollect extends GenericMailet {
 
     @Override
     public void service(Mail mail) throws MessagingException {
+        ITIPSenderMismatchWarning.apply(mail, sourceAttributeName, alignmentMode, getMailetContext());
         try {
             AttributeUtils.getValueAndCastFromMail(mail, sourceAttributeName, MAP_STRING_JSON_BYTES_CLASS)
                 .ifPresent(jsons -> jsons.values()
