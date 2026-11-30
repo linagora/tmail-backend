@@ -118,7 +118,7 @@ public class CardDavCollectedContact extends GenericMailet {
 
     private Mono<Void> createCollectedContactIfNotExists(Username sender, OpenPaaSUserId openPassUserId, CardDavCreationObjectRequest cardDavCreationObjectRequest, Mail mail) {
         CardDavClient cardDavClient = davClient.carddav(sender);
-        return cardDavClient.existsCollectedContact(openPassUserId, cardDavCreationObjectRequest.uid())
+        return cardDavClient.isKnownContact(openPassUserId, cardDavCreationObjectRequest)
             .filter(FunctionalUtils.identityPredicate().negate())
             .flatMap(exists -> cardDavClient.createCollectedContact(openPassUserId, cardDavCreationObjectRequest)
                 .then(auditCollectedContact(mail, sender, cardDavCreationObjectRequest)))
