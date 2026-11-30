@@ -45,6 +45,7 @@ import static com.linagora.tmail.dav.DavServerExtension.ALICE_VEVENT_1;
 import static com.linagora.tmail.dav.DavServerExtension.calendarEventsQueryResponse;
 import static com.linagora.tmail.dav.DavServerExtension.createDelegatedBasicAuthenticationToken;
 import static com.linagora.tmail.dav.DavServerExtension.itip;
+import static com.linagora.tmail.dav.DavServerExtension.report;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatCode;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
@@ -68,12 +69,15 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.http.Body;
 import com.linagora.tmail.dav.cal.FreeBusyRequest;
 import com.linagora.tmail.dav.cal.FreeBusyResponse;
 import com.linagora.tmail.dav.request.CardDavCreationObjectRequest;
+import com.linagora.tmail.dav.request.GetCalendarByEventIdRequestBody;
 import com.linagora.tmail.james.jmap.model.CalendarEventParsed;
 
 import ezvcard.parameter.EmailType;
@@ -492,6 +496,185 @@ class DavClientTest {
         assertThatThrownBy(() -> client.caldav(Username.of(ALICE)).sendITIPRequest(URI.create("/calendars/" + ALICE_ID), ITIP_PAYLOAD).block())
             .isInstanceOfSatisfying(DavClientException.class,
                 exception -> assertThat(exception.sabreResponse()).contains("a" + "😀".repeat(DavClientException.SABRE_RESPONSE_MAX_CHARS - 1)));
+    }
+
+    @Test
+    void queryCalendarByUidShouldDeserializeTheReport() {
+        DavUid uid = new DavUid("event-1234");
+        stubUidReport(uid, calendarObjectResponse("event.ics", uid.value()));
+
+        var response = client.caldav(ALICE_DAV_USER.username()).queryCalendarByUid(
+            URI.create("/calendars/" + ALICE_ID + "/" + ALICE_CALENDAR_1 + "/"), uid).block();
+
+        assertThat(response.getResponses()).hasSize(1);
+        assertThat(response.getResponses().getFirst().getHrefValue())
+            .contains("/calendars/" + ALICE_ID + "/" + ALICE_CALENDAR_1 + "/event.ics");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"team-event-1234", "EVENT-1234"})
+    void queryCalendarByUidShouldPreserveOtherReturnedUids(String otherUid) {
+        DavUid uid = new DavUid("event-1234");
+        stubUidReport(uid, calendarObjectResponse("event.ics", otherUid));
+
+        var response = client.caldav(ALICE_DAV_USER.username()).queryCalendarByUid(
+            URI.create("/calendars/" + ALICE_ID + "/" + ALICE_CALENDAR_1 + "/"), uid).block();
+
+        assertThat(response.getResponses().getFirst().getProp().orElseThrow().getCalendarData().orElseThrow().getValue())
+            .contains("UID:" + otherUid);
+    }
+
+    @Test
+    void queryCalendarByUidShouldPreserveTheEncodedCalendarPath() {
+        URI calendar = URI.create("/calendars/" + ALICE_ID + "/personal%20calendar/");
+        davServerExtension.stubFor(report(calendar.getRawPath())
+            .willReturn(aResponse().withStatus(207).withBody("<d:multistatus xmlns:d=\"DAV:\"/>")));
+
+        assertThat(client.caldav(ALICE_DAV_USER.username()).queryCalendarByUid(calendar, ALICE_VEVENT_1).block().getResponses())
+            .isEmpty();
+    }
+
+    @Test
+    void queryCalendarByUidShouldAllowAnEmptyMultistatus() {
+        DavUid uid = new DavUid("event-1234");
+        stubUidReport(uid);
+
+        var response = client.caldav(ALICE_DAV_USER.username()).queryCalendarByUid(
+            URI.create("/calendars/" + ALICE_ID + "/" + ALICE_CALENDAR_1 + "/"), uid).block();
+
+        assertThat(response.getResponses()).isEmpty();
+    }
+
+    @Test
+    void queryCalendarByUidShouldLeaveCalendarDataUnparsed() {
+        DavUid uid = new DavUid("event-1234");
+        stubUidReport(uid, """
+            <d:response><d:href>/broken.ics</d:href><d:propstat><d:prop>
+              <cal:calendar-data>not an iCalendar</cal:calendar-data>
+            </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+            """);
+
+        var response = client.caldav(ALICE_DAV_USER.username()).queryCalendarByUid(
+            URI.create("/calendars/" + ALICE_ID + "/" + ALICE_CALENDAR_1 + "/"), uid).block();
+
+        assertThat(response.getResponses().getFirst().getProp().orElseThrow().getCalendarData().orElseThrow().getValue())
+            .isEqualTo("not an iCalendar");
+    }
+
+    @Test
+    void queryCalendarByUidShouldPreserveAResponseWithoutCalendarData() {
+        DavUid uid = new DavUid("event-1234");
+        stubUidReport(uid, """
+            <d:response><d:href>/unreadable.ics</d:href>
+              <d:propstat><d:prop/><d:status>HTTP/1.1 403 Forbidden</d:status></d:propstat>
+            </d:response>
+            """);
+
+        var response = client.caldav(ALICE_DAV_USER.username()).queryCalendarByUid(
+            URI.create("/calendars/" + ALICE_ID + "/" + ALICE_CALENDAR_1 + "/"), uid).block();
+
+        assertThat(response.getResponses()).hasSize(1);
+        assertThat(response.getResponses().getFirst().getProp().orElseThrow().getCalendarData()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {403, 500})
+    void queryCalendarByUidShouldPropagateQueryFailures(int status) {
+        URI calendar = URI.create("/calendars/" + ALICE_ID + "/" + ALICE_CALENDAR_1 + "/");
+        davServerExtension.stubFor(report(calendar.getPath()).willReturn(aResponse().withStatus(status)));
+
+        assertThatThrownBy(() -> client.caldav(ALICE_DAV_USER.username()).queryCalendarByUid(calendar, ALICE_VEVENT_1).block())
+            .isInstanceOf(DavClientException.class)
+            .hasMessageContaining("Unexpected status code: " + status);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "not XML"})
+    void queryCalendarByUidShouldRejectAnInvalidReportBody(String body) {
+        URI calendar = URI.create("/calendars/" + ALICE_ID + "/" + ALICE_CALENDAR_1 + "/");
+        davServerExtension.stubFor(report(calendar.getPath()).willReturn(aResponse().withStatus(207).withBody(body)));
+
+        assertThatThrownBy(() -> client.caldav(ALICE_DAV_USER.username()).queryCalendarByUid(calendar, ALICE_VEVENT_1).block())
+            .isInstanceOf(RuntimeException.class);
+    }
+
+    @Test
+    void findUserOwnedCalendarsShouldRequestPersonalCalendarsAsJson() {
+        stubOwnedCalendarList("""
+            {"_embedded":{"dav:calendar":[
+                {"_links":{"self":{"href":"https://dav.example/calendars/%s/work.json.json"}}},
+                {"_links":{"self":{"href":"/calendars/%s/personal%%20calendar.json"}}},
+                {"_links":{"self":{"href":"/calendars/%s/work.json.json"}}}
+            ]}}
+            """.formatted(ALICE_ID, ALICE_ID, ALICE_ID));
+
+        assertThat(client.caldav(ALICE_DAV_USER.username()).findUserOwnedCalendars(ALICE_DAV_USER).block().hrefs())
+            .containsExactly("https://dav.example/calendars/" + ALICE_ID + "/work.json.json",
+                "/calendars/" + ALICE_ID + "/personal%20calendar.json",
+                "/calendars/" + ALICE_ID + "/work.json.json");
+        davServerExtension.verify(getRequestedFor(urlEqualTo("/calendars/" + ALICE_ID + "?personal=true"))
+            .withHeader("Accept", equalTo("application/json"))
+            .withHeader("Authorization", equalTo(createDelegatedBasicAuthenticationToken(ALICE))));
+    }
+
+    @Test
+    void findUserOwnedCalendarsShouldAllowAnEmptyCalendarList() {
+        stubOwnedCalendarList("{\"_embedded\":{\"dav:calendar\":[]}}");
+
+        assertThat(client.caldav(ALICE_DAV_USER.username()).findUserOwnedCalendars(ALICE_DAV_USER).block().hrefs())
+            .isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "null", "{}", "not json", "{\"_embedded\":{\"dav:calendar\":{}}}"})
+    void findUserOwnedCalendarsShouldRejectAnInvalidCalendarList(String payload) {
+        stubOwnedCalendarList(payload);
+
+        assertThatThrownBy(() -> client.caldav(ALICE_DAV_USER.username()).findUserOwnedCalendars(ALICE_DAV_USER).block().hrefs())
+            .isInstanceOf(DavClientException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {403, 500})
+    void findUserOwnedCalendarsShouldFailWhenTheServerRejectsTheRequest(int status) {
+        davServerExtension.stubFor(get("/calendars/" + ALICE_ID + "?personal=true")
+            .willReturn(aResponse().withStatus(status).withBody("Calendar lookup failed")));
+
+        assertThatThrownBy(() -> client.caldav(ALICE_DAV_USER.username()).findUserOwnedCalendars(ALICE_DAV_USER).block().hrefs())
+            .isInstanceOf(DavClientException.class)
+            .hasMessageContaining("Unexpected status code: " + status)
+            .hasMessageContaining("Calendar lookup failed");
+    }
+
+    private void stubUidReport(DavUid requested, String... responses) {
+        davServerExtension.stubFor(
+            report("/calendars/%s/%s/".formatted(ALICE_ID, ALICE_CALENDAR_1))
+                .withRequestBody(equalTo(new GetCalendarByEventIdRequestBody(requested).value()))
+                .willReturn(aResponse().withStatus(207).withBody("""
+                    <d:multistatus xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav">
+                    %s
+                    </d:multistatus>""".formatted(String.join("\n", responses)))));
+    }
+
+    private static String calendarObjectResponse(String fileName, String uid) {
+        return """
+            <d:response><d:href>/calendars/%s/%s/%s</d:href>
+              <d:propstat><d:prop><d:getetag>"1"</d:getetag><cal:calendar-data>BEGIN:VCALENDAR
+            VERSION:2.0
+            PRODID:-//test//EN
+            BEGIN:VEVENT
+            UID:%s
+            DTSTAMP:20250101T000000Z
+            DTSTART:20250101T100000Z
+            ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:bob@domain.tld
+            END:VEVENT
+            END:VCALENDAR</cal:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+            """.formatted(ALICE_ID, ALICE_CALENDAR_1, fileName, uid);
+    }
+
+    private void stubOwnedCalendarList(String payload) {
+        davServerExtension.stubFor(get("/calendars/" + ALICE_ID + "?personal=true")
+            .willReturn(ok(payload).withHeader("Content-Type", "application/json")));
     }
 
     @Test

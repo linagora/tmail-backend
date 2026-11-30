@@ -23,6 +23,8 @@ Concerned products: deployments using the OpenPaaS / esn-sabre calendar integrat
 No configuration change is required. External invitations failing sender alignment receive an `X-TWP-Message` warning
 with code `calendar-sender-mismatch`, for clients to display.
 
+Import is refused if an owned calendar holds the UID or its absence cannot be verified.
+
 ### SMTP: the shipped configurations limit messages to 20M
 
 Concerned products: deployments using the `smtpserver.xml` shipped in the images or the sample configurations

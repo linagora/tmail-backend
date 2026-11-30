@@ -240,6 +240,10 @@ public class DavServerExtension extends WireMockExtension {
         return request("PROPFIND", new UrlPattern(equalTo(url), !USE_REGEX));
     }
 
+    public static MappingBuilder report(String url) {
+        return request("REPORT", new UrlPattern(equalTo(url), !USE_REGEX));
+    }
+
     public static MappingBuilder itip(String url) {
         return request("ITIP", new UrlPattern(equalTo(url), !USE_REGEX));
     }
