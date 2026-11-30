@@ -39,6 +39,7 @@ import net.fortuna.ical4j.model.property.Uid;
 import scala.jdk.javaapi.CollectionConverters;
 
 public record DavCalendarObject(URI uri, Calendar calendarData, String eTag) {
+    private static final String ETAG_NOT_FOUND = "ETag_NOT_FOUND";
 
     public static Optional<DavCalendarObject> fromDavResponse(DavResponse davResponse) {
         return davResponse.getProp()
@@ -50,7 +51,7 @@ public record DavCalendarObject(URI uri, Calendar calendarData, String eTag) {
                 new DavCalendarObject(
                     davResponse.getHrefValue().map(DavCalendarObject::asUri).orElseThrow(() ->
                         new DavClientException("Unable to find calendar object Href in dav response: " + davResponse)),
-                    calendar, davResponse.getProp().flatMap(DavProp::getETag).orElse("ETag_NOT_FOUND")));
+                    calendar, davResponse.getProp().flatMap(DavProp::getETag).orElse(ETAG_NOT_FOUND)));
     }
 
     private static URI asUri(String href) {
@@ -59,6 +60,13 @@ public record DavCalendarObject(URI uri, Calendar calendarData, String eTag) {
         } catch (IllegalArgumentException e) {
             throw new DavClientException("Invalid calendar object Href in dav response: " + href, e);
         }
+    }
+
+    /**
+     * A known ETag allows writing this version conditionally (If-Match) without fetching it again.
+     */
+    public boolean hasETag() {
+        return eTag != null && !eTag.isBlank() && !ETAG_NOT_FOUND.equals(eTag);
     }
 
     public CalendarEventParsed parse(Optional<String> recurrenceId) {
