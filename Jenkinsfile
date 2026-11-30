@@ -146,11 +146,27 @@ def reportBuildFailure() {
 // hung on it). Without it, each JVM builds its own image, a few seconds at most.
 def runTestBranch(String branch, boolean integrationModules) {
     tee("ci-logs/Test - ${branch}.log") {
-        withEnv(["INTEGRATION_BRANCH=${integrationModules}", "RESOURCES_FILE=${env.WORKSPACE}/ci-logs/test-resources-${branch}.txt"]) {
+        withEnv(["INTEGRATION_BRANCH=${integrationModules}", "RESOURCES_FILE=${env.WORKSPACE}/ci-logs/test-resources-${branch}.txt",
+                 "HEAP_DIAG=${env.WORKSPACE}/heap-diag/${branch}"]) {
             dir('tmail-backend') {
                 sh '''
-                    (set +x; free -m | head -n 1; while true; do echo "$(date +%T) $(free -m | sed -n 2p) load $(cut -d ' ' -f 1-3 /proc/loadavg)"; sleep 30; done) > "$RESOURCES_FILE" 2>&1 &
-                    trap "kill $! 2>/dev/null || true" EXIT
+                    (set +x; echo "nproc $(nproc)"; free -m | head -n 1; while true; do echo "$(date +%T) $(free -m | sed -n 2p) load $(cut -d ' ' -f 1-3 /proc/loadavg)"; sleep 30; done) > "$RESOURCES_FILE" 2>&1 &
+                    RESOURCES_PID=$!
+                    # Heap investigation: GC log and heap dump on OOM of every JVM, and a live heap histogram
+                    # (forces a full GC) of every surefire fork each minute
+                    mkdir -p "$HEAP_DIAG"
+                    export JAVA_TOOL_OPTIONS="-Xlog:gc:file=$HEAP_DIAG/gc-%p.log:time,uptime -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=$HEAP_DIAG"
+                    (set +x; while true; do
+                        for pid in $(pgrep -f surefirebooter); do
+                            readlink /proc/$pid/exe 2>/dev/null | grep -q java || continue
+                            module=$(tr '\\0' ' ' < /proc/$pid/cmdline | grep -o '[^ /]*/target/surefire' | head -n 1)
+                            echo "=== $(date +%T) pid $pid $module"
+                            jcmd $pid GC.class_histogram 2>&1 | awk 'NR <= 23 || /GuiceJamesServer$|InjectorImpl$|NioEventLoop$|EpollEventLoop$|BoundedElasticScheduler$|^Total/'
+                        done
+                        sleep 60
+                    done) > "$HEAP_DIAG/histograms.txt" 2>&1 &
+                    HISTO_PID=$!
+                    trap "kill $RESOURCES_PID $HISTO_PID 2>/dev/null || true" EXIT
                     INTEGRATION_MODULES=$(find integration-tests deployment-tests -name pom.xml -not -path '*/target/*' -not -path '*/src/*' | sed 's#/pom.xml$##' | sort | paste -sd , -)
                     test -n "$INTEGRATION_MODULES"
                     if [ "$INTEGRATION_BRANCH" = true ]; then
@@ -271,6 +287,8 @@ Please drop these changes from the pull request, or ask a linagora member to car
                 always {
                     junit(testResults: '**/surefire-reports/*.xml', allowEmptyResults: false)
                     archiveArtifacts artifacts: 'ci-logs/test-resources-*.txt', allowEmptyArchive: true, fingerprint: false
+                    sh 'find heap-diag -name "*.hprof" -exec gzip -1 {} + || true'
+                    archiveArtifacts artifacts: 'heap-diag/**', allowEmptyArchive: true, fingerprint: false
                 }
                 failure {
                     archiveArtifacts artifacts: '**/target/test-run.log' , fingerprint: true
