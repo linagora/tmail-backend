@@ -190,6 +190,7 @@
                     <excludedGroups>unstable</excludedGroups>
                     <properties>
                         <includeTags>junit5</includeTags>
+                        <configurationParameters>junit.jupiter.extensions.autodetection.enabled=true</configurationParameters>
                     </properties>
                 </configuration>
             </plugin>

@@ -143,6 +143,9 @@
                     <reuseForks>true</reuseForks>
                     <forkCount>2</forkCount>
                     <argLine>-Xms1024m -Xmx3072m -Djames.mime4j.buffer.recycling.enabled=false</argLine>
+                    <properties>
+                        <configurationParameters>junit.jupiter.extensions.autodetection.enabled=true</configurationParameters>
+                    </properties>
                 </configuration>
             </plugin>
         </plugins>
