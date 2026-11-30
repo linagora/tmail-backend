@@ -148,7 +148,8 @@ class CalDavEventRepositoryTest {
             new OpenPaasDavUserProvider(openPaasRestClient, davClient),
             calendarResolver,
             resources.getMessageIdManager(),
-            resources.getMessageIdFactory());
+            resources.getMessageIdFactory(),
+            username -> Flux.empty());
 
         setupNewTestUser();
     }
@@ -1088,7 +1089,7 @@ class CalDavEventRepositoryTest {
         CalDavEventRepository failingRepository = new CalDavEventRepository(failingClient,
             resources.getMailboxManager().getSessionProvider(),
             username -> Mono.just(new DavUser(openPaasUser.id(), testUser)), calendarResolver,
-            resources.getMessageIdManager(), resources.getMessageIdFactory());
+            resources.getMessageIdManager(), resources.getMessageIdFactory(), username -> Flux.empty());
 
         assertThatThrownBy(() -> failingRepository.setAttendanceStatus(testUser, AttendanceStatus.Accepted, blobId).block())
             .isInstanceOf(DavClientException.class)
@@ -1160,7 +1161,7 @@ class CalDavEventRepositoryTest {
         doReturn(calDavClient).when(client).caldav(testUser);
         return new CalDavEventRepository(client, resources.getMailboxManager().getSessionProvider(),
             username -> Mono.just(new DavUser(openPaasUser.id(), testUser)), calendarResolver,
-            resources.getMessageIdManager(), resources.getMessageIdFactory());
+            resources.getMessageIdManager(), resources.getMessageIdFactory(), username -> Flux.empty());
     }
 
     @Test

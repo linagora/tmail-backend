@@ -35,6 +35,7 @@ import jakarta.mail.internet.AddressException;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeUtility;
 
+import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.apache.james.core.MailAddress;
 import org.apache.james.core.MaybeSender;
@@ -47,6 +48,7 @@ import org.apache.james.mailbox.exception.MailboxException;
 import org.apache.james.mailbox.model.FetchGroup;
 import org.apache.james.mailbox.model.MessageId;
 import org.apache.james.mailbox.model.MessageResult;
+import org.apache.james.rrt.api.AliasReverseResolver;
 import org.reactivestreams.Publisher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -130,6 +132,7 @@ public class CalDavEventRepository implements CalendarEventRepository {
     private final SessionProvider sessionProvider;
     private final DavUserProvider davUserProvider;
     private final CalendarResolver calendarResolver;
+    private final AliasReverseResolver aliasReverseResolver;
     private final MessageIdManager messageIdManager;
     private final MessageId.Factory messageIdFactory;
 
@@ -139,11 +142,13 @@ public class CalDavEventRepository implements CalendarEventRepository {
                                  DavUserProvider davUserProvider,
                                  CalendarResolver calendarResolver,
                                  MessageIdManager messageIdManager,
-                                 MessageId.Factory messageIdFactory) {
+                                 MessageId.Factory messageIdFactory,
+                                 AliasReverseResolver aliasReverseResolver) {
         this.davClient = davClient;
         this.sessionProvider = sessionProvider;
         this.davUserProvider = davUserProvider;
         this.calendarResolver = calendarResolver;
+        this.aliasReverseResolver = aliasReverseResolver;
         this.messageIdManager = messageIdManager;
         this.messageIdFactory = messageIdFactory;
     }
@@ -151,17 +156,22 @@ public class CalDavEventRepository implements CalendarEventRepository {
     @Override
     public Publisher<CalendarEventAttendanceResults> getAttendanceStatus(Username username, List<BlobId> blobIds) {
         return davUserProvider.provide(username)
-            .flatMapMany(davUser -> Flux.fromIterable(blobIds)
-                .flatMap(blobId -> getAttendanceStatus(davUser, blobId), DEFAULT_CONCURRENCY))
+            .flatMapMany(davUser -> addressesOf(username)
+                .flatMapMany(addresses -> Flux.fromIterable(blobIds)
+                    .flatMap(blobId -> getAttendanceStatus(davUser, addresses, blobId), DEFAULT_CONCURRENCY))
+                .onErrorResume(error -> Flux.fromIterable(blobIds)
+                    .map(blobId -> AttendanceResult().notDone(blobId, error))))
             .reduce(CalendarEventAttendanceResults::merge);
     }
 
-    private Mono<CalendarEventAttendanceResults> getAttendanceStatus(DavUser davUser, BlobId blobId) {
+    private Mono<CalendarEventAttendanceResults> getAttendanceStatus(DavUser davUser, List<String> addresses, BlobId blobId) {
         return fetchCalendarObject(davUser, blobId)
-            .flatMap(calendarEventParsed ->
-                Mono.justOrEmpty(OptionConverters.toJava(calendarEventParsed.getAttendanceStatus(davUser.username().asString())))
-                    .flatMap(attendanceStatus -> freeBusyQuery(davUser, calendarEventParsed)
-                        .map(freeBusyStatus -> EventAttendanceStatusEntry.of(blobId, attendanceStatus, FreeBusyStatus.FREE.equals(freeBusyStatus)))))
+            // The user may be listed under an alias; prefer the username when both are present.
+            .flatMap(calendarEventParsed -> Mono.justOrEmpty(addresses.stream()
+                    .flatMap(address -> OptionConverters.toJava(calendarEventParsed.getAttendanceStatus(address)).stream())
+                    .findFirst())
+                .flatMap(attendanceStatus -> freeBusyQuery(davUser, calendarEventParsed)
+                    .map(freeBusyStatus -> EventAttendanceStatusEntry.of(blobId, attendanceStatus, FreeBusyStatus.FREE.equals(freeBusyStatus)))))
             .map(AttendanceResult()::done)
             .switchIfEmpty(Mono.just(AttendanceResult().notFound(blobId)))
             .onErrorResume(error -> Mono.just(AttendanceResult().notDone(blobId, error)));
@@ -201,21 +211,29 @@ public class CalDavEventRepository implements CalendarEventRepository {
 
     private Mono<Void> setAttendanceStatus(Username username, BlobId blobId, AttendanceStatus attendanceStatus, MailboxSession session) {
         return calendarResolver.resolveRequestCalendar(blobId, session, OptionConverters.toScala(Optional.of(ImmutableMethod.REQUEST))).asJava()
-            .flatMap(calendar -> {
-                CalendarUidField eventUid = CalendarUidField.getEventUidFromCalendar(calendar);
-                CalendarEventModifier eventModifier = CalendarEventModifier.withPartStat(username.asString(), attendanceStatus.toPartStat(), calendar);
-                // The event may only be held by calendars the user does not attend, eg a subscribed calendar.
-                return updateEvent(username, eventUid, eventModifier)
-                    .onErrorResume(error -> error instanceof CalendarEventNotFoundException || error instanceof AttendeeNotFoundException,
-                        error -> mayImport(username, eventUid)
-                            .flatMap(mayImport -> {
-                                if (mayImport) {
-                                    return importEventViaITIP(username, blobId, calendar, session)
-                                        .then(updateEvent(username, eventUid, eventModifier));
-                                }
-                                return Mono.error(error);
-                            }));
-            });
+            .flatMap(calendar -> addressesOf(username)
+                .flatMap(addresses -> {
+                    CalendarUidField eventUid = CalendarUidField.getEventUidFromCalendar(calendar);
+                    CalendarEventModifier eventModifier = CalendarEventModifier.withPartStatOfAnyOf(addresses, attendanceStatus.toPartStat(), calendar);
+                    // The event may only be held by calendars the user does not attend, eg a subscribed calendar.
+                    return updateEvent(username, eventUid, eventModifier)
+                        .onErrorResume(error -> error instanceof CalendarEventNotFoundException || error instanceof AttendeeNotFoundException,
+                            error -> mayImport(username, eventUid)
+                                .flatMap(mayImport -> {
+                                    if (mayImport) {
+                                        return importEventViaITIP(username, blobId, calendar, session)
+                                            .then(updateEvent(username, eventUid, eventModifier));
+                                    }
+                                    return Mono.error(error);
+                                }));
+                }));
+    }
+
+    private Mono<List<String>> addressesOf(Username username) {
+        return Flux.concat(Mono.just(username.asString()),
+                Flux.from(aliasReverseResolver.listAddresses(username)).map(MailAddress::asString))
+            .distinct(StringUtils::toRootLowerCase)
+            .collectList();
     }
 
     /**
