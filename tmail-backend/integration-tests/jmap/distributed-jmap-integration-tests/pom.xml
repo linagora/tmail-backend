@@ -181,7 +181,7 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
-                    <argLine>-Xms512m -Xmx2048m</argLine>
+                    <argLine>-Xms512m -Xmx2048m -Djames.mime4j.buffer.recycling.enabled=false</argLine>
                     <reuseForks>true</reuseForks>
                     <forkCount>2</forkCount>
                     <forkedProcessTimeoutInSeconds>3600</forkedProcessTimeoutInSeconds>

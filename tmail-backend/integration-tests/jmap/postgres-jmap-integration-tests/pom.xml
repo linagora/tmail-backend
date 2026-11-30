@@ -142,7 +142,7 @@
                     <forkedProcessTimeoutInSeconds>7200</forkedProcessTimeoutInSeconds>
                     <reuseForks>true</reuseForks>
                     <forkCount>2</forkCount>
-                    <argLine>-Xms1024m -Xmx3072m</argLine>
+                    <argLine>-Xms1024m -Xmx3072m -Djames.mime4j.buffer.recycling.enabled=false</argLine>
                 </configuration>
             </plugin>
         </plugins>
