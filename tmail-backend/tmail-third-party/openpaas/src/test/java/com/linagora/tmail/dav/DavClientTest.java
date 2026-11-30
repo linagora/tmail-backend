@@ -53,6 +53,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
@@ -257,6 +258,30 @@ class DavClientTest {
     }
 
     @Test
+    void getCalendarObjectsShouldOnlyReturnCalendarObjectsHoldingTheExactUid() {
+        String caseVariant = "/calendars/" + ALICE_ID + "/" + ALICE_CALENDAR_1 + "/case-variant.ics";
+        String substringVariant = "/calendars/" + ALICE_ID + "/" + ALICE_CALENDAR_1 + "/substring-variant.ics";
+        stubCalendarObject(caseVariant, ok(vCalendar1WithUid(ALICE_VEVENT_1.value().toUpperCase(Locale.US))));
+        stubCalendarObject(substringVariant, ok(vCalendar1WithUid("prefix-" + ALICE_VEVENT_1.value() + "-suffix")));
+        davServerExtension.stubCalendarEventsQuery(ALICE_DAV_USER, ALICE_VEVENT_1,
+            okJson(calendarEventsQueryResponse(ALICE_ID, caseVariant, substringVariant, ALICE_CALENDAR_OBJECT_1)));
+
+        assertThat(client.caldav(ALICE_DAV_USER.username()).getCalendarObjects(ALICE_DAV_USER, ALICE_VEVENT_1).map(DavCalendarObject::uri).collectList().block())
+            .containsExactly(URI.create(ALICE_CALENDAR_OBJECT_1));
+    }
+
+    @Test
+    void getCalendarObjectShouldFetchCalendarObjectsWhoseNameHoldsASpace() {
+        String encodedHref = "/calendars/" + ALICE_ID + "/" + ALICE_CALENDAR_1 + "/my%20event.ics";
+        stubCalendarObject(encodedHref, ok().withBody(ClassLoaderUtils.getSystemResourceAsByteArray("VCALENDAR1.ics")));
+        davServerExtension.stubCalendarEventsQuery(ALICE_DAV_USER, ALICE_VEVENT_1,
+            okJson(calendarEventsQueryResponse(ALICE_ID, "/calendars/" + ALICE_ID + "/" + ALICE_CALENDAR_1 + "/my event.ics")));
+
+        assertThat(client.caldav(ALICE_DAV_USER.username()).getCalendarObject(ALICE_DAV_USER, ALICE_VEVENT_1).map(DavCalendarObject::uri).block())
+            .isEqualTo(URI.create(encodedHref));
+    }
+
+    @Test
     void getCalendarObjectShouldSkipCalendarObjectsThatCannotBeFetched() {
         stubCalendarObject(OTHER_CALENDAR_OBJECT, notFound());
         davServerExtension.stubCalendarEventsQuery(ALICE_DAV_USER, ALICE_VEVENT_1,
@@ -302,6 +327,11 @@ class DavClientTest {
 
         assertThatThrownBy(() -> client.caldav(ALICE_DAV_USER.username()).getCalendarObject(ALICE_DAV_USER, ALICE_VEVENT_1).block())
             .isInstanceOf(DavClientException.class);
+    }
+
+    private static String vCalendar1WithUid(String uid) {
+        return new String(ClassLoaderUtils.getSystemResourceAsByteArray("VCALENDAR1.ics"), StandardCharsets.UTF_8)
+            .replace("UID:" + ALICE_VEVENT_1.value(), "UID:" + uid);
     }
 
     private void stubCalendarObject(String href, ResponseDefinitionBuilder response) {
