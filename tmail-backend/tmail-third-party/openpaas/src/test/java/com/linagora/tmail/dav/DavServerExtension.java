@@ -23,33 +23,38 @@ import static com.github.tomakehurst.wiremock.client.WireMock.created;
 import static com.github.tomakehurst.wiremock.client.WireMock.delete;
 import static com.github.tomakehurst.wiremock.client.WireMock.deleteRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.noContent;
 import static com.github.tomakehurst.wiremock.client.WireMock.notFound;
 import static com.github.tomakehurst.wiremock.client.WireMock.ok;
+import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.put;
 import static com.github.tomakehurst.wiremock.client.WireMock.putRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.request;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 
 import java.net.URI;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.stream.Collectors;
 
 import org.apache.http.auth.UsernamePasswordCredentials;
 import org.apache.james.core.Username;
 import org.apache.james.util.ClassLoaderUtils;
 
 import com.github.tomakehurst.wiremock.client.MappingBuilder;
+import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.http.Body;
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
 import com.github.tomakehurst.wiremock.matching.UrlPattern;
 import com.linagora.tmail.HttpUtils;
 import com.linagora.tmail.configuration.DavConfiguration;
-import com.linagora.tmail.dav.request.GetCalendarByEventIdRequestBody;
-import com.linagora.tmail.dav.OpenPaaSUserId;
 
 public class DavServerExtension extends WireMockExtension {
     public static final String ALICE_ID = "ALICE_ID";
@@ -89,43 +94,7 @@ public class DavServerExtension extends WireMockExtension {
                             ClassLoaderUtils.getSystemResourceAsByteArray("ALICE_PRINCIPALS_RESPONSE.xml")))
                     .withStatus(207)));
 
-        stubFor(
-            propfind("/calendars/" + ALICE_ID)
-                .withHeader("Authorization", equalTo(createDelegatedBasicAuthenticationToken(ALICE)))
-                .willReturn(
-                    aResponse()
-                        .withResponseBody(
-                            new Body(
-                                ClassLoaderUtils.getSystemResourceAsByteArray("ALICE_PROPFIND_CALENDARS_RESPONSE.xml")))
-                        .withStatus(207)));
-
-        stubFor(
-          report("/calendars/%s/%s/".formatted(ALICE_ID, ALICE_CALENDAR_1))
-              .withHeader("Authorization", equalTo(createDelegatedBasicAuthenticationToken(ALICE)))
-              .withHeader("Accept", equalTo("application/xml"))
-              .withHeader("Depth", equalTo("1"))
-              .withRequestBody(equalTo(
-                  new GetCalendarByEventIdRequestBody(ALICE_VEVENT_1).value()))
-              .willReturn(
-                  aResponse()
-                      .withResponseBody(
-                          new Body(
-                              ClassLoaderUtils.getSystemResourceAsByteArray("ALICE_VEVENT1_RESPONSE.xml")))
-                      .withStatus(207)));
-
-        stubFor(
-            report("/calendars/%s/%s/".formatted(ALICE_ID, ALICE_CALENDAR_2))
-                .withHeader("Authorization", equalTo(createDelegatedBasicAuthenticationToken(ALICE)))
-                .withHeader("Accept", equalTo("application/xml"))
-                .withHeader("Depth", equalTo("1"))
-                .withRequestBody(equalTo(
-                    new GetCalendarByEventIdRequestBody(ALICE_VEVENT_1).value()))
-                .willReturn(
-                    aResponse()
-                        .withResponseBody(
-                            new Body(
-                                ClassLoaderUtils.getSystemResourceAsByteArray("EMPTY_MULTISTATUS_RESPONSE.xml")))
-                        .withStatus(207)));
+        stubCalendarEventsQuery(ALICE_DAV_USER, ALICE_VEVENT_1, okJson(calendarEventsQueryResponse(ALICE_ID, ALICE_CALENDAR_OBJECT_1)));
 
         stubFor(
             put(ALICE_CALENDAR_OBJECT_1)
@@ -147,7 +116,7 @@ public class DavServerExtension extends WireMockExtension {
                         .withHeader("ETag", "123")
                         .withResponseBody(
                             new Body(
-                                ClassLoaderUtils.getSystemResourceAsString("VCALENDAR1.ics")))));
+                                ClassLoaderUtils.getSystemResourceAsByteArray("VCALENDAR1.ics")))));
     }
 
     public void setCollectedContactExists(Username openPassUserName, OpenPaaSUserId openPassUserId, DavUid collectedContactUid, boolean exists) {
@@ -182,16 +151,29 @@ public class DavServerExtension extends WireMockExtension {
                 .willReturn(noContent()));
     }
 
-    public void addMockOfFindingUserCalendars(String openPassUid, String username) {
+    public void stubCalendarEventsQuery(DavUser user, DavUid eventUid, ResponseDefinitionBuilder response) {
         stubFor(
-            propfind("/calendars/" + openPassUid)
-                .withHeader("Authorization", equalTo(createDelegatedBasicAuthenticationToken(username)))
-                .willReturn(
-                    aResponse()
-                        .withResponseBody(
-                            new Body(
-                                ClassLoaderUtils.getSystemResourceAsByteArray("BOB_PROPFIND_CALENDARS_RESPONSE.xml")))
-                        .withStatus(207)));
+            post(urlPathEqualTo("/calendars/%s/events".formatted(user.userId().value())))
+                .withHeader("Authorization", equalTo(createDelegatedBasicAuthenticationToken(user.username().asString())))
+                .withHeader("Content-Type", equalTo("application/json"))
+                .withHeader("Accept", equalTo("application/json"))
+                .withQueryParam("ownCalendar", equalTo("true"))
+                .withQueryParam("sharedCalendars", equalTo("true"))
+                .withQueryParam("teamCalendars", equalTo("true"))
+                .withQueryParam("resourceCalendars", equalTo("true"))
+                .withQueryParam("publicSubscriptions", equalTo("true"))
+                .withRequestBody(equalToJson("{\"uid\": \"%s\"}".formatted(eventUid.value())))
+                .willReturn(response));
+    }
+
+    public static String calendarEventsQueryResponse(String userId, String... calendarObjectHrefs) {
+        String davItems = Arrays.stream(calendarObjectHrefs)
+            .map("""
+                {"_links": {"self": {"href": "%s"}}, "etag": "\\"1\\"", "data": ["vcalendar", [], []]}"""::formatted)
+            .collect(Collectors.joining(","));
+        return """
+            {"_links": {"self": {"href": "/calendars/%s/events"}}, "_embedded": {"dav:item": [%s]}}"""
+            .formatted(userId, davItems);
     }
 
     public void addMockOfCreatingCalendarObject(String uri, String username) {
@@ -256,10 +238,6 @@ public class DavServerExtension extends WireMockExtension {
 
     public static MappingBuilder propfind(String url) {
         return request("PROPFIND", new UrlPattern(equalTo(url), !USE_REGEX));
-    }
-
-    public static MappingBuilder report(String url) {
-        return request("REPORT", new UrlPattern(equalTo(url), !USE_REGEX));
     }
 
     public static MappingBuilder itip(String url) {

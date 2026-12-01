@@ -21,7 +21,6 @@ package com.linagora.tmail.dav;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.UnaryOperator;
@@ -31,12 +30,11 @@ import org.apache.james.util.ReactorUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.common.base.Preconditions;
+import com.linagora.tmail.dav.cal.CalendarEventsQueryResponse;
 import com.linagora.tmail.dav.cal.FreeBusyRequest;
 import com.linagora.tmail.dav.cal.FreeBusyResponse;
-import com.linagora.tmail.dav.request.GetCalendarByEventIdRequestBody;
-import com.linagora.tmail.dav.xml.DavMultistatus;
-import com.linagora.tmail.dav.xml.DavResponse;
-import com.linagora.tmail.dav.xml.XMLUtil;
 import com.linagora.tmail.james.jmap.model.CalendarEventParsed;
 
 import io.netty.buffer.ByteBuf;
@@ -47,7 +45,6 @@ import io.netty.handler.codec.http.HttpResponseStatus;
 import net.fortuna.ical4j.model.Calendar;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
-import reactor.netty.ByteBufMono;
 import reactor.netty.http.client.HttpClient;
 import reactor.netty.http.client.HttpClientResponse;
 import reactor.util.retry.Retry;
@@ -62,6 +59,11 @@ public class CalDavClient {
              <d:current-user-principal />
           </d:prop>
         </d:propfind>""";
+
+    // Every readable calendar listed in the user calendar home: own calendars, accepted delegations (whatever the owner:
+    // user, team or resource) and public subscriptions. Calendars the user can not write are skipped upon update.
+    private static final String EVENT_LOOKUP_SOURCES = "ownCalendar=true&sharedCalendars=true&teamCalendars=true&resourceCalendars=true&publicSubscriptions=true";
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     public static final int MAX_CALENDAR_OBJECT_UPDATE_RETRIES = 5;
     public static final String CALENDAR_PATH = "/calendars/";
@@ -240,7 +242,7 @@ public class CalDavClient {
         return client.request(HttpMethod.GET)
             .uri(uri.toString())
             .responseSingle((response, responseContent) -> {
-                if (response.status() == HttpResponseStatus.OK) {
+                if (HttpResponseStatus.OK.equals(response.status())) {
                     return responseContent.asInputStream()
                         .map(CalendarEventParsed::parseICal4jCalendar)
                         .map(calendar -> new DavCalendarObject(uri, calendar, response.responseHeaders().get("ETag")));
@@ -254,98 +256,44 @@ public class CalDavClient {
         return getCalendarObjects(user, eventUid).next();
     }
 
+    /**
+     * Looks the event up with the esn-sabre calendar home event query, an exact UID match served by the MongoDB UID index,
+     * then fetches each matching calendar object to get its full iCalendar data and its ETag.
+     */
     public Flux<DavCalendarObject> getCalendarObjects(DavUser user, DavUid eventUid) {
-        com.google.common.base.Preconditions.checkNotNull(user, "Dav user should not be null");
+        Preconditions.checkNotNull(user, "Dav user should not be null");
 
-        return findUserCalendars(user)
-            .flatMap(calendarURI -> getCalendarObjectContainingVEventFromSpecificCalendar(calendarURI, eventUid)
-                .switchIfEmpty(ReactorUtils.logAsMono(() -> LOGGER.trace("VEvent '{}' was not found in Calendar '{}'.", eventUid, calendarURI))
-                    .then(Mono.empty()))
-                .onErrorResume(ex -> {
-                    LOGGER.debug("Error while querying '{}' for VEvent '{}': ", calendarURI, eventUid, ex);
+        return findCalendarObjectHrefs(user, eventUid)
+            .concatMap(calendarObjectUri -> getCalendarObjectByUri(calendarObjectUri)
+                .filter(calendarObject -> calendarObject.hasVEventWithUid(eventUid))
+                .onErrorResume(e -> {
+                    LOGGER.debug("Skipping calendar object '{}' while looking for VEvent '{}'", calendarObjectUri, eventUid.value(), e);
                     return Mono.empty();
                 }));
     }
 
-    private Mono<DavCalendarObject> getCalendarObjectContainingVEventFromSpecificCalendar(URI calendarURI, DavUid eventUid) {
-        return client.headers(headers -> headers.add(HttpHeaderNames.ACCEPT, ACCEPT_XML)
-                .add("Depth", "1"))
-            .request(HttpMethod.valueOf("REPORT"))
-            .uri(calendarURI.getPath())
-            .send(Mono.just(new GetCalendarByEventIdRequestBody(eventUid).asByteBuf()))
-            .responseSingle((response, responseContent) -> handleCalendarResponse(responseContent, response.status(), eventUid));
-    }
-
-    private Mono<DavCalendarObject> handleCalendarResponse(ByteBufMono responseContent, HttpResponseStatus responseStatus, DavUid eventUid) {
-        if (responseStatus == HttpResponseStatus.MULTI_STATUS) {
-            return responseContent.asString(StandardCharsets.UTF_8)
-                .map(content -> XMLUtil.parse(content, DavMultistatus.class))
-                .map(multistatus -> extractCalendarObject(multistatus, eventUid))
-                .flatMap(Mono::justOrEmpty);
-        }
-        return Mono.error(new DavClientException(
-            String.format("Unexpected status code: %d when finding VCALENDAR object containing event: %s", responseStatus.code(), eventUid.value())));
-    }
-
-    /**
-     * The REPORT filters on the UID with a CalDAV text-match, which is a substring match (RFC 4791 section 9.7.5):
-     * the DAV server can also answer objects whose UID merely contains the requested one. Only an object holding a
-     * VEVENT whose UID is exactly the requested one is selected, otherwise updates would be written into another event.
-     */
-    private Optional<DavCalendarObject> extractCalendarObject(DavMultistatus multistatus, DavUid eventUid) {
-        return multistatus.getResponses()
-            .stream()
-            .flatMap(response -> parseCalendarObject(response, eventUid).stream())
-            .filter(calendarObject -> calendarObject.hasVEventWithUid(eventUid))
-            .findFirst();
-    }
-
-    private Optional<DavCalendarObject> parseCalendarObject(DavResponse response, DavUid eventUid) {
-        try {
-            return DavCalendarObject.fromDavResponse(response);
-        } catch (Exception e) {
-            // the ical4j parser, called from Scala, can throw checked exceptions (ParserException) undeclared
-            LOGGER.debug("Skipping unparsable calendar object {} while looking for VEvent '{}'", response.getHrefValue().orElse(""), eventUid.value(), e);
-            return Optional.empty();
-        }
-    }
-
-    public Flux<URI> findUserCalendars(DavUser user) {
-        return client.headers(headers -> headers.add(HttpHeaderNames.ACCEPT, ACCEPT_XML))
-            .request(HttpMethod.valueOf("PROPFIND"))
-            .uri(CALENDAR_PATH + user.userId().value())
-            .responseSingle((response, byteBufMono) -> {
-                if (response.status() == HttpResponseStatus.MULTI_STATUS) {
-                    return byteBufMono.asString(StandardCharsets.UTF_8)
-                        .map(multiStatusResponse -> XMLUtil.parse(multiStatusResponse, DavMultistatus.class))
-                        .map(multistatus -> extractCalendarURIsFromResponse(multistatus, user.userId().value()));
-                } else {
-                    return Mono.error(new DavClientException(
-                        String.format("Unexpected status code: %d when finding user calendars for user: %s",
-                            response.status().code(), user.userId().value())));
+    private Flux<URI> findCalendarObjectHrefs(DavUser user, DavUid eventUid) {
+        return client.headers(headers -> headers.add(HttpHeaderNames.CONTENT_TYPE, CONTENT_TYPE_JSON)
+                .add(HttpHeaderNames.ACCEPT, CONTENT_TYPE_JSON))
+            .request(HttpMethod.POST)
+            .uri(CALENDAR_PATH + user.userId().value() + "/events?" + EVENT_LOOKUP_SOURCES)
+            .send(asByteBuf(uidFilter(eventUid)))
+            .responseSingle((response, responseContent) -> {
+                if (HttpResponseStatus.OK.equals(response.status())) {
+                    return responseContent.asByteArray()
+                        .map(CalendarEventsQueryResponse::deserialize)
+                        .map(CalendarEventsQueryResponse::calendarObjectHrefs);
                 }
+                return DavClientHelper.unexpectedStatus(response, responseContent,
+                    "querying calendar objects of user '%s' holding VEvent '%s'".formatted(user.userId().value(), eventUid.value()));
             })
             .flatMapMany(Flux::fromIterable);
     }
 
-    private List<URI> extractCalendarURIsFromResponse(DavMultistatus multistatus, String userId) {
-        return multistatus.getResponses().stream()
-            .filter(DavResponse::isCalendarCollectionResponse)
-            .flatMap(response -> response.getHrefValue()
-                .filter(href -> href.startsWith(CALENDAR_PATH + userId + "/"))
-                .filter(href -> !(href.endsWith("inbox/") || href.endsWith("outbox/")))
-                .flatMap(this::parseCalendarHref).stream())
-            .peek(href -> LOGGER.trace("Found user calendar: '{}'", href))
-            .toList();
-    }
-
-    private Optional<URI> parseCalendarHref(String href) {
-        try {
-            return Optional.of(URI.create(href));
-        } catch (RuntimeException e) {
-            LOGGER.trace("Found an invalid calendar href in Dav server response '{}'", href);
-            return Optional.empty();
-        }
+    private static String uidFilter(DavUid eventUid) {
+        return OBJECT_MAPPER.createObjectNode()
+            .put("uid", eventUid.value())
+            .toString();
     }
 
     public Mono<FreeBusyResponse> freeBusyQuery(DavUser user, FreeBusyRequest request) {
@@ -354,7 +302,7 @@ public class CalDavClient {
             .uri(CALENDAR_PATH + "freebusy")
             .send(Mono.just(Unpooled.wrappedBuffer(request.serializeAsBytes())))
             .responseSingle((response, byteBufMono) -> {
-                if (response.status() == HttpResponseStatus.OK) {
+                if (HttpResponseStatus.OK.equals(response.status())) {
                     return byteBufMono.asByteArray()
                         .flatMap(bytes -> Mono.justOrEmpty(FreeBusyResponse.deserializeIfPresent(bytes)));
                 }
@@ -369,7 +317,7 @@ public class CalDavClient {
             .uri("/")
             .send(asByteBuf(PRINCIPAL_BODY_REQUEST))
             .responseSingle((response, byteBufMono) -> {
-                if (response.status() == HttpResponseStatus.MULTI_STATUS) {
+                if (HttpResponseStatus.MULTI_STATUS.equals(response.status())) {
                     return ReactorUtils.logAsMono(() -> LOGGER.info("User has been auto-provisioned successfully via principal endpoint."));
                 } else {
                     return Mono.error(new DavClientException(
