@@ -51,6 +51,6 @@ public record GetCalendarByEventIdRequestBody(DavUid vDavUid) {
     }
 
     public ByteBuf asByteBuf() {
-        return Unpooled.wrappedBuffer(value().getBytes(StandardCharsets.US_ASCII));
+        return Unpooled.wrappedBuffer(value().getBytes(StandardCharsets.UTF_8));
     }
 }

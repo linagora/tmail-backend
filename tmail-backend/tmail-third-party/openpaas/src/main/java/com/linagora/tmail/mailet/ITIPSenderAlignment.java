@@ -25,6 +25,9 @@ import java.util.function.Predicate;
 
 import org.apache.james.core.MailAddress;
 
+import com.google.common.escape.Escaper;
+import com.google.common.net.PercentEscaper;
+
 import net.fortuna.ical4j.model.Calendar;
 import net.fortuna.ical4j.model.Component;
 import net.fortuna.ical4j.model.Property;
@@ -42,6 +45,9 @@ import net.fortuna.ical4j.model.property.immutable.ImmutableMethod;
  * domain are accepted, see {@link CalendarUserAddresses#actingAddresses}.
  */
 public final class ITIPSenderAlignment {
+    // RFC 6068 section 2: encode address characters that would become URI delimiters or escape sequences.
+    private static final Escaper MAILTO_ADDRESS_ESCAPER = new PercentEscaper("-._~!$'()*+:@", false);
+
     private ITIPSenderAlignment() {
     }
 
@@ -89,7 +95,7 @@ public final class ITIPSenderAlignment {
      * replacing any SENT-BY the payload claimed. The given calendar is modified.
      */
     public static Calendar withOrganizerSentBy(Calendar calendar, MailAddress sender) {
-        SentBy sentBy = new SentBy(URI.create("mailto:" + sender.asString()));
+        SentBy sentBy = new SentBy(URI.create("mailto:" + MAILTO_ADDRESS_ESCAPER.escape(sender.asString())));
         vEvents(calendar).forEach(event -> Optional.ofNullable(event.getOrganizer())
             .ifPresent(organizer -> event.replace((Organizer) organizer.replace(sentBy))));
         return calendar;
