@@ -23,8 +23,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import org.apache.james.core.Domain;
 import org.apache.james.core.Username;
 import org.apache.james.imap.api.process.ImapSession;
+import org.apache.james.imap.encode.FakeImapSession;
 import org.apache.james.imap.main.PathConverter;
-import org.apache.james.imapserver.netty.NettyImapSession;
 import org.apache.james.mailbox.MailboxSession;
 import org.apache.james.mailbox.MailboxSessionUtil;
 import org.apache.james.mailbox.model.MailboxPath;
@@ -51,7 +51,7 @@ public class TeamMailboxScopedPathConverterTest {
     void setUp() {
         mailboxSession = MailboxSessionUtil.create(MEMBER);
         TeamMailboxScope.scopeTo(mailboxSession, MARKETING);
-        imapSession = new NettyImapSession(null, null, false, null);
+        imapSession = new FakeImapSession();
         imapSession.setMailboxSession(mailboxSession);
         pathConverter = new TMailPathConverterFactory().forSession(mailboxSession);
     }

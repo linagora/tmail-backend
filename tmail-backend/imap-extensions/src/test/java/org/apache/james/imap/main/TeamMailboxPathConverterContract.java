@@ -25,7 +25,7 @@ import java.util.Optional;
 
 import org.apache.james.core.Username;
 import org.apache.james.imap.api.process.ImapSession;
-import org.apache.james.imapserver.netty.NettyImapSession;
+import org.apache.james.imap.encode.FakeImapSession;
 import org.apache.james.mailbox.MailboxSession;
 import org.apache.james.mailbox.MailboxSessionUtil;
 import org.apache.james.mailbox.model.MailboxFolderDelimiterAwareTest;
@@ -140,7 +140,7 @@ public abstract class TeamMailboxPathConverterContract extends MailboxFolderDeli
 
     @Test
     public void mailboxQueryShouldNotMapAReferenceThatOnlyStartsLikeTheTeamNamespace() {
-        ImapSession imapSession = new NettyImapSession(null, null, false, null);
+        ImapSession imapSession = new FakeImapSession();
         imapSession.setMailboxSession(mailboxSession);
 
         assertThatThrownBy(() -> teamMailboxPathConverter().mailboxQuery("#teammailbox\u000b", "*", imapSession))
@@ -149,7 +149,7 @@ public abstract class TeamMailboxPathConverterContract extends MailboxFolderDeli
 
     @Test
     public void mailboxQueryShouldNotMapAPatternThatOnlyStartsLikeTheTeamNamespace() {
-        ImapSession imapSession = new NettyImapSession(null, null, false, null);
+        ImapSession imapSession = new FakeImapSession();
         imapSession.setMailboxSession(mailboxSession);
 
         assertThat(teamMailboxPathConverter().mailboxQuery("", "#TeamMailboxes", imapSession).getNamespace())

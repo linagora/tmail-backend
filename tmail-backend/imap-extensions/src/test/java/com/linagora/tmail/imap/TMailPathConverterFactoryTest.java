@@ -20,7 +20,7 @@ package com.linagora.tmail.imap;
 
 import org.apache.james.core.Username;
 import org.apache.james.imap.api.process.ImapSession;
-import org.apache.james.imapserver.netty.NettyImapSession;
+import org.apache.james.imap.encode.FakeImapSession;
 import org.apache.james.mailbox.MailboxSession;
 import org.apache.james.mailbox.MailboxSessionUtil;
 import org.junit.jupiter.api.BeforeAll;
@@ -29,9 +29,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 public class TMailPathConverterFactoryTest {
-    public static final ImapSession imapSession = new NettyImapSession(
-            null, null, false, null
-    );
+    public static final ImapSession imapSession = new FakeImapSession();
     public static final MailboxSession mailboxSession = MailboxSessionUtil.create(Username.of("username"));
 
     @BeforeAll
