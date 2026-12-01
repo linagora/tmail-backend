@@ -86,6 +86,13 @@ public class SpaceMembers {
             .then();
     }
 
+    /** Grants the current members their rights again, so that they reach the folders created after they joined. */
+    public Mono<Void> regrant(TeamMailbox teamMailbox) {
+        return Flux.from(teamMailboxRepository.listMembers(teamMailbox))
+            .concatMap(member -> Mono.from(teamMailboxRepository.addMember(teamMailbox, member)))
+            .then();
+    }
+
     public Mono<Void> removeAll(TeamMailbox teamMailbox) {
         return Flux.from(teamMailboxRepository.listMembers(teamMailbox))
             .concatMap(member -> remove(teamMailbox, member.username()))

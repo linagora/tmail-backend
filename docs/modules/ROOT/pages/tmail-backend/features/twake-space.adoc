@@ -35,6 +35,7 @@ Each event is a hint that a space changed. TMail applies what the event carries 
 
 | `twake.space.created`
 | Created when the space has none, then its members are set. When it has one already, as on a redelivery, the
+default folders it lacks (`Sent`, `Drafts`, `Trash`...) are created again, for its members too, and the
 `provisioned` event is published again.
 
 | `twake.space.synced`

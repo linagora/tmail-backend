@@ -53,11 +53,13 @@ import org.apache.james.events.InVMEventBus;
 import org.apache.james.events.MemoryEventDeadLetters;
 import org.apache.james.events.RetryBackoffConfiguration;
 import org.apache.james.events.delivery.InVmEventDelivery;
+import org.apache.james.mailbox.DefaultMailboxes;
 import org.apache.james.mailbox.MailboxSession;
 import org.apache.james.mailbox.MessageIdManager;
 import org.apache.james.mailbox.MessageManager;
 import org.apache.james.mailbox.inmemory.InMemoryMailboxManager;
 import org.apache.james.mailbox.inmemory.manager.InMemoryIntegrationResources;
+import org.apache.james.mailbox.model.MailboxACL;
 import org.apache.james.mailbox.model.MailboxAnnotationKey;
 import org.apache.james.mailbox.model.MailboxPath;
 import org.apache.james.mailbox.model.MessageId;
@@ -337,6 +339,18 @@ class SpaceEventsConsumerTest {
 
         assertThat(members(teamMailbox("sales")))
             .containsExactly(TeamMailboxMember.asMember(ALICE));
+    }
+
+    @Test
+    void syncedShouldCompleteTheDefaultFolders() throws Exception {
+        handle("twake.space.created", created(SPACE, "Sales", member(ALICE, "editor")));
+        MailboxPath drafts = teamMailbox("sales").mailboxPath(DefaultMailboxes.DRAFTS);
+        mailboxManager.deleteMailbox(drafts, mailboxManager.createSystemSession(teamMailbox("sales").owner()));
+
+        handle("twake.space.synced", created(SPACE, "Sales", member(ALICE, "editor")));
+
+        assertThat(mailboxManager.myRights(drafts, mailboxManager.createSystemSession(ALICE)).contains(MailboxACL.Right.Write))
+            .isTrue();
     }
 
     @Test

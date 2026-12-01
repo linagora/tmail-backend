@@ -61,8 +61,8 @@ public class SpaceReconciler {
     }
 
     /**
-     * Creates the team mailbox of a space that has none, and sets the members of a live one. A closed one stays
-     * closed. The provisioned event is sent again for a live mailbox: a redelivered creation thus repairs one that
+     * Creates the team mailbox of a space that has none, and completes the default folders and sets the members of a
+     * live one. A closed one stays closed. The provisioned event is sent again for a live mailbox: a redelivered creation thus repairs one that
      * failed to go out once the binding was written.
      */
     public Mono<Void> apply(SpaceSnapshot snapshot) {
@@ -84,8 +84,16 @@ public class SpaceReconciler {
             LOGGER.info("Skipping space {}: its team mailbox {} is closed", snapshot.spaceId(), address(spaceMailbox));
             return Mono.empty();
         }
-        return publisher.publishProvisioned(snapshot.ref(), spaceMailbox.rootId())
+        return completeDefaultFolders(spaceMailbox)
+            .then(publisher.publishProvisioned(snapshot.ref(), spaceMailbox.rootId()))
             .then(members.set(spaceMailbox.teamMailbox(), snapshot.members()));
+    }
+
+    // A default folder may be missing, eg deleted by hand: members who joined before it is recreated get no rights on it
+    private Mono<Void> completeDefaultFolders(SpaceMailbox spaceMailbox) {
+        return spaceMailboxes.completeDefaultFolders(spaceMailbox.teamMailbox())
+            .filter(completed -> completed)
+            .flatMap(any -> members.regrant(spaceMailbox.teamMailbox()));
     }
 
     /** Adds the named members, or changes their role. A viewer loses access. */
