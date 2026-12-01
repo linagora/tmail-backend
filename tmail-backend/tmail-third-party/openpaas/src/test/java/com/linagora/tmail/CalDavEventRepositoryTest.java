@@ -60,6 +60,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -1043,10 +1044,11 @@ class CalDavEventRepositoryTest {
         });
     }
 
-    @Test
-    void setAttendanceStatusShouldNotImportOverACopyOfTheUserThatDoesNotListIt() {
-        String uid = UUID.randomUUID().toString();
-        pushRawCalendarToDav(uid, calendarForImportGuard(uid, "organizer@external.org", "list@open-paas.org"));
+    @ParameterizedTest
+    @ValueSource(strings = {"event-", "réunion-会議-📅-"})
+    void setAttendanceStatusShouldNotImportOverACopyOfTheUserThatDoesNotListIt(String uidPrefix) {
+        String uid = uidPrefix + UUID.randomUUID();
+        pushRawCalendarToDav(UUID.randomUUID().toString(), calendarForImportGuard(uid, "organizer@external.org", "list@open-paas.org"));
         BlobId blobId = forgedRequestForImportGuard(uid, "organizer@external.org");
 
         assertThatThrownBy(() -> testee.setAttendanceStatus(testUser, AttendanceStatus.Accepted, blobId).block())
@@ -1232,6 +1234,24 @@ class CalDavEventRepositoryTest {
         testee.setAttendanceStatus(testUser, AttendanceStatus.Accepted, blobId).block();
 
         assertThat(storedEventForImportGuard(uid)).contains("PARTSTAT=ACCEPTED").doesNotContain("SENT-BY");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "sales%team@evil.org, mailto:sales%25team@evil.org",
+        "sales#team@evil.org, mailto:sales%23team@evil.org",
+        "sales?team@evil.org, mailto:sales%3Fteam@evil.org"
+    })
+    void setAttendanceStatusShouldImportRecordingAnEncodedSender(String sender, String expectedSentBy) {
+        String uid = UUID.randomUUID().toString();
+        setupCalendarResolver(uid);
+        BlobId blobId = mailHoldingTheEvent(sender);
+
+        testee.setAttendanceStatus(testUser, AttendanceStatus.Accepted, blobId).block();
+
+        assertThat(storedEventForImportGuard(uid).replace("\r\n ", ""))
+            .contains("PARTSTAT=ACCEPTED")
+            .contains("SENT-BY=\"" + expectedSentBy + "\"");
     }
 
     @Test

@@ -498,9 +498,10 @@ class DavClientTest {
                 exception -> assertThat(exception.sabreResponse()).contains("a" + "😀".repeat(DavClientException.SABRE_RESPONSE_MAX_CHARS - 1)));
     }
 
-    @Test
-    void queryCalendarByUidShouldDeserializeTheReport() {
-        DavUid uid = new DavUid("event-1234");
+    @ParameterizedTest
+    @ValueSource(strings = {"event-1234", "réunion-会議-📅"})
+    void queryCalendarByUidShouldDeserializeTheReport(String eventUid) {
+        DavUid uid = new DavUid(eventUid);
         stubUidReport(uid, calendarObjectResponse("event.ics", uid.value()));
 
         var response = client.caldav(ALICE_DAV_USER.username()).queryCalendarByUid(
