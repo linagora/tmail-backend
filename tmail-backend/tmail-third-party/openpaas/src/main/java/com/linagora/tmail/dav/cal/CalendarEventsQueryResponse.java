@@ -36,8 +36,8 @@ import com.linagora.tmail.dav.DavClientException;
  * Response of the esn-sabre calendar home event query ({@code POST /calendars/{userId}/events}):
  * the matching events are listed under {@code _embedded["dav:item"]}, each one with the href of its source calendar object.
  *
- * <p>esn-sabre builds these hrefs by concatenating the stored (decoded) object path, so an href may hold characters
- * that are not legal in a URI, like a space: such an href is percent-encoded rather than dropped.</p>
+ * <p>esn-sabre builds these hrefs by concatenating the stored (decoded) object path, so every href is percent-encoded:
+ * a space becomes {@code %20}, and a literal {@code %} in an object name becomes {@code %25}.</p>
  */
 public record CalendarEventsQueryResponse(List<URI> calendarObjectHrefs) {
     private static final Logger LOGGER = LoggerFactory.getLogger(CalendarEventsQueryResponse.class);
@@ -65,15 +65,7 @@ public record CalendarEventsQueryResponse(List<URI> calendarObjectHrefs) {
         return Optional.of(davItem.path("_links").path("self").path("href"))
             .filter(JsonNode::isTextual)
             .map(JsonNode::asText)
-            .flatMap(CalendarEventsQueryResponse::parseHref);
-    }
-
-    private static Optional<URI> parseHref(String href) {
-        try {
-            return Optional.of(URI.create(href));
-        } catch (IllegalArgumentException e) {
-            return encodeRawPath(href);
-        }
+            .flatMap(CalendarEventsQueryResponse::encodeRawPath);
     }
 
     private static Optional<URI> encodeRawPath(String rawPath) {

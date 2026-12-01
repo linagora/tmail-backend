@@ -47,9 +47,9 @@ class CalendarEventsQueryResponseTest {
     }
 
     @Test
-    void deserializeShouldNotEncodeAnAlreadyEncodedHrefTwice() {
+    void deserializeShouldEncodeAPercentEscapeOfADecodedObjectName() {
         assertThat(responseWithHref("/calendars/ALICE_ID/calendar/my%20event.ics").calendarObjectHrefs())
-            .containsExactly(URI.create("/calendars/ALICE_ID/calendar/my%20event.ics"));
+            .containsExactly(URI.create("/calendars/ALICE_ID/calendar/my%2520event.ics"));
     }
 
     @Test
