@@ -32,6 +32,7 @@ import org.apache.james.mailbox.MailboxSession;
 import org.apache.james.mailbox.model.MailboxAnnotation;
 import org.apache.james.mailbox.model.MailboxAnnotationKey;
 import org.apache.james.mailbox.model.MailboxId;
+import org.apache.james.mailbox.model.MailboxPath;
 import org.apache.james.mailbox.store.MailboxSessionMapperFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -43,6 +44,7 @@ import com.linagora.tmail.team.TeamMailboxRepository;
 
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import scala.jdk.javaapi.CollectionConverters;
 
 /**
  * Team mailboxes together with the space binding stored on their root. The annotations are written through the
@@ -90,6 +92,26 @@ public class SpaceMailboxes {
     public Flux<SpaceMailbox> listAll() {
         return Flux.from(teamMailboxRepository.listTeamMailboxes())
             .concatMap(this::read);
+    }
+
+    /**
+     * Recreates the default folders (Sent, Drafts, Trash...) the team mailbox lacks. True when some were missing: the
+     * members then need their rights on the new folders.
+     */
+    public Mono<Boolean> completeDefaultFolders(TeamMailbox teamMailbox) {
+        var mailboxMapper = mapperFactory.getMailboxMapper(session(teamMailbox));
+        return Flux.fromIterable(CollectionConverters.asJava(teamMailbox.defaultMailboxPaths()))
+            .filterWhen(path -> mailboxMapper.findMailboxByPath(path).hasElement().map(exists -> !exists))
+            .map(MailboxPath::asString)
+            .collectList()
+            .flatMap(missing -> {
+                if (missing.isEmpty()) {
+                    return Mono.just(false);
+                }
+                LOGGER.info("Completing the default folders of team mailbox {}: {}", teamMailbox.asMailAddress().asString(), missing);
+                return Mono.from(teamMailboxRepository.createTeamMailbox(teamMailbox))
+                    .thenReturn(true);
+            });
     }
 
     public Mono<Void> bind(SpaceMailbox spaceMailbox, SpaceRef space) {
