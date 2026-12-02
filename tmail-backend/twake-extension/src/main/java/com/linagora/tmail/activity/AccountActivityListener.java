@@ -26,6 +26,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import jakarta.inject.Inject;
@@ -37,6 +38,7 @@ import org.apache.james.core.Username;
 import org.apache.james.events.Event;
 import org.apache.james.events.EventListener;
 import org.apache.james.events.Group;
+import org.apache.james.mailbox.Role;
 import org.apache.james.mailbox.events.MailboxEvents;
 import org.apache.james.mailbox.model.MailboxConstants;
 import org.apache.james.mailbox.model.MailboxId;
@@ -71,7 +73,7 @@ import reactor.rabbitmq.Sender;
  * </listener>
  * }</pre>
  *
- * Each message delivered into a personal mailbox is reported as a {@code com.twake.mail.email.received.v1} CloudEvent, routed
+ * Each message delivered into a personal mailbox, except into the Spam and Trash ones (noise), is reported as a {@code com.twake.mail.email.received.v1} CloudEvent, routed
  * by its type, in the format of the calendar and contacts activity: {@code twakeactor} is the user whose
  * session added the message, {@code twakeresourceowner} the owner of the mailbox.
  */
@@ -137,6 +139,7 @@ public class AccountActivityListener implements EventListener.ReactiveGroupEvent
     private static final String CONTENT_TYPE = "application/cloudevents+json";
     private static final String SPEC_VERSION = "1.0";
     private static final String SOURCE = "twake://" + APPLICATION;
+    private static final Set<Role> SILENT_ROLES = Set.of(Role.SPAM, Role.TRASH);
     // RabbitMQ confirms within milliseconds: a broker withholding its confirms fails the publication, as a NACK does,
     // so that the event bus retries it and then keeps it in the event dead letters.
     static final Duration PUBLICATION_TIMEOUT = Duration.ofSeconds(30);
@@ -176,7 +179,14 @@ public class AccountActivityListener implements EventListener.ReactiveGroupEvent
     public boolean isHandling(Event event) {
         return event instanceof MailboxEvents.Added addedEvent
             && addedEvent.isDelivery()
-            && addedEvent.getMailboxPath().getNamespace().equals(MailboxConstants.USER_NAMESPACE);
+            && addedEvent.getMailboxPath().getNamespace().equals(MailboxConstants.USER_NAMESPACE)
+            && !isSilent(addedEvent);
+    }
+
+    private boolean isSilent(MailboxEvents.Added addedEvent) {
+        return Role.from(addedEvent.getMailboxPath().getName())
+            .filter(SILENT_ROLES::contains)
+            .isPresent();
     }
 
     @Override
