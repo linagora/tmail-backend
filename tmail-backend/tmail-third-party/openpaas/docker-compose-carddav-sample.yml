@@ -9,7 +9,7 @@ services:
     # Twake Calendar side service, which serves the OpenPaaS REST API ESN used to serve
     container_name: esn
     hostname: esn
-    image: linagora/twake-calendar-side-service:2.5.0.9
+    image: linagora/twake-calendar-side-service:2.5.0.10
     ports:
       - "8080:8080"
     volumes:

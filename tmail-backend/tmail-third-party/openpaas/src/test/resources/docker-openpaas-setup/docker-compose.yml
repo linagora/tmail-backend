@@ -14,7 +14,7 @@ services:
     build:
       context: ./side-service-conf
       dockerfile_inline: |
-        FROM linagora/twake-calendar-side-service:2.5.0.9
+        FROM linagora/twake-calendar-side-service:2.5.0.10
         COPY . /root/conf
     depends_on:
       mongo:
