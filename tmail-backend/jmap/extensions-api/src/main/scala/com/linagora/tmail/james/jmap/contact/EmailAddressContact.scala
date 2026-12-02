@@ -100,7 +100,11 @@ object AutoCompleteFold {
   def fold(contacts: java.util.List[EmailAddressContact], limit: Int): java.util.List[EmailAddressContact] =
     fold(contacts.asScala.toSeq, limit).asJava
 
-  private def hasName(contact: EmailAddressContact): Boolean = contact.fields.fullName().nonEmpty
+  // A collected contact is often named after its address: that is no name
+  private def hasName(contact: EmailAddressContact): Boolean = {
+    val fullName: String = contact.fields.fullName()
+    fullName.nonEmpty && !fullName.equalsIgnoreCase(contact.fields.address.asString())
+  }
 
   private def lowerCaseAddress(contact: EmailAddressContact): String = contact.fields.address.asString().toLowerCase(Locale.US)
 }

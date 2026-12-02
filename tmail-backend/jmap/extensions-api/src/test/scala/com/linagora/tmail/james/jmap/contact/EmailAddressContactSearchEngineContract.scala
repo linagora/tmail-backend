@@ -152,6 +152,17 @@ trait EmailAddressContactSearchEngineContract {
   }
 
   @Test
+  def autoCompleteShouldReturnTheNamedContactOnceWhenATwinIsNamedAfterItsAddress(): Unit = {
+    val namedContact: ContactFields = ContactFields(new MailAddress("paul.known@linagora.com"), "Paul", "Known")
+    SMono(testee().index(accountId, ContactFields(new MailAddress("paul.known@linagora.com"), "Paul.Known@linagora.com"), "collected")).block()
+    SMono(testee().index(accountId, namedContact, "contacts")).block()
+    awaitDocumentsIndexed(MatchAllQuery(), 2)
+
+    assertThat(SFlux.fromPublisher(testee().autoComplete(accountId, "paul")).asJava().map(_.fields).collectList().block())
+      .containsExactly(namedContact)
+  }
+
+  @Test
   def autoCompleteShouldReturnAnAddressOnceWhenItHasTheSameNameInTwoAddressBooks(): Unit = {
     val mailAddress: MailAddress = new MailAddress("paul.known@linagora.com")
     SMono(testee().index(accountId, ContactFields(mailAddress, "Paul", "Known"), "contacts")).block()
