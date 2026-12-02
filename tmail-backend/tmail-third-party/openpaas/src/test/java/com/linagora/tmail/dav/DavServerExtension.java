@@ -39,11 +39,14 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 
 import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.stream.Collectors;
 
 import org.apache.http.auth.UsernamePasswordCredentials;
+import org.apache.james.core.MailAddress;
 import org.apache.james.core.Username;
 import org.apache.james.util.ClassLoaderUtils;
 
@@ -135,6 +138,37 @@ public class DavServerExtension extends WireMockExtension {
         }
     }
 
+    public void setKnownContact(Username openPassUserName, OpenPaaSUserId openPassUserId, MailAddress address, boolean known) {
+        String response = known ? contactsLookupResponse(openPassUserId, address.asString()) : contactsLookupResponse(openPassUserId);
+        stubFor(contactsLookup(openPassUserName, openPassUserId, address).willReturn(okJson(response)));
+    }
+
+    public MappingBuilder contactsLookup(Username openPassUserName, OpenPaaSUserId openPassUserId, MailAddress address) {
+        return get(urlEqualTo(contactsLookupPath(openPassUserId, address)))
+            .withHeader("Authorization", equalTo(createDelegatedBasicAuthenticationToken(openPassUserName.asString())));
+    }
+
+    private static String contactsLookupPath(OpenPaaSUserId openPassUserId, MailAddress address) {
+        return "/contacts/%s.json?email=%s".formatted(openPassUserId.value(), URLEncoder.encode(address.asString(), StandardCharsets.UTF_8));
+    }
+
+    // The esn-sabre answer: one contact holding the given emails, none without emails
+    public static String contactsLookupResponse(OpenPaaSUserId openPassUserId, String... emails) {
+        String items = emails.length == 0 ? "" : """
+            {
+              "_links": {"self": {"href": "/addressbooks/%s/contacts/card1.vcf"}},
+              "etag": "\\"etag1\\"",
+              "data": ["vcard", [["version", {}, "text", "4.0"], ["fn", {}, "text", "Paul"], %s]]
+            }""".formatted(openPassUserId.value(), Arrays.stream(emails)
+                .map(email -> "[\"email\", {\"type\": \"work\"}, \"text\", \"%s\"]".formatted(email))
+                .collect(Collectors.joining(", ")));
+        return """
+            {
+              "_links": {"self": {"href": "/contacts/%s.json"}},
+              "_embedded": {"dav:item": [%s]}
+            }""".formatted(openPassUserId.value(), items);
+    }
+
     public void setCreateCollectedContact(Username openPassUserName, OpenPaaSUserId openPassUserId, DavUid collectedContactUid) {
         stubFor(
             put("/addressbooks/%s/collected/%s.vcf".formatted(openPassUserId.value(), collectedContactUid.value()))
@@ -190,11 +224,9 @@ public class DavServerExtension extends WireMockExtension {
                 .willReturn(noContent()));
     }
 
-    public void assertCollectedContactExistsWasCalled(Username openPassUserName, OpenPaaSUserId openPassUserId, DavUid collectedContactUid, int times) {
+    public void assertContactsLookupWasCalled(Username openPassUserName, OpenPaaSUserId openPassUserId, MailAddress address, int times) {
         verify(times,
-            getRequestedFor(
-                urlEqualTo("/addressbooks/%s/collected/%s.vcf".formatted(openPassUserId.value(),
-                    collectedContactUid.value())))
+            getRequestedFor(urlEqualTo(contactsLookupPath(openPassUserId, address)))
                 .withHeader("Authorization",
                 equalTo(createDelegatedBasicAuthenticationToken(openPassUserName.asString()))));
     }

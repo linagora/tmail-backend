@@ -223,6 +223,49 @@ trait LinagoraContactAutocompleteMethodContract {
   }
 
   @Test
+  def contactAutocompleteShouldReturnAnAddressOnceWhenANamelessTwinHasTheSameAddress(server: GuiceJamesServer): Unit = {
+    val probe = server.getProbe(classOf[JmapGuiceContactAutocompleteProbe])
+    probe.index(bobAccountId, ContactFields(new MailAddress("paul.known@linagora.com")), "collected")
+    val namedContact = probe.index(bobAccountId, ContactFields(new MailAddress("paul.known@linagora.com"), "Paul", "Known"), "contacts")
+
+    awaitDocumentsIndexed(2)
+
+    val request =
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:contact:autocomplete"],
+         |  "methodCalls": [[
+         |    "TMailContact/autocomplete",
+         |    {
+         |      "accountId": "29883977c13473ae7cb7678ef767cbfbaffc8a44a6e463d971d23a65c1dc4af6",
+         |      "filter": {"text":"paul"}
+         |    },
+         |    "c1"]]
+         |}""".stripMargin
+
+    val response =  `given`
+      .header(ACCEPT.toString, ACCEPT_RFC8621_VERSION_HEADER)
+      .body(request)
+    .when
+      .post
+    .`then`
+      .log().ifValidationFails()
+      .statusCode(SC_OK)
+      .contentType(JSON)
+      .extract
+      .body
+      .asString
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].list")
+      .isEqualTo(s"""[{
+         |  "id": "${namedContact.id.toString}",
+         |  "firstname": "Paul",
+         |  "surname": "Known",
+         |  "emailAddress": "paul.known@linagora.com"
+         |}]""".stripMargin)
+  }
+
+  @Test
   def contactAutocompleteShouldReturnLowercaseEmail(server: GuiceJamesServer): Unit = {
     val contactCreated = server.getProbe(classOf[JmapGuiceContactAutocompleteProbe])
       .index(bobAccountId, ContactFields(new MailAddress("NoBiTA@linagora.com"), firstnameA, surnameA))

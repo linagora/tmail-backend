@@ -70,6 +70,7 @@ import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
+import com.linagora.tmail.james.jmap.contact.AutoCompleteFold;
 import com.linagora.tmail.james.jmap.contact.ContactFields;
 import com.linagora.tmail.james.jmap.contact.ContactNotFoundException;
 import com.linagora.tmail.james.jmap.contact.EmailAddressContact;
@@ -255,7 +256,7 @@ public class OSEmailAddressContactSearchEngine implements EmailAddressContactSea
     public Publisher<EmailAddressContact> autoComplete(AccountId accountId, String part, int limit) {
         SearchRequest request = new SearchRequest.Builder()
             .index(configuration.getUserContactReadAliasName().getValue(), configuration.getDomainContactReadAliasName().getValue())
-            .size(limit)
+            .size(AutoCompleteFold.fetchSize(limit))
             .query(buildAutoCompleteQuery(accountId, UnicodeNormalization.nfc(part)))
             .build();
 
@@ -263,7 +264,8 @@ public class OSEmailAddressContactSearchEngine implements EmailAddressContactSea
             .get()
             .flatMapIterable(searchResponse -> ImmutableList.copyOf(searchResponse.hits().hits()))
             .map(Throwing.function(this::extractContentFromHit).sneakyThrow())
-            .distinct(emailAddressContact -> emailAddressContact.fields().identifier());
+            .collectList()
+            .flatMapIterable(contacts -> AutoCompleteFold.fold(contacts, limit));
     }
 
     private Query buildAutoCompleteQuery(AccountId accountId, String part) {

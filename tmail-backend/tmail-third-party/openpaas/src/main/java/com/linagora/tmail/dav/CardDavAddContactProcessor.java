@@ -71,7 +71,7 @@ public class CardDavAddContactProcessor implements ContactAddIndexingProcessor {
             .flatMap(openPassUserId -> {
                 CardDavCreationObjectRequest cardDavCreationObjectRequest = CardDavUtils.createObjectCreationRequest(Optional.of(contactFields.fullName()), contactFields.address());
                 CardDavClient cardDavClient = davClient.carddav(username);
-                return cardDavClient.existsCollectedContact(openPassUserId, cardDavCreationObjectRequest.uid())
+                return cardDavClient.isKnownContact(openPassUserId, cardDavCreationObjectRequest)
                     .filter(FunctionalUtils.identityPredicate().negate())
                     .flatMap(exists -> cardDavClient.createCollectedContact(openPassUserId, cardDavCreationObjectRequest))
                     .onErrorResume(error -> Mono.fromRunnable(() -> MDCBuilder.withMdc(DavClientException.mdcOf(error),

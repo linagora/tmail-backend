@@ -20,7 +20,7 @@ package com.linagora.tmail.james.jmap.contact
 
 import java.nio.charset.StandardCharsets
 import java.text.Normalizer
-import java.util.UUID
+import java.util.{Locale, UUID}
 
 import com.google.common.collect.{HashBasedTable, ImmutableList, Table, Tables}
 import com.google.inject.multibindings.Multibinder
@@ -73,6 +73,41 @@ object EmailAddressContact {
 }
 
 case class EmailAddressContact(id: UUID, fields: ContactFields)
+
+/**
+ * One address can be stored several times: in several address books (eg a collected copy without a name next to the
+ * contact the user saved), as a user and as a domain contact. Autocomplete folds these copies, so they neither show
+ * twice nor push other addresses out of the limit. Different names of one address are all kept.
+ */
+object AutoCompleteFold {
+  private val MAX_FETCH_SIZE: Int = 256
+
+  // Enough hits to still fill the limit once the copies are folded
+  def fetchSize(limit: Int): Int = Math.max(limit, Math.min(limit * 2, MAX_FETCH_SIZE))
+
+  /**
+   * Drops the copies without a name of an address that also has a name, then keeps the first contact of each address
+   * and name, compared ignoring case. The contacts are expected best first.
+   */
+  def fold(contacts: Seq[EmailAddressContact], limit: Int): Seq[EmailAddressContact] = {
+    val namedAddresses: Set[String] = contacts.filter(hasName).map(lowerCaseAddress).toSet
+    contacts
+      .filter(contact => hasName(contact) || !namedAddresses.contains(lowerCaseAddress(contact)))
+      .distinctBy(contact => contact.fields.identifier())
+      .take(limit)
+  }
+
+  def fold(contacts: java.util.List[EmailAddressContact], limit: Int): java.util.List[EmailAddressContact] =
+    fold(contacts.asScala.toSeq, limit).asJava
+
+  // A collected contact is often named after its address: that is no name
+  private def hasName(contact: EmailAddressContact): Boolean = {
+    val fullName: String = contact.fields.fullName()
+    fullName.nonEmpty && !fullName.equalsIgnoreCase(contact.fields.address.asString())
+  }
+
+  private def lowerCaseAddress(contact: EmailAddressContact): String = contact.fields.address.asString().toLowerCase(Locale.US)
+}
 
 /**
  * Text can be written composed (NFC: "é" as U+00E9) or decomposed (NFD: "e" followed by U+0301).
@@ -259,8 +294,8 @@ class InMemoryEmailAddressContactSearchEngine extends EmailAddressContactSearchE
         || searchable(contact.fields.firstname).contains(searchedPart)
         || searchable(contact.fields.surname).contains(searchedPart))
       .sort(Ordering.by[EmailAddressContact, String](contact => contact.fields.address.asString))
-      .distinct(_.id)
-      .take(limit)
+      .collectSeq()
+      .flatMapIterable(contacts => AutoCompleteFold.fold(contacts, limit))
       .map(lowerCaseEmailAddress)
   }
 

@@ -45,6 +45,10 @@ public class JmapGuiceContactAutocompleteProbe implements GuiceProbe {
         return Mono.from(emailAddressContactSearchEngine.index(accountId, contactFields)).block();
     }
 
+    public EmailAddressContact index(AccountId accountId, ContactFields contactFields, String addressBookId) {
+        return Mono.from(emailAddressContactSearchEngine.index(accountId, contactFields, addressBookId)).block();
+    }
+
     public EmailAddressContact index(Domain domain, ContactFields contactFields) {
         return Mono.from(emailAddressContactSearchEngine.index(domain, contactFields)).block();
     }

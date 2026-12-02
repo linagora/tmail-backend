@@ -18,11 +18,20 @@
 
 package com.linagora.tmail.dav;
 
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 
+import org.apache.commons.lang3.StringUtils;
+import org.apache.james.core.MailAddress;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.fge.lambdas.Throwing;
 import com.linagora.tmail.dav.request.CardDavCreationObjectRequest;
 
 import io.netty.buffer.Unpooled;
@@ -36,6 +45,9 @@ public class CardDavClient {
     private static final Logger LOGGER = LoggerFactory.getLogger(CardDavClient.class);
     private static final String COLLECTED_ADDRESS_BOOK_PATH = "/addressbooks/%s/collected/%s.vcf";
     private static final String CONTENT_TYPE_VCARD = "application/vcard";
+    private static final String CONTACTS_BY_EMAIL_PATH = "/contacts/%s.json?email=%s";
+    private static final String MAILTO_PREFIX = "mailto:";
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     private final HttpClient client;
 
@@ -47,6 +59,41 @@ public class CardDavClient {
         return client.get()
             .uri(String.format(COLLECTED_ADDRESS_BOOK_PATH, userId.value(), collectedId.value()))
             .responseSingle((response, byteBufMono) -> handleContactExistsResponse(response, byteBufMono, userId, collectedId));
+    }
+
+    /**
+     * A contact is known when one of the user's address books, the collected one included, holds its address.
+     * A failure to look it up counts as unknown: the contact is then collected.
+     */
+    public Mono<Boolean> isKnownContact(OpenPaaSUserId userId, CardDavCreationObjectRequest request) {
+        MailAddress address = request.email().value();
+        String email = URLEncoder.encode(address.asString(), StandardCharsets.UTF_8);
+        return client.get()
+            .uri(String.format(CONTACTS_BY_EMAIL_PATH, userId.value(), email))
+            .responseSingle((response, content) -> switch (response.status().code()) {
+                case 200 -> content.asString(StandardCharsets.UTF_8);
+                default -> DavClientHelper.<String>unexpectedStatus(response, content,
+                    "looking up the contacts of userId: %s by email".formatted(userId.value()));
+            })
+            .map(Throwing.function(json -> holdsAddress(json, address)))
+            .onErrorResume(error -> {
+                LOGGER.warn("Could not look up the contacts of user {} for {}, considering it unknown", userId.value(), address.asString(), error);
+                return Mono.just(false);
+            });
+    }
+
+    // An esn-sabre without the email lookup ignores the parameter and lists contacts: keep only the vCards with an EMAIL equal to the address
+    private static boolean holdsAddress(String json, MailAddress address) throws JsonProcessingException {
+        return elements(OBJECT_MAPPER.readTree(json).path("_embedded").path("dav:item"))
+            .flatMap(item -> elements(item.path("data").path(1)))
+            .filter(property -> property.path(0).asText().equalsIgnoreCase("email"))
+            .flatMap(property -> elements(property).skip(3))
+            .map(value -> StringUtils.removeStartIgnoreCase(value.asText().trim(), MAILTO_PREFIX))
+            .anyMatch(value -> value.equalsIgnoreCase(address.asString()));
+    }
+
+    private static Stream<JsonNode> elements(JsonNode node) {
+        return StreamSupport.stream(node.spliterator(), false);
     }
 
     private Mono<Boolean> handleContactExistsResponse(HttpClientResponse response, ByteBufMono responseContent, OpenPaaSUserId userId, DavUid collectedId) {
