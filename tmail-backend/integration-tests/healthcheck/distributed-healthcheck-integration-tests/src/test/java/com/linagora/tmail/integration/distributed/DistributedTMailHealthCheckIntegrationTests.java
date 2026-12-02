@@ -141,7 +141,7 @@ public class DistributedTMailHealthCheckIntegrationTests extends TMailHealthChec
     void everyRabbitMQConsumerShouldBeMonitored(GuiceJamesServer jamesServer) {
         assertThat(jamesServer.getProbe(MonitoredRabbitMQProbe.class).consumerNames())
             .containsExactlyInAnyOrder("mailboxEvent event bus", "jmapEvent event bus", "contentDeletionEvent event bus",
-                "task manager", "mail queues",
+                "task manager", "mail spooler",
                 "TWP settings", "SaaS subscription", "SaaS domain subscription", "TWP user deletion");
     }
 
