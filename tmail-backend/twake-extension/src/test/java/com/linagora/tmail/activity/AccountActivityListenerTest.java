@@ -58,17 +58,22 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.reactivestreams.Publisher;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.linagora.tmail.team.TeamMailbox;
 import com.linagora.tmail.team.TeamMailboxRepositoryImpl;
 import com.rabbitmq.client.AMQP;
 import com.rabbitmq.client.BuiltinExchangeType;
+import com.rabbitmq.client.impl.AMQImpl;
 
 import reactor.core.Disposable;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.rabbitmq.BindingSpecification;
 import reactor.rabbitmq.ExchangeSpecification;
+import reactor.rabbitmq.OutboundMessage;
+import reactor.rabbitmq.OutboundMessageResult;
 import reactor.rabbitmq.QueueSpecification;
 import reactor.rabbitmq.Sender;
 import scala.jdk.javaapi.OptionConverters;
@@ -82,6 +87,8 @@ class AccountActivityListenerTest {
     private static final Username ALICE = Username.of("alice@linagora.com");
     private static final Instant NOW = Instant.parse("2026-10-06T12:00:00Z");
     private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
+    // Short enough for the 4 attempts of the paused broker test (first try + 3 retries) to fit its await
+    private static final Duration PUBLICATION_TIMEOUT = Duration.ofSeconds(5);
     private static final boolean IS_DELIVERY = true;
     private static final boolean IS_NOT_DELIVERY = false;
     private static final String MESSAGE = """
@@ -132,7 +139,7 @@ class AccountActivityListenerTest {
         Mono.from(teamMailboxRepository.createTeamMailbox(marketing)).block();
 
         String exchange = "activity-" + UUID.randomUUID();
-        testee = new AccountActivityListener(rabbitMQExtension.getSender(), CLOCK, new AccountActivityListener.Configuration(exchange));
+        testee = new AccountActivityListener(rabbitMQExtension.getSender(), CLOCK, new AccountActivityListener.Configuration(exchange), PUBLICATION_TIMEOUT);
         resources.getEventBus().register(testee);
 
         String queue = "activity-" + UUID.randomUUID();
@@ -253,7 +260,7 @@ class AccountActivityListenerTest {
         try {
             append(bobSession, MailboxPath.inbox(BOB), IS_DELIVERY);
 
-            await().atMost(Duration.ofSeconds(30))
+            await().atMost(Duration.ofMinutes(1))
                 .untilAsserted(() -> assertThat(eventDeadLetters.groupsWithFailedEvents().collectList().block())
                     .containsExactly(testee.getDefaultGroup()));
         } finally {
@@ -262,13 +269,35 @@ class AccountActivityListenerTest {
     }
 
     @Test
-    void publicationNotConfirmedInTimeShouldGoToEventDeadLetters() throws Exception {
+    void exchangeNotDeclaredInTimeShouldGoToEventDeadLetters() throws Exception {
         Sender stalledSender = new Sender() {
             @Override
             public Mono<AMQP.Exchange.DeclareOk> declareExchange(ExchangeSpecification specification) {
                 return Mono.never();
             }
         };
+
+        assertStalledSenderGoesToEventDeadLetters(stalledSender);
+    }
+
+    @Test
+    void publicationNotConfirmedInTimeShouldGoToEventDeadLetters() throws Exception {
+        Sender stalledSender = new Sender() {
+            @Override
+            public Mono<AMQP.Exchange.DeclareOk> declareExchange(ExchangeSpecification specification) {
+                return Mono.just(new AMQImpl.Exchange.DeclareOk());
+            }
+
+            @Override
+            public Flux<OutboundMessageResult> sendWithPublishConfirms(Publisher<OutboundMessage> messages) {
+                return Flux.never();
+            }
+        };
+
+        assertStalledSenderGoesToEventDeadLetters(stalledSender);
+    }
+
+    private void assertStalledSenderGoesToEventDeadLetters(Sender stalledSender) throws Exception {
         try {
             AccountActivityListener stalled = new AccountActivityListener(stalledSender, CLOCK,
                 AccountActivityListener.Configuration.DEFAULT, Duration.ofMillis(200));
