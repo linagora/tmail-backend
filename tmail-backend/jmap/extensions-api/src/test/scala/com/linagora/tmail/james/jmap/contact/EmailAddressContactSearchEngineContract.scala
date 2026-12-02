@@ -140,6 +140,44 @@ trait EmailAddressContactSearchEngineContract {
     awaitDocumentsIndexed(MatchAllQuery(), 1)
   }
 
+  @Test
+  def autoCompleteShouldReturnTheNamedContactOnceWhenANamelessTwinHasTheSameAddress(): Unit = {
+    val namedContact: ContactFields = ContactFields(new MailAddress("paul.known@linagora.com"), "Paul", "Known")
+    SMono(testee().index(accountId, ContactFields(new MailAddress("Paul.Known@linagora.com")), "collected")).block()
+    SMono(testee().index(accountId, namedContact, "contacts")).block()
+    awaitDocumentsIndexed(MatchAllQuery(), 2)
+
+    assertThat(SFlux.fromPublisher(testee().autoComplete(accountId, "paul")).asJava().map(_.fields).collectList().block())
+      .containsExactly(namedContact)
+  }
+
+  @Test
+  def autoCompleteShouldReturnAnAddressOnceWhenItHasTheSameNameInTwoAddressBooks(): Unit = {
+    val mailAddress: MailAddress = new MailAddress("paul.known@linagora.com")
+    SMono(testee().index(accountId, ContactFields(mailAddress, "Paul", "Known"), "contacts")).block()
+    SMono(testee().index(accountId, ContactFields(new MailAddress("Paul.Known@linagora.com"), " PAUL", "known "), "collected")).block()
+    awaitDocumentsIndexed(MatchAllQuery(), 2)
+
+    assertThat(SFlux.fromPublisher(testee().autoComplete(accountId, "paul")).asJava().map(_.fields.address).collectList().block())
+      .containsExactly(mailAddress)
+  }
+
+  @Test
+  def twinsShouldNotPushAnotherContactOutOfTheLimit(): Unit = {
+    val twinCount = 7
+    val twinAddresses: Seq[MailAddress] = (0 until twinCount).map(i => new MailAddress(s"paul$i@linagora.com"))
+    val otherAddress: MailAddress = new MailAddress("paulz.other@linagora.com")
+    twinAddresses.zipWithIndex.foreach { case (address, i) =>
+      SMono(testee().index(accountId, ContactFields(address, "Paul", s"Twin$i"), "contacts")).block()
+      SMono(testee().index(accountId, ContactFields(address), "collected")).block()
+    }
+    SMono(testee().index(accountId, ContactFields(otherAddress, "Zed", "Other"), "contacts")).block()
+    awaitDocumentsIndexed(MatchAllQuery(), 2 * twinCount + 1)
+
+    assertThat(SFlux.fromPublisher(testee().autoComplete(accountId, "paul", 8)).asJava().map(_.fields.address).collectList().block())
+      .containsExactlyInAnyOrderElementsOf((twinAddresses :+ otherAddress).asJava)
+  }
+
   @ParameterizedTest
   @ValueSource(strings = Array("li", "lin", "lina", "linag", "linago", "linagor", "linagora"))
   def domainPrefixAutoCompleteShouldWorkForDomainContacts(searchInput: String): Unit = {
