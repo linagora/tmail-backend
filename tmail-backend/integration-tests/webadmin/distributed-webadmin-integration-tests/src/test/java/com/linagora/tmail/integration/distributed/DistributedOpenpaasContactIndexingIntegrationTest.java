@@ -111,7 +111,7 @@ public class DistributedOpenpaasContactIndexingIntegrationTest extends ContactIn
         DavUid andreContactUid = CardDavUtils.createContactUid(andre.asMailAddress());
 
         openPaasServerExtension.setSearchEmailExist(bob, bobOpenPassUid);
-        davServerExtension.setCollectedContactExists(bob, bobOpenPassUid, andreContactUid, false);
+        davServerExtension.setKnownContact(bob, bobOpenPassUid, andre.asMailAddress(), false);
         davServerExtension.setCreateCollectedContact(bob, bobOpenPassUid, andreContactUid);
 
         // Verify that the andre contact is not indexed
