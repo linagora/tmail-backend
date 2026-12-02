@@ -121,6 +121,8 @@ class AccountActivityListenerTest {
         bobSession = mailboxManager.createSystemSession(BOB);
         mailboxManager.createMailbox(MailboxPath.inbox(BOB), bobSession);
         mailboxManager.createMailbox(MailboxPath.forUser(BOB, DefaultMailboxes.DRAFTS), bobSession);
+        mailboxManager.createMailbox(MailboxPath.forUser(BOB, DefaultMailboxes.SPAM), bobSession);
+        mailboxManager.createMailbox(MailboxPath.forUser(BOB, DefaultMailboxes.TRASH), bobSession);
 
         TeamMailboxRepositoryImpl teamMailboxRepository = new TeamMailboxRepositoryImpl(mailboxManager,
             new StoreSubscriptionManager(mailboxManager.getMapperFactory(), mailboxManager.getMapperFactory(), mailboxManager.getEventBus()),
@@ -219,6 +221,20 @@ class AccountActivityListenerTest {
     @Test
     void appendWhichIsNotADeliveryShouldBeIgnored() throws Exception {
         append(bobSession, MailboxPath.forUser(BOB, DefaultMailboxes.DRAFTS), IS_NOT_DELIVERY);
+
+        assertOnlySentinelIsPublished();
+    }
+
+    @Test
+    void deliveryIntoSpamShouldBeIgnored() throws Exception {
+        append(bobSession, MailboxPath.forUser(BOB, DefaultMailboxes.SPAM), IS_DELIVERY);
+
+        assertOnlySentinelIsPublished();
+    }
+
+    @Test
+    void deliveryIntoTrashShouldBeIgnored() throws Exception {
+        append(bobSession, MailboxPath.forUser(BOB, DefaultMailboxes.TRASH), IS_DELIVERY);
 
         assertOnlySentinelIsPublished();
     }

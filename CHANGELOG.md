@@ -115,6 +115,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 - AI: `list_mailboxes` tool for `GET`/`POST /ai/v1/tools`, listing the user's mailboxes sorted by name with their id, name, JMAP role and email counts, so an assistant can find the mailbox ids that `list_emails` and `search_emails` take. It only reads, so it needs no confirmation.
 - ISSUE-3047 `opensearch.mailbox.index.codec` (default `best_compression`) sets the codec of the mailbox index, whose stored fields hold the full text of every mail. It only applies to indices created afterwards.
 - `tmail.keystore.max.keys.per.user` (default 10) caps the number of PGP public keys a user can store (#3140): `Keystore/set` rejects a new key beyond it, while re-uploading a stored key is still accepted.
+- `AccountActivityListener` publishes each mail delivered into a personal mailbox (Spam and Trash excepted) as a `com.twake.mail.email.received.v1` CloudEvent on a RabbitMQ topic exchange (`activity` by default), for the Twake Workplace components tracking user activity. See the extra listeners documentation.
 
 #### Changes
 
@@ -129,6 +130,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 - [ENHANCEMENT] Labels and JMAP settings are bounded, over WebAdmin and JMAP alike: a label `displayName` is not blank and at most 255 characters, its description at most 4096 characters, and JMAP settings are size-limited.
 - [ENHANCEMENT] Username change: on a keyword collision, the label of the new user is kept instead of being replaced by the one of the old user, as rate limits already do.
 - [ENHANCEMENT] ISSUE-3199 CalDAV client: events are looked up by UID with a single esn-sabre calendar home event query (`POST /calendars/{userId}/events`) instead of a PROPFIND followed by one `REPORT` per calendar. Requires esn-sabre 2.4.7.2 or later.
+- [REFACTORING] The `twake-space` Maven module is renamed `twake-extension` (artifact `twake-extension`, formerly `twake-space`), as it now hosts other Twake Workplace connectors. Java packages, configuration files (`space.properties`) and the Twake Space features are unchanged; only builds depending on the former artifact need to update it.
 
 #### Fixes
 
