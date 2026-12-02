@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 
 import org.apache.james.core.MailAddress;
@@ -102,6 +103,28 @@ class CardDavCollectedContactTest {
     }
 
     @Test
+    void shouldNotCollectRecipientHeldAsSecondEmailOfAContact() throws Exception {
+        MailAddress paul = new MailAddress("paul@external.test");
+        addToContactsAddressBook("Paul Known", List.of(
+            "EMAIL;TYPE=work:paul.work@external.test",
+            "EMAIL;TYPE=home:paul@external.test"));
+
+        mailet.service(mailFromAliceTo(paul));
+
+        assertThat(isCollected(paul)).isFalse();
+    }
+
+    @Test
+    void shouldNotCollectRecipientStoredWithAMailtoPrefix() throws Exception {
+        MailAddress paul = new MailAddress("paul@external.test");
+        addToContactsAddressBook("Paul Known", List.of("EMAIL:mailto:paul@external.test"));
+
+        mailet.service(mailFromAliceTo(paul));
+
+        assertThat(isCollected(paul)).isFalse();
+    }
+
+    @Test
     void shouldCollectRecipientWhenContactsAddressBookOnlyHoldsALongerAddress() throws Exception {
         MailAddress paul = new MailAddress("paul@external.test");
         addToContactsAddressBook("Other Paul", "xpaul@external.test");
@@ -154,15 +177,19 @@ class CardDavCollectedContactTest {
     }
 
     private void addToContactsAddressBook(String fullName, String email) throws Exception {
+        addToContactsAddressBook(fullName, List.of("EMAIL;TYPE=work:" + email));
+    }
+
+    private void addToContactsAddressBook(String fullName, List<String> emailProperties) throws Exception {
         String uid = UUID.randomUUID().toString();
         String vCard = """
             BEGIN:VCARD
             VERSION:4.0
             UID:%s
             FN:%s
-            EMAIL;TYPE=work:%s
+            %s
             END:VCARD
-            """.formatted(uid, fullName, email).replace("\n", "\r\n");
+            """.formatted(uid, fullName, String.join("\n", emailProperties)).replace("\n", "\r\n");
         DavConfiguration davConfiguration = dockerOpenPaasExtension.dockerOpenPaasSetup().davConfiguration();
         SslContext sslContext = SslContextBuilder.forClient().trustManager(InsecureTrustManagerFactory.INSTANCE).build();
         int status = HttpClient.create()

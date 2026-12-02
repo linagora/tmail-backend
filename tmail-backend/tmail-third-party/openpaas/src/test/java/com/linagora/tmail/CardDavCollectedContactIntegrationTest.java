@@ -88,7 +88,7 @@ public class CardDavCollectedContactIntegrationTest {
     private static final Username ALICE = Username.of("alice@" + DEFAULT_DOMAIN);
     private static final Username BOB = Username.of("bob@" + DEFAULT_DOMAIN);
     private static final Username CEDRIC = Username.of("cedric@" + DEFAULT_DOMAIN);
-    private static final boolean COLLECTED_CONTACT_EXISTS = true;
+    private static final boolean KNOWN_CONTACT = true;
 
     @RegisterExtension
     static WireMockOpenPaaSServerExtension openPaasServerExtension = new WireMockOpenPaaSServerExtension();
@@ -172,7 +172,7 @@ public class CardDavCollectedContactIntegrationTest {
         OpenPaaSUserId openPassUid = new OpenPaaSUserId(UUID.randomUUID().toString());
         openPaasServerExtension.setSearchEmailExist(ALICE, openPassUid);
         // Contact does not exist
-        davServerExtension.setCollectedContactExists(ALICE, openPassUid, contactUid, !COLLECTED_CONTACT_EXISTS);
+        davServerExtension.setKnownContact(ALICE, openPassUid, BOB.asMailAddress(), !KNOWN_CONTACT);
         davServerExtension.setCreateCollectedContact(ALICE, openPassUid, contactUid);
 
         // when alice sends an email to bob
@@ -189,7 +189,7 @@ public class CardDavCollectedContactIntegrationTest {
         OpenPaaSUserId openPassUid = new OpenPaaSUserId(UUID.randomUUID().toString());
         openPaasServerExtension.setSearchEmailExist(ALICE, openPassUid);
         // Contact exists
-        davServerExtension.setCollectedContactExists(ALICE, openPassUid, contactUid, COLLECTED_CONTACT_EXISTS);
+        davServerExtension.setKnownContact(ALICE, openPassUid, BOB.asMailAddress(), KNOWN_CONTACT);
         davServerExtension.setCreateCollectedContact(ALICE, openPassUid, contactUid);
 
         // when alice sends an email to bob
@@ -205,13 +205,13 @@ public class CardDavCollectedContactIntegrationTest {
         DavUid contactUid = CardDavUtils.createContactUid(BOB.asMailAddress());
         OpenPaaSUserId openPassUid = new OpenPaaSUserId(UUID.randomUUID().toString());
         openPaasServerExtension.setSearchEmailNotFound(ALICE);
-        davServerExtension.setCollectedContactExists(ALICE, openPassUid, contactUid, !COLLECTED_CONTACT_EXISTS);
+        davServerExtension.setKnownContact(ALICE, openPassUid, BOB.asMailAddress(), !KNOWN_CONTACT);
         davServerExtension.setCreateCollectedContact(ALICE, openPassUid, contactUid);
 
         // when alice sends an email to bob
         aliceSendAnEmailToBob();
 
-        davServerExtension.assertCollectedContactExistsWasCalled(ALICE, openPassUid, contactUid, 0);
+        davServerExtension.assertContactsLookupWasCalled(ALICE, openPassUid, BOB.asMailAddress(), 0);
         davServerExtension.assertCreateCollectedContactWasCalled(ALICE, openPassUid, contactUid, 0);
     }
 
@@ -222,9 +222,9 @@ public class CardDavCollectedContactIntegrationTest {
         DavUid cedricContactUid = CardDavUtils.createContactUid(CEDRIC.asMailAddress());
         OpenPaaSUserId aliceOpenPassId = new OpenPaaSUserId(UUID.randomUUID().toString());
         openPaasServerExtension.setSearchEmailExist(ALICE, aliceOpenPassId);
-        davServerExtension.setCollectedContactExists(ALICE, aliceOpenPassId, bobContactUid, !COLLECTED_CONTACT_EXISTS);
+        davServerExtension.setKnownContact(ALICE, aliceOpenPassId, BOB.asMailAddress(), !KNOWN_CONTACT);
         davServerExtension.setCreateCollectedContact(ALICE, aliceOpenPassId, bobContactUid);
-        davServerExtension.setCollectedContactExists(ALICE, aliceOpenPassId, cedricContactUid, !COLLECTED_CONTACT_EXISTS);
+        davServerExtension.setKnownContact(ALICE, aliceOpenPassId, CEDRIC.asMailAddress(), !KNOWN_CONTACT);
         davServerExtension.setCreateCollectedContact(ALICE, aliceOpenPassId, cedricContactUid);
 
         // when alice sends an email to bob and cedric
@@ -263,9 +263,9 @@ public class CardDavCollectedContactIntegrationTest {
         DavUid cedricContactUid = CardDavUtils.createContactUid(CEDRIC.asMailAddress());
         OpenPaaSUserId aliceOpenPassId = new OpenPaaSUserId(UUID.randomUUID().toString());
         openPaasServerExtension.setSearchEmailExist(ALICE, aliceOpenPassId);
-        davServerExtension.setCollectedContactExists(ALICE, aliceOpenPassId, bobContactUid, COLLECTED_CONTACT_EXISTS);
+        davServerExtension.setKnownContact(ALICE, aliceOpenPassId, BOB.asMailAddress(), KNOWN_CONTACT);
         davServerExtension.setCreateCollectedContact(ALICE, aliceOpenPassId, bobContactUid);
-        davServerExtension.setCollectedContactExists(ALICE, aliceOpenPassId, cedricContactUid, !COLLECTED_CONTACT_EXISTS);
+        davServerExtension.setKnownContact(ALICE, aliceOpenPassId, CEDRIC.asMailAddress(), !KNOWN_CONTACT);
         davServerExtension.setCreateCollectedContact(ALICE, aliceOpenPassId, cedricContactUid);
 
         // when alice sends an email to bob and cedric
@@ -310,9 +310,9 @@ public class CardDavCollectedContactIntegrationTest {
         DavUid cedricContactUid = CardDavUtils.createContactUid(CEDRIC.asMailAddress());
         OpenPaaSUserId aliceOpenPassId = new OpenPaaSUserId(UUID.randomUUID().toString());
         openPaasServerExtension.setSearchEmailExist(ALICE, aliceOpenPassId);
-        davServerExtension.setCollectedContactExists(ALICE, aliceOpenPassId, bobContactUid, !COLLECTED_CONTACT_EXISTS);
+        davServerExtension.setKnownContact(ALICE, aliceOpenPassId, BOB.asMailAddress(), !KNOWN_CONTACT);
         davServerExtension.setCreateCollectedContact(ALICE, aliceOpenPassId, bobContactUid);
-        davServerExtension.setCollectedContactExists(ALICE, aliceOpenPassId, cedricContactUid, !COLLECTED_CONTACT_EXISTS);
+        davServerExtension.setKnownContact(ALICE, aliceOpenPassId, CEDRIC.asMailAddress(), !KNOWN_CONTACT);
         davServerExtension.setCreateCollectedContact(ALICE, aliceOpenPassId, cedricContactUid);
 
         // when Alice uses her alias to email Bob
@@ -342,7 +342,7 @@ public class CardDavCollectedContactIntegrationTest {
         DavUid aliceContactUid = CardDavUtils.createContactUid(ALICE.asMailAddress());
         OpenPaaSUserId bobOpenPassId = new OpenPaaSUserId(UUID.randomUUID().toString());
         openPaasServerExtension.setSearchEmailExist(BOB, bobOpenPassId);
-        davServerExtension.setCollectedContactExists(BOB, bobOpenPassId, aliceContactUid, !COLLECTED_CONTACT_EXISTS);
+        davServerExtension.setKnownContact(BOB, bobOpenPassId, ALICE.asMailAddress(), !KNOWN_CONTACT);
         davServerExtension.setCreateCollectedContact(BOB, bobOpenPassId, aliceContactUid);
 
         appendMessageToInbox(BOB, MessageManager.AppendCommand.builder()
@@ -363,7 +363,7 @@ public class CardDavCollectedContactIntegrationTest {
         DavUid aliceContactUid = CardDavUtils.createContactUid(ALICE.asMailAddress());
         OpenPaaSUserId bobOpenPassId = new OpenPaaSUserId(UUID.randomUUID().toString());
         openPaasServerExtension.setSearchEmailExist(BOB, bobOpenPassId);
-        davServerExtension.setCollectedContactExists(BOB, bobOpenPassId, aliceContactUid, !COLLECTED_CONTACT_EXISTS);
+        davServerExtension.setKnownContact(BOB, bobOpenPassId, ALICE.asMailAddress(), !KNOWN_CONTACT);
         davServerExtension.setCreateCollectedContact(BOB, bobOpenPassId, aliceContactUid);
 
         ComposedMessageId composedMessageId = appendMessageToInbox(BOB, MessageManager.AppendCommand.builder()

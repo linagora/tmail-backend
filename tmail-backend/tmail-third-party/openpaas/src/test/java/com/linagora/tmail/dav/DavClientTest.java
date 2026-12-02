@@ -43,6 +43,7 @@ import static com.linagora.tmail.dav.DavServerExtension.ALICE_DAV_USER;
 import static com.linagora.tmail.dav.DavServerExtension.ALICE_ID;
 import static com.linagora.tmail.dav.DavServerExtension.ALICE_VEVENT_1;
 import static com.linagora.tmail.dav.DavServerExtension.calendarEventsQueryResponse;
+import static com.linagora.tmail.dav.DavServerExtension.contactsLookupResponse;
 import static com.linagora.tmail.dav.DavServerExtension.createDelegatedBasicAuthenticationToken;
 import static com.linagora.tmail.dav.DavServerExtension.itip;
 import static com.linagora.tmail.dav.DavServerExtension.report;
@@ -182,6 +183,45 @@ class DavClientTest {
         assertThatThrownBy(() -> client.carddav(OPENPAAS_USER_NAME).existsCollectedContact(OPENPAAS_USER_ID, collectedContactUid).block())
             .isInstanceOfSatisfying(DavClientException.class,
                 exception -> assertThat(exception.sabreResponse()).contains(SABRE_ERROR_BODY));
+    }
+
+    @Test
+    void isKnownContactShouldReturnTrueWhenTheContactsLookupHoldsTheAddress() throws Exception {
+        stubContactsLookup("paul@external.test", okJson(contactsLookupResponse(OPENPAAS_USER_ID, "paul.work@external.test", "mailto:PAUL@external.test")));
+
+        assertThat(client.carddav(OPENPAAS_USER_NAME).isKnownContact(OPENPAAS_USER_ID, collectedContactRequest("paul@external.test")).block())
+            .isTrue();
+    }
+
+    @Test
+    void isKnownContactShouldReturnFalseWhenTheContactsLookupHoldsOnlyOtherAddresses() throws Exception {
+        // An esn-sabre without the email lookup ignores the parameter and lists some contacts
+        stubContactsLookup("paul@external.test", okJson(contactsLookupResponse(OPENPAAS_USER_ID, "xpaul@external.test")));
+
+        assertThat(client.carddav(OPENPAAS_USER_NAME).isKnownContact(OPENPAAS_USER_ID, collectedContactRequest("paul@external.test")).block())
+            .isFalse();
+    }
+
+    @Test
+    void isKnownContactShouldReturnFalseWhenTheContactsLookupFails() throws Exception {
+        stubContactsLookup("paul@external.test", serverError().withBody(SABRE_ERROR_BODY));
+
+        assertThat(client.carddav(OPENPAAS_USER_NAME).isKnownContact(OPENPAAS_USER_ID, collectedContactRequest("paul@external.test")).block())
+            .isFalse();
+    }
+
+    private void stubContactsLookup(String email, ResponseDefinitionBuilder response) throws Exception {
+        davServerExtension.stubFor(davServerExtension.contactsLookup(OPENPAAS_USER_NAME, OPENPAAS_USER_ID, new MailAddress(email))
+            .willReturn(response));
+    }
+
+    private static CardDavCreationObjectRequest collectedContactRequest(String email) throws Exception {
+        return new CardDavCreationObjectRequest(
+            "4.0",
+            new DavUid(UUID.randomUUID().toString()),
+            Optional.of("Paul"),
+            Optional.of(List.of("Paul")),
+            new CardDavCreationObjectRequest.Email(List.of(EmailType.HOME), new MailAddress(email)));
     }
 
     @Test

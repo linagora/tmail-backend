@@ -20,7 +20,6 @@ package com.linagora.tmail.dav;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
@@ -37,7 +36,6 @@ import com.linagora.tmail.dav.request.CardDavCreationObjectRequest;
 
 import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.http.HttpHeaderNames;
-import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.netty.ByteBufMono;
 import reactor.netty.http.client.HttpClient;
@@ -47,8 +45,7 @@ public class CardDavClient {
     private static final Logger LOGGER = LoggerFactory.getLogger(CardDavClient.class);
     private static final String COLLECTED_ADDRESS_BOOK_PATH = "/addressbooks/%s/collected/%s.vcf";
     private static final String CONTENT_TYPE_VCARD = "application/vcard";
-    private static final String ADDRESS_BOOKS_PATH = "/addressbooks/%s.json?personal=true&shared=true&subscribed=true&inviteStatus=2";
-    private static final String ADDRESS_BOOK_SEARCH_PATH = "/addressbooks/%s/%s.json?search=%s";
+    private static final String CONTACTS_BY_EMAIL_PATH = "/contacts/%s.json?email=%s";
     private static final String MAILTO_PREFIX = "mailto:";
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
@@ -65,57 +62,27 @@ public class CardDavClient {
     }
 
     /**
-     * A contact is known when it is already collected, or when one of the user's address books holds its address.
-     * A failure to search the address books counts as unknown: the contact is then collected, as before.
+     * A contact is known when one of the user's address books, the collected one included, holds its address.
+     * A failure to look it up counts as unknown: the contact is then collected.
      */
     public Mono<Boolean> isKnownContact(OpenPaaSUserId userId, CardDavCreationObjectRequest request) {
-        return existsCollectedContact(userId, request.uid())
-            .flatMap(collected -> collected ? Mono.just(true) : existsInAddressBooks(userId, request.email().value()));
-    }
-
-    private Mono<Boolean> existsInAddressBooks(OpenPaaSUserId userId, MailAddress address) {
-        return listAddressBookIds(userId)
-            .concatMap(addressBookId -> existsInAddressBook(userId, addressBookId, address))
-            .any(Boolean::booleanValue)
+        MailAddress address = request.email().value();
+        String email = URLEncoder.encode(address.asString(), StandardCharsets.UTF_8);
+        return client.get()
+            .uri(String.format(CONTACTS_BY_EMAIL_PATH, userId.value(), email))
+            .responseSingle((response, content) -> switch (response.status().code()) {
+                case 200 -> content.asString(StandardCharsets.UTF_8);
+                default -> DavClientHelper.<String>unexpectedStatus(response, content,
+                    "looking up the contacts of userId: %s by email".formatted(userId.value()));
+            })
+            .map(Throwing.function(json -> holdsAddress(json, address)))
             .onErrorResume(error -> {
-                LOGGER.warn("Could not search the address books of user {} for {}, considering it unknown", userId.value(), address.asString(), error);
+                LOGGER.warn("Could not look up the contacts of user {} for {}, considering it unknown", userId.value(), address.asString(), error);
                 return Mono.just(false);
             });
     }
 
-    private Flux<String> listAddressBookIds(OpenPaaSUserId userId) {
-        return client.get()
-            .uri(String.format(ADDRESS_BOOKS_PATH, userId.value()))
-            .responseSingle((response, content) -> switch (response.status().code()) {
-                case 200 -> content.asString(StandardCharsets.UTF_8);
-                default -> DavClientHelper.<String>unexpectedStatus(response, content,
-                    "listing address books for userId: %s".formatted(userId.value()));
-            })
-            .flatMapIterable(Throwing.function(CardDavClient::addressBookIds));
-    }
-
-    private static List<String> addressBookIds(String json) throws JsonProcessingException {
-        // href: /addressbooks/{userId}/{addressBookId}.json
-        return elements(OBJECT_MAPPER.readTree(json).path("_embedded").path("dav:addressbook"))
-            .map(addressBook -> addressBook.path("_links").path("self").path("href").asText())
-            .map(href -> StringUtils.removeEnd(StringUtils.substringAfterLast(href, "/"), ".json"))
-            .filter(StringUtils::isNotEmpty)
-            .toList();
-    }
-
-    private Mono<Boolean> existsInAddressBook(OpenPaaSUserId userId, String addressBookId, MailAddress address) {
-        String search = URLEncoder.encode(address.asString(), StandardCharsets.UTF_8);
-        return client.get()
-            .uri(String.format(ADDRESS_BOOK_SEARCH_PATH, userId.value(), addressBookId, search))
-            .responseSingle((response, content) -> switch (response.status().code()) {
-                case 200 -> content.asString(StandardCharsets.UTF_8);
-                default -> DavClientHelper.<String>unexpectedStatus(response, content,
-                    "searching address book %s of userId: %s".formatted(addressBookId, userId.value()));
-            })
-            .map(Throwing.function(json -> holdsAddress(json, address)));
-    }
-
-    // The search matches parts of a vCard: keep only the vCards with an EMAIL equal to the address
+    // An esn-sabre without the email lookup ignores the parameter and lists contacts: keep only the vCards with an EMAIL equal to the address
     private static boolean holdsAddress(String json, MailAddress address) throws JsonProcessingException {
         return elements(OBJECT_MAPPER.readTree(json).path("_embedded").path("dav:item"))
             .flatMap(item -> elements(item.path("data").path(1)))
