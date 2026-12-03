@@ -571,3 +571,128 @@ Adapt it to your own relay authorization setup.
 
 It can be combined with xref:tmail-backend/configure/domainDnsValidator.adoc[DomainDnsValidator] to check the DKIM DNS
 record of the domain is published.
+
+== EmbedCalendarAttachments
+
+=== Purpose
+
+Calendar invitations reference their attachments through `ATTACH` properties holding drive links. Recipients who
+can not reach the drive, for instance external recipients of an air-gapped deployment, can not open them.
+
+The `EmbedCalendarAttachments` mailet downloads the files that calendar invitations reference on the drive, and
+attaches them to outgoing mails, so that every recipient gets them.
+
+=== How it works
+
+1. Only iCalendar parts are read: `text/calendar`, `application/ics` or a `.ics` filename, at any depth of the MIME
+tree (never inside attached messages). Mails without any are left untouched, without copy nor network access.
+2. iCalendar parts are scanned line by line, without being fully parsed, for URI valued `ATTACH` properties. Inline
+(`VALUE=BINARY`) attachments and alarm (`VALARM`) attachments are ignored.
+3. Only URLs matching one of the `allowedUrls` origins are downloaded: this protects against Server Side Request
+Forgery (SSRF). A given file, referenced by several calendar parts, is downloaded and attached once.
+4. Downloads are performed with redirects disabled and without any credential nor cookie. Only `200` identity encoded
+responses are accepted. An HTML response is rejected unless the `ATTACH` property declares an HTML file: it is the
+drive landing page of a link, not the file.
+5. Files are attached, base64 encoded, to the top level `multipart/mixed` of the mail, or to a new one wrapping the
+original content. The calendar parts are left untouched.
+
+Filename: the `FILENAME` (or `X-FILENAME`...) parameter of the `ATTACH` property, else the one of the
+`Content-Disposition` response header, else the last segment of the URL path. Control characters (including CR and LF),
+bidirectional and other format characters, and any leading path are removed. Content type: the `FMTTYPE` parameter,
+else the response `Content-Type`, else `application/octet-stream`.
+
+Safeguards:
+
+* Files are buffered in memory, each one up to `maxAttachmentSize`, at most `maxConcurrentDownloads` at a time, and at
+most `maxAttachments` per mail.
+* The resulting mail never exceeds `maxMessageSize`: downloads are capped by the remaining room, files which no longer
+fit are dropped, and the exact size of the resulting mail is checked.
+* `downloadTimeout` bounds each download, `totalTimeout` the downloads of a mail: files already downloaded are then
+attached.
+
+Embedding is best effort: the mail is always relayed. It is left untouched when it contains a signed or encrypted
+part (modifying it could invalidate the signature), when nothing could be downloaded, or upon any failure (logged).
+A failed download only skips that file. Share links being secrets, logs only show the origin of URLs.
+
+=== Configuration
+
+==== Parameters
+
+[cols="1,1,3", options="header"]
+|===
+|Parameter
+|Default
+|Description
+
+|allowedUrls
+|Required
+|Comma separated HTTPS origins files may be downloaded from. The leftmost DNS label of the host may contain a `%`
+wildcard matching the user specific part of the drive host: `https://%-drive.example.com` matches
+`https://alice-drive.example.com/...` but neither `https://alice.evil-drive.example.com/...` nor
+`https://alice-drive.example.com.evil.com/...`. A wildcard must be followed by at least two labels. IP addresses,
+paths, user information and non HTTPS schemes are rejected.
+
+|maxMessageSize
+|Required
+|Maximum size of the resulting mail. Align it with the size accepted by the remote servers. Units: B, K, M, G.
+
+|maxAttachmentSize
+|20M
+|Maximum size of a downloaded file. Units: B, K, M, G.
+
+|maxConcurrentDownloads
+|2
+|Downloads performed at the same time for a given mail.
+
+|maxAttachments
+|10
+|Maximum number of files downloaded per mail. The first ones, in order of appearance, are kept.
+
+|connectTimeout
+|10s
+|Connection timeout of a download.
+
+|downloadTimeout
+|60s
+|Timeout of a download as a whole.
+
+|totalTimeout
+|120s
+|Timeout of the downloads of a mail as a whole. Downloads still running are then cancelled.
+|===
+
+==== Sample configuration
+
+The mailet is not enabled by default. To enable it, add it to the `transport` processor of `mailetcontainer.xml`:
+
+* after local recipients are routed to `local-delivery`: only remote recipients, who may not reach the drive, then
+remain;
+* before `DKIMSign`: adding attachments to a signed mail would invalidate its DKIM signature;
+* restricted to mails sent by local users (`relay-allowed` matcher of the sample configuration).
+
+`onMailetException` set to `ignore` makes sure that the mail is relayed even upon an unexpected error:
+
+....
+<processor state="transport" enableJmx="true">
+    <!-- ... -->
+    <mailet match="RecipientIsLocal" class="ToProcessor">
+        <processor>local-delivery</processor>
+    </mailet>
+    <!-- ... -->
+    <mailet match="relay-allowed" class="com.linagora.tmail.mailet.EmbedCalendarAttachments">
+        <allowedUrls>https://%-drive.example.com</allowedUrls>
+        <maxMessageSize>25M</maxMessageSize>
+        <maxAttachmentSize>20M</maxAttachmentSize>
+        <maxConcurrentDownloads>2</maxConcurrentDownloads>
+        <onMailetException>ignore</onMailetException>
+    </mailet>
+    <mailet match="All" class="DKIMSign">
+        <!-- ... -->
+    </mailet>
+    <mailet match="relay-allowed" class="ToProcessor">
+        <processor>relay</processor>
+    </mailet>
+</processor>
+....
+
+The drive must be reachable from the mail server, and its TLS certificate trusted by the JVM (`cacerts`).
