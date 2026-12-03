@@ -170,20 +170,25 @@ public final class TdrivePublicLinkExtractor implements AttachmentExtractor {
 
     @VisibleForTesting
     static String sharedFileId(JsonNode permission) {
-        JsonNode attributes = permission.path("data").path("attributes");
-        JsonNode rules = attributes.path("permissions");
-        if (!"share".equals(attributes.path("type").asText()) || rules.size() != 1) {
-            throw new DownloadFailedException("Not a single share permission");
-        }
-        JsonNode rule = rules.elements().next();
-        JsonNode values = rule.path("values");
-        if (!FILES_DOCTYPE.equals(rule.path("type").asText()) || !values.isArray() || values.size() != 1
-            || !values.get(0).isTextual()) {
-            throw new DownloadFailedException("Not a single shared file");
-        }
-        return Optional.of(values.get(0).asText())
+        return Optional.of(permission.path("data").path("attributes"))
+            .filter(attributes -> "share".equals(attributes.path("type").asText()))
+            .flatMap(attributes -> single(attributes.path("permissions"), JsonNode::isObject))
+            .filter(rule -> FILES_DOCTYPE.equals(rule.path("type").asText()))
+            .flatMap(rule -> single(rule.path("values"), JsonNode::isArray))
+            .filter(JsonNode::isTextual)
+            .map(JsonNode::asText)
             .filter(id -> FILE_ID.matcher(id).matches())
-            .orElseThrow(() -> new DownloadFailedException("Invalid shared file id"));
+            .orElseThrow(() -> new DownloadFailedException("Not a single shared file"));
+    }
+
+    /**
+     * The only element of a JSON array, or the only value of a JSON object, of the expected kind.
+     */
+    private static Optional<JsonNode> single(JsonNode container, Predicate<JsonNode> expectedKind) {
+        return Optional.of(container)
+            .filter(expectedKind)
+            .filter(node -> node.size() == 1)
+            .map(node -> node.elements().next());
     }
 
     private static SharedFile sharedFile(String id, JsonNode metadata) {
