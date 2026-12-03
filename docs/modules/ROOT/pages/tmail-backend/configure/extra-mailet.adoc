@@ -338,12 +338,23 @@ The `UnwrapTnef` mailet replaces these TNEF attachments by the regular attachmen
    `application/octet-stream`)
 4. Optionally adds the rich text body carried by the TNEF container as a `message.rtf` attachment
 
-The mail is left untouched when it is signed or encrypted (`multipart/signed`,
-`application/pkcs7-mime`), or when a TNEF part can not be parsed (a warning is logged; the mail
-is never failed nor dropped). A given TNEF part is left untouched when it exceeds `maxTnefSize`,
-contains more than `maxAttachments` files, or contains nothing to extract.
+The mail is left untouched when it contains, at any depth, a signed or encrypted part
+(`multipart/signed`, `multipart/encrypted`, `application/pkcs7-mime`) - rewriting the MIME tree
+could invalidate the signature, so even TNEF parts located outside of the signed part are left
+alone - or when a TNEF part can not be parsed (a warning is logged; the mail is never failed nor
+dropped). A given TNEF part is left untouched when it exceeds `maxTnefSize`, contains more than
+`maxAttachments` files, or contains nothing to extract.
 
-TNEF parsing relies on https://poi.apache.org/components/hmef/[Apache POI HMEF].
+When some files of a TNEF part can not be extracted (for instance embedded Outlook messages),
+the other files are extracted and the original `winmail.dat` part is kept as well, whatever the
+value of `keepOriginal`, so that no data is lost. A warning is logged.
+
+TNEF parsing relies on https://poi.apache.org/components/hmef/[Apache POI HMEF]. Apache POI
+bounds the size of each record it parses (1 MB by default for MAPI properties, which a rich text
+body with inline images easily exceeds). Upon initialization the mailet raises these limits to
+at least `maxTnefSize`. Note that these limits are JVM-wide static settings of Apache POI: they
+are never lowered, and the highest `maxTnefSize` of all `UnwrapTnef` instances applies to every
+Apache POI user of the JVM.
 
 === Configuration
 
