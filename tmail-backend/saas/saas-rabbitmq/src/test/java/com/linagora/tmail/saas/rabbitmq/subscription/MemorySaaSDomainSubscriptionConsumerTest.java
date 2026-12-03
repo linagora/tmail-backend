@@ -30,6 +30,7 @@ import org.apache.james.mailbox.inmemory.quota.InMemoryPerUserMaxQuotaManager;
 import org.apache.james.mailbox.quota.MaxQuotaManager;
 import org.junit.jupiter.api.BeforeEach;
 
+import com.linagora.tmail.dkim.MemoryDomainDkimRepository;
 import com.linagora.tmail.rate.limiter.api.RateLimitingRepository;
 import com.linagora.tmail.rate.limiter.api.memory.MemoryRateLimitingRepository;
 import com.linagora.tmail.saas.api.SaaSAccountRepository;
@@ -70,7 +71,8 @@ class MemorySaaSDomainSubscriptionConsumerTest implements SaaSDomainSubscription
             new SaaSDomainSubscriptionHandlerImpl(domainList,
                 maxQuotaManager,
                 rateLimitingRepository,
-                saasAccountRepository),
+                saasAccountRepository,
+                new MemoryDomainDkimRepository()),
             DomainSubscriptionConsumerConfig.DEFAULT);
         testee.init();
     }

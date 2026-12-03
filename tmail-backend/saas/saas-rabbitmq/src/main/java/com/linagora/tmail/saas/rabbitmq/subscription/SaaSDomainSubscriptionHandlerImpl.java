@@ -29,6 +29,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.github.fge.lambdas.Throwing;
+import com.linagora.tmail.dkim.DomainDkimRepository;
 import com.linagora.tmail.rate.limiter.api.RateLimitingRepository;
 import com.linagora.tmail.saas.api.SaaSAccountRepository;
 import com.linagora.tmail.saas.model.SaaSAccount;
@@ -44,16 +45,19 @@ public class SaaSDomainSubscriptionHandlerImpl implements SaaSMessageHandler {
     private final MaxQuotaManager maxQuotaManager;
     private final RateLimitingRepository rateLimitingRepository;
     private final SaaSAccountRepository saasAccountRepository;
+    private final DomainDkimRepository domainDkimRepository;
 
     @Inject
     public SaaSDomainSubscriptionHandlerImpl(DomainList domainList,
                                              MaxQuotaManager maxQuotaManager,
                                              RateLimitingRepository rateLimitingRepository,
-                                             SaaSAccountRepository saasAccountRepository) {
+                                             SaaSAccountRepository saasAccountRepository,
+                                             DomainDkimRepository domainDkimRepository) {
         this.domainList = domainList;
         this.maxQuotaManager = maxQuotaManager;
         this.rateLimitingRepository = rateLimitingRepository;
         this.saasAccountRepository = saasAccountRepository;
+        this.domainDkimRepository = domainDkimRepository;
     }
 
     @Override
@@ -87,6 +91,7 @@ public class SaaSDomainSubscriptionHandlerImpl implements SaaSMessageHandler {
             return ReactorUtils.logAsMono(() -> LOGGER.info("Processing domain cancellation for domain: {}", domain))
                 .then(removeDomainIfExists(domain))
                 .then(Mono.from(saasAccountRepository.deleteSaaSAccount(domain)))
+                .then(domainDkimRepository.delete(domain))
                 .then(ReactorUtils.logAsMono(() -> LOGGER.info("Cancelled SaaS subscription for domain: {}", domain)));
         }
         return ReactorUtils.logAsMono(() -> LOGGER.info("Skipping domain cancellation for domain: {} because enabled is true", domainCancelSubscriptionMessage.domain()));
