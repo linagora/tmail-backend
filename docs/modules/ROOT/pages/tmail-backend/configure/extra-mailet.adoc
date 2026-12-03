@@ -553,6 +553,12 @@ only reached by emails matching the `relay-allowed` matcher of the *transport* p
 networks, JMAP...).
 Adapt it to your own relay authorization setup.
 
+IMPORTANT: Relay authorization alone is not sufficient. It checks the SMTP session or the client network, not the
+`From:` header, whereas the mailet signs with the key of the `From:` domain. Without a check that the `From:` domain
+belongs to the authenticated sender, a user of domain A could get emails with a `From:` address of domain B signed with
+the DKIM key of domain B. Make sure such a check happens upstream - at send time, or with a matcher or mailet placed
+before `DomainDKIMSign` - and that emails relayed from authorized networks are trusted to that extent.
+
 [source,xml]
 ----
 <processor state="relay" enableJmx="true">
