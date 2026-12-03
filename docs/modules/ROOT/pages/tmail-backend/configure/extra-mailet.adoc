@@ -347,11 +347,14 @@ dropped). A given TNEF part is left untouched when it exceeds `maxTnefSize`, con
 
 The mail is also left untouched when its MIME structure nests more than 16 multiparts: the mailet
 never walks deeper, protecting the server against maliciously nested mails. The MIME tree is walked
-once, so mails without TNEF part, by far the most common, only pay for that walk.
+once, recording TNEF parts without parsing them: mails without TNEF part, by far the most common, only
+pay for that walk, and TNEF parts are only parsed when the walk met neither a signed or encrypted
+part nor an excessive depth.
 
-Filenames read from the TNEF container are not trusted: control characters (including CR and LF,
-which could otherwise inject MIME headers) and Unicode line separators are removed, as well as any
-leading path. A generated name is used when nothing is left.
+Filenames (read from the TNEF container, or from the headers of the original part) are not trusted:
+control characters (including CR and LF, which could otherwise inject MIME headers), Unicode format
+characters (such as bidirectional overrides) and line separators are removed, as well as any leading
+path. A generated name is used when nothing is left.
 
 When some files of a TNEF part can not be extracted (for instance embedded Outlook messages),
 the other files are extracted and the original `winmail.dat` part is kept as well, whatever the
