@@ -135,13 +135,13 @@ class EmbedCalendarAttachmentsTest {
             .build();
     }
 
-    private static String calendar(String... attachLines) {
+    static String calendar(String... attachLines) {
         return "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:abc\r\nSUMMARY:Meeting\r\n"
             + String.join("", List.of(attachLines).stream().map(line -> line + "\r\n").toList())
             + "END:VEVENT\r\nEND:VCALENDAR\r\n";
     }
 
-    private static String invitation(String calendar) {
+    static String invitation(String calendar) {
         return "From: alice@example.com\r\n"
             + "To: bob@external.com\r\n"
             + "Subject: Meeting\r\n"
@@ -170,14 +170,14 @@ class EmbedCalendarAttachmentsTest {
             + "--outer--\r\n";
     }
 
-    private static Mail mail(String rawMessage) throws MessagingException {
+    static Mail mail(String rawMessage) throws MessagingException {
         return FakeMail.builder()
             .name("mail")
             .mimeMessage(new MimeMessage(SESSION, new ByteArrayInputStream(rawMessage.getBytes(StandardCharsets.UTF_8))))
             .build();
     }
 
-    private static MimeMessage reparse(MimeMessage message) throws Exception {
+    static MimeMessage reparse(MimeMessage message) throws Exception {
         ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
         message.writeTo(outputStream);
         return new MimeMessage(SESSION, new ByteArrayInputStream(outputStream.toByteArray()));
@@ -189,7 +189,7 @@ class EmbedCalendarAttachmentsTest {
         return outputStream.toByteArray();
     }
 
-    private static List<Attachment> embeddedAttachments(MimeMessage message) throws Exception {
+    static List<Attachment> embeddedAttachments(MimeMessage message) throws Exception {
         List<Attachment> attachments = new ArrayList<>();
         MimeMultipart multipart = (MimeMultipart) message.getContent();
         for (int i = 0; i < multipart.getCount(); i++) {

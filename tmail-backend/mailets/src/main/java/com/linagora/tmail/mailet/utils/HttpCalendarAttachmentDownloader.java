@@ -29,7 +29,9 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Optional;
+import java.util.function.UnaryOperator;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Splitter;
 import com.google.common.primitives.Longs;
 
@@ -58,11 +60,19 @@ public final class HttpCalendarAttachmentDownloader implements CalendarAttachmen
     private final Duration downloadTimeout;
 
     public HttpCalendarAttachmentDownloader(Duration connectTimeout, Duration downloadTimeout) {
-        this.httpClient = HttpClient.create()
+        this(connectTimeout, downloadTimeout, UnaryOperator.identity());
+    }
+
+    /**
+     * @param customizer adapts the HTTP client, e.g. tests resolving every host to a local container
+     */
+    @VisibleForTesting
+    public HttpCalendarAttachmentDownloader(Duration connectTimeout, Duration downloadTimeout, UnaryOperator<HttpClient> customizer) {
+        this.httpClient = customizer.apply(HttpClient.create()
             .followRedirect(false)
             .disableRetry(true)
             .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, Math.toIntExact(connectTimeout.toMillis()))
-            .headers(headers -> headers.set(ACCEPT_ENCODING, IDENTITY));
+            .headers(headers -> headers.set(ACCEPT_ENCODING, IDENTITY)));
         this.downloadTimeout = downloadTimeout;
     }
 
