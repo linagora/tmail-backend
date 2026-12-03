@@ -1,0 +1,718 @@
+/********************************************************************
+ *  As a subpart of Twake Mail, this file is edited by Linagora.    *
+ *                                                                  *
+ *  https://twake-mail.com/                                         *
+ *  https://linagora.com                                            *
+ *                                                                  *
+ *  This file is subject to The Affero Gnu Public License           *
+ *  version 3.                                                      *
+ *                                                                  *
+ *  https://www.gnu.org/licenses/agpl-3.0.en.html                   *
+ *                                                                  *
+ *  This program is distributed in the hope that it will be         *
+ *  useful, but WITHOUT ANY WARRANTY; without even the implied      *
+ *  warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR         *
+ *  PURPOSE. See the GNU Affero General Public License for          *
+ *  more details.                                                   *
+ ********************************************************************/
+
+package com.linagora.tmail.mailet;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.temporal.ChronoUnit;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Pattern;
+
+import jakarta.activation.DataHandler;
+import jakarta.mail.Header;
+import jakarta.mail.MessagingException;
+import jakarta.mail.Part;
+import jakarta.mail.internet.ContentDisposition;
+import jakarta.mail.internet.ContentType;
+import jakarta.mail.internet.InternetHeaders;
+import jakarta.mail.internet.MimeBodyPart;
+import jakarta.mail.internet.MimeMessage;
+import jakarta.mail.internet.MimeMultipart;
+import jakarta.mail.internet.ParameterList;
+import jakarta.mail.internet.ParseException;
+import jakarta.mail.util.ByteArrayDataSource;
+
+import org.apache.james.util.DurationParser;
+import org.apache.james.util.Size;
+import org.apache.mailet.Mail;
+import org.apache.mailet.base.GenericMailet;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.Splitter;
+import com.google.common.base.Strings;
+import com.google.common.collect.ImmutableList;
+import com.linagora.tmail.mailet.utils.AllowedDriveUrl;
+import com.linagora.tmail.mailet.utils.CalendarAttachmentDownloader;
+import com.linagora.tmail.mailet.utils.CalendarAttachmentDownloader.DownloadFailedException;
+import com.linagora.tmail.mailet.utils.CalendarAttachmentDownloader.DownloadedFile;
+import com.linagora.tmail.mailet.utils.HttpCalendarAttachmentDownloader;
+import com.linagora.tmail.mailet.utils.ICalendarAttachExtractor;
+import com.linagora.tmail.mailet.utils.ICalendarAttachExtractor.CalendarAttach;
+
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.util.function.Tuple2;
+import reactor.util.function.Tuples;
+
+/**
+ * EmbedCalendarAttachments downloads the files that calendar invitations reference through <code>ATTACH</code>
+ * properties pointing to the drive, and attaches them to the mail, so that recipients who can not reach the drive
+ * (for instance external recipients of an air-gapped deployment) still get them. It is meant to be placed in the
+ * <code>transport</code> processor, once local recipients are routed to <code>local-delivery</code>, and before
+ * <code>DKIMSign</code>: adding attachments to a signed mail would invalidate its DKIM signature.
+ *
+ * <p>Only iCalendar parts (<code>text/calendar</code>, <code>application/ics</code> or a <code>.ics</code>
+ * filename) are read, at any depth of the MIME tree (up to {@value #MAX_MIME_DEPTH} nested multiparts, never inside
+ * attached messages nor encrypted parts). They are scanned line by line for URI valued <code>ATTACH</code> properties,
+ * without being parsed as a whole: see {@link ICalendarAttachExtractor}. Mails without such property are left
+ * untouched without any copy nor network access.</p>
+ *
+ * <p>SSRF: only URLs matching one of the configured <code>allowedUrls</code> HTTPS origins are downloaded (other ones
+ * are ignored). The host of an origin may contain a <code>%</code> wildcard matching the user specific part of the
+ * drive host, within a single DNS label: <code>https://%-drive.example.com</code> matches
+ * <code>https://alice-drive.example.com/...</code> but neither <code>https://alice.evil-drive.example.com/...</code>
+ * nor <code>https://alice-drive.example.com.evil.com/...</code>. Redirects are never followed, no credential nor
+ * cookie is sent, and only identity encoded <code>200</code> responses are accepted. A <code>text/html</code>
+ * response is rejected unless the <code>ATTACH</code> property declares a <code>text/html</code> FMTTYPE: it is the
+ * drive landing page of a link, not the file. Share links being secrets, logs only show the origin of URLs.</p>
+ *
+ * <p>Limits: at most <code>maxAttachments</code> distinct URLs are downloaded per mail,
+ * <code>maxConcurrentDownloads</code> at a time, each one being buffered in memory and capped at
+ * <code>maxAttachmentSize</code>. The resulting mail never exceeds <code>maxMessageSize</code>: downloads are capped
+ * by the remaining budget, the files which no longer fit it once downloaded are dropped, and the exact size of the
+ * resulting message is checked before it replaces the original. Memory held per processed mail: the message, its copy,
+ * the files kept (bounded by <code>maxMessageSize</code>) and the in-flight downloads (bounded by
+ * <code>maxConcurrentDownloads</code> times <code>maxAttachmentSize</code>).</p>
+ *
+ * <p>Files are attached, base64 encoded, to the top level <code>multipart/mixed</code> of the mail, or to a new
+ * <code>multipart/mixed</code> wrapping the original content. Filename: the FILENAME (or X-FILENAME...) parameter of
+ * the <code>ATTACH</code> property, else the one of the <code>Content-Disposition</code> response header, else the
+ * last segment of the URL path. Content type: the FMTTYPE parameter, else the response <code>Content-Type</code>, else
+ * <code>application/octet-stream</code>. The calendar parts are left untouched.</p>
+ *
+ * <p>The mail is left untouched when it contains, at any depth, a signed or encrypted part (saving the modified
+ * message could alter the signed content), when nothing could be downloaded,
+ * or upon any failure (logged, the mail is never failed nor dropped). A failed download only skips that file.</p>
+ *
+ * <p>Embedding the attachments is best effort: the mail must be delivered anyway. Failures are already caught and
+ * logged by the mailet; <code>onMailetException</code> set to <code>ignore</code> (handled by the mailet container)
+ * also lets the mail be relayed upon any unexpected error, instead of moving it to the
+ * error processor.</p>
+ *
+ * <p>Configuration parameters:</p>
+ * <ul>
+ *     <li><b>allowedUrls</b> (required): comma separated HTTPS origins files may be downloaded from, e.g.
+ *     <code>https://%-drive.example.com</code>.</li>
+ *     <li><b>maxMessageSize</b> (required): maximum size of the resulting mail. Units: B, K, M, G.</li>
+ *     <li><b>maxAttachmentSize</b> (optional, default <code>20M</code>): maximum size of a downloaded file.</li>
+ *     <li><b>maxConcurrentDownloads</b> (optional, default <code>2</code>): downloads performed at the same time for
+ *     a given mail.</li>
+ *     <li><b>maxAttachments</b> (optional, default <code>10</code>): maximum number of files downloaded per mail.</li>
+ *     <li><b>connectTimeout</b> (optional, default <code>10s</code>).</li>
+ *     <li><b>downloadTimeout</b> (optional, default <code>60s</code>): bounds each download as a whole.</li>
+ *     <li><b>totalTimeout</b> (optional, default <code>120s</code>): bounds the downloads of a mail as a whole: the
+ *     ones still running are then cancelled, the files already downloaded are embedded.</li>
+ * </ul>
+ *
+ * <pre><code>
+ * &lt;mailet match="relay-allowed" class="com.linagora.tmail.mailet.EmbedCalendarAttachments"&gt;
+ *   &lt;allowedUrls&gt;https://%-drive.example.com&lt;/allowedUrls&gt;
+ *   &lt;maxMessageSize&gt;25M&lt;/maxMessageSize&gt;
+ *   &lt;maxAttachmentSize&gt;20M&lt;/maxAttachmentSize&gt;
+ *   &lt;maxConcurrentDownloads&gt;2&lt;/maxConcurrentDownloads&gt;
+ *   &lt;onMailetException&gt;ignore&lt;/onMailetException&gt;
+ * &lt;/mailet&gt;
+ * &lt;mailet match="All" class="DKIMSign"&gt;
+ *   ...
+ * &lt;/mailet&gt;
+ * </code></pre>
+ */
+public class EmbedCalendarAttachments extends GenericMailet {
+    private static final Logger LOGGER = LoggerFactory.getLogger(EmbedCalendarAttachments.class);
+
+    static final String ALLOWED_URLS = "allowedUrls";
+    static final String MAX_MESSAGE_SIZE = "maxMessageSize";
+    static final String MAX_ATTACHMENT_SIZE = "maxAttachmentSize";
+    static final String MAX_CONCURRENT_DOWNLOADS = "maxConcurrentDownloads";
+    static final String MAX_ATTACHMENTS = "maxAttachments";
+    static final String CONNECT_TIMEOUT = "connectTimeout";
+    static final String DOWNLOAD_TIMEOUT = "downloadTimeout";
+    static final String TOTAL_TIMEOUT = "totalTimeout";
+
+    private static final String DEFAULT_MAX_ATTACHMENT_SIZE = "20M";
+    private static final int DEFAULT_MAX_CONCURRENT_DOWNLOADS = 2;
+    private static final int DEFAULT_MAX_ATTACHMENTS = 10;
+    private static final String DEFAULT_CONNECT_TIMEOUT = "10s";
+    private static final String DEFAULT_DOWNLOAD_TIMEOUT = "60s";
+    private static final String DEFAULT_TOTAL_TIMEOUT = "120s";
+
+    static final int MAX_MIME_DEPTH = 16;
+    private static final int MAX_URL_LENGTH = 4096;
+    private static final int MAX_FILENAME_LENGTH = 255;
+    private static final String DEFAULT_FILENAME = "attachment";
+    private static final String OCTET_STREAM = "application/octet-stream";
+    private static final String TEXT_HTML = "text/html";
+    private static final String ICS_EXTENSION = ".ics";
+    private static final List<String> CALENDAR_MIME_TYPES = ImmutableList.of("text/calendar", "application/ics");
+    private static final List<String> ENCRYPTED_MIME_TYPES = ImmutableList.of("multipart/encrypted",
+        "application/pkcs7-mime", "application/x-pkcs7-mime");
+    private static final List<String> SIGNED_OR_ENCRYPTED_MIME_TYPES = ImmutableList.<String>builder()
+        .add("multipart/signed")
+        .addAll(ENCRYPTED_MIME_TYPES)
+        .build();
+    // Content headers moving to the part wrapping the original content
+    private static final List<String> CONTENT_HEADERS = ImmutableList.of("Content-Type", "Content-Transfer-Encoding",
+        "Content-Disposition", "Content-ID", "Content-Description", "Content-Language", "Content-Location", "Content-MD5");
+    private static final Pattern CHARSET_UNSAFE_CHARACTERS = Pattern.compile("[^A-Za-z0-9._:+-]");
+    // Control characters (CR, LF, NUL, TAB...), format characters (bidi controls such as U+202E, zero width
+    // characters...), unpaired surrogates and line/paragraph separators must never reach MIME headers
+    private static final Pattern HEADER_UNSAFE_CHARACTERS = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Cs}\\p{Zl}\\p{Zp}]");
+    // Base64 lines of 76 characters, CRLF terminated
+    private static final int BASE64_LINE_LENGTH = 76;
+    private static final int BASE64_ENCODED_LINE_LENGTH = BASE64_LINE_LENGTH + 2;
+    // Upper bound of the headers and boundary of an attached part (filename possibly RFC 2231 encoded)
+    private static final int PART_OVERHEAD = 2048;
+
+    record Configuration(List<AllowedDriveUrl> allowedUrls, long maxMessageSize, long maxAttachmentSize,
+                         int maxConcurrentDownloads, int maxAttachments, Duration connectTimeout, Duration downloadTimeout, Duration totalTimeout) {
+    }
+
+    private record Candidate(URI uri, CalendarAttach attach) {
+    }
+
+    private record EmbeddedFile(String filename, String contentType, byte[] content) {
+    }
+
+    private static final class MessageSizeExceeded extends Exception {
+        private static final long serialVersionUID = 1L;
+
+        MessageSizeExceeded() {
+            super("Resulting message exceeds the maximum size", null, false, false);
+        }
+    }
+
+    /**
+     * Counts the bytes written to it, failing as soon as they exceed the maximum size, without buffering them.
+     */
+    private static final class SizeLimitedOutputStream extends OutputStream {
+        private final long maxSize;
+        private long size = 0;
+
+        SizeLimitedOutputStream(long maxSize) {
+            this.maxSize = maxSize;
+        }
+
+        @Override
+        public void write(int b) throws IOException {
+            size++;
+            checkSize();
+        }
+
+        @Override
+        public void write(byte[] bytes, int offset, int length) throws IOException {
+            size += length;
+            checkSize();
+        }
+
+        private void checkSize() throws IOException {
+            if (isLimitExceeded()) {
+                throw new IOException("Maximum size exceeded");
+            }
+        }
+
+        boolean isLimitExceeded() {
+            return size > maxSize;
+        }
+    }
+
+    /**
+     * Copy of the message, keeping its Message-ID upon {@link #saveChanges()}.
+     */
+    private static final class ModifiedMessage extends MimeMessage {
+        ModifiedMessage(MimeMessage original) throws MessagingException {
+            super(original);
+        }
+
+        @Override
+        protected void updateMessageID() throws MessagingException {
+            if (getMessageID() == null) {
+                super.updateMessageID();
+            }
+        }
+    }
+
+    private Configuration configuration;
+    private CalendarAttachmentDownloader downloader;
+
+    public EmbedCalendarAttachments() {
+    }
+
+    @VisibleForTesting
+    EmbedCalendarAttachments(CalendarAttachmentDownloader downloader) {
+        this.downloader = downloader;
+    }
+
+    @Override
+    public void init() throws MessagingException {
+        configuration = new Configuration(
+            parseAllowedUrls(),
+            parseSize(MAX_MESSAGE_SIZE, Optional.empty()),
+            parseSize(MAX_ATTACHMENT_SIZE, Optional.of(DEFAULT_MAX_ATTACHMENT_SIZE)),
+            parseStrictlyPositiveInt(MAX_CONCURRENT_DOWNLOADS, DEFAULT_MAX_CONCURRENT_DOWNLOADS),
+            parseStrictlyPositiveInt(MAX_ATTACHMENTS, DEFAULT_MAX_ATTACHMENTS),
+            parseDuration(CONNECT_TIMEOUT, DEFAULT_CONNECT_TIMEOUT),
+            parseDuration(DOWNLOAD_TIMEOUT, DEFAULT_DOWNLOAD_TIMEOUT),
+            parseDuration(TOTAL_TIMEOUT, DEFAULT_TOTAL_TIMEOUT));
+        if (downloader == null) {
+            downloader = new HttpCalendarAttachmentDownloader(configuration.connectTimeout(), configuration.downloadTimeout());
+        }
+    }
+
+    private List<AllowedDriveUrl> parseAllowedUrls() throws MessagingException {
+        String value = Strings.nullToEmpty(getInitParameter(ALLOWED_URLS));
+        try {
+            List<AllowedDriveUrl> allowedUrls = Splitter.on(',').trimResults().omitEmptyStrings().splitToStream(value)
+                .map(AllowedDriveUrl::parse)
+                .collect(ImmutableList.toImmutableList());
+            if (allowedUrls.isEmpty()) {
+                throw new MessagingException(ALLOWED_URLS + " is required");
+            }
+            return allowedUrls;
+        } catch (IllegalArgumentException e) {
+            throw new MessagingException("Invalid " + ALLOWED_URLS + ": " + e.getMessage(), e);
+        }
+    }
+
+    @FunctionalInterface
+    private interface Parser<T> {
+        T parse(String value) throws Exception;
+    }
+
+    private static <T> T parse(String parameter, String value, Parser<T> parser) throws MessagingException {
+        try {
+            return parser.parse(value);
+        } catch (Exception e) {
+            throw new MessagingException("Invalid " + parameter + ": " + value, e);
+        }
+    }
+
+    private long parseSize(String parameter, Optional<String> defaultValue) throws MessagingException {
+        String value = Optional.ofNullable(getInitParameter(parameter)).or(() -> defaultValue)
+            .orElseThrow(() -> new MessagingException(parameter + " is required"));
+        return Optional.of(parse(parameter, value, raw -> Size.parse(raw).asBytes()))
+            .filter(bytes -> bytes > 0 && bytes < Integer.MAX_VALUE)
+            .orElseThrow(() -> new MessagingException(parameter + " must be strictly positive and lower than 2G, got " + value));
+    }
+
+    private int parseStrictlyPositiveInt(String parameter, int defaultValue) throws MessagingException {
+        String value = getInitParameter(parameter, String.valueOf(defaultValue));
+        return Optional.of(parse(parameter, value, raw -> Integer.parseInt(raw.trim())))
+            .filter(parsed -> parsed > 0)
+            .orElseThrow(() -> new MessagingException(parameter + " must be strictly positive, got " + value));
+    }
+
+    private Duration parseDuration(String parameter, String defaultValue) throws MessagingException {
+        String value = getInitParameter(parameter, defaultValue);
+        return Optional.of(parse(parameter, value, raw -> DurationParser.parse(raw, ChronoUnit.SECONDS)))
+            .filter(duration -> !duration.isZero() && !duration.isNegative())
+            .orElseThrow(() -> new MessagingException(parameter + " must be strictly positive, got " + value));
+    }
+
+    @Override
+    public String getMailetInfo() {
+        return "EmbedCalendarAttachments Mailet";
+    }
+
+    @Override
+    public void service(Mail mail) {
+        try {
+            Scan scan = scan(mail, mail.getMessage());
+            if (scan.hasSignedOrEncryptedPart()) {
+                return;
+            }
+            List<Candidate> candidates = scan.candidates();
+            if (candidates.isEmpty()) {
+                return;
+            }
+            long budget = configuration.maxMessageSize() - mail.getMessageSize() - PART_OVERHEAD;
+            if (maxDecodedSize(budget) <= 0) {
+                LOGGER.info("Mail {} is too large to embed its calendar attachments", mail.getName());
+                return;
+            }
+            List<EmbeddedFile> files = download(mail, candidates, new AtomicLong(budget));
+            if (!files.isEmpty()) {
+                embed(mail, files);
+            }
+        } catch (MessageSizeExceeded e) {
+            LOGGER.info("Embedding calendar attachments of mail {} would exceed {} bytes, leaving it untouched",
+                mail.getName(), configuration.maxMessageSize());
+        } catch (Exception e) {
+            LOGGER.warn("Failed to embed calendar attachments of mail {}, leaving it untouched", mail.getName(), e);
+        }
+    }
+
+    /**
+     * Result of the walk of the MIME tree: the distinct allowed URLs of the ATTACH properties of the calendar parts,
+     * in order of appearance, unless a signed or encrypted part was met.
+     */
+    private final class Scan {
+        private final Mail mail;
+        // Keyed by normalized URI: a file referenced by several calendar parts, or spelled differently, is embedded once
+        // Linked: the first maxAttachments files in order of appearance are kept, and attached in that order
+        private final Map<URI, Candidate> candidates = new LinkedHashMap<>();
+        private boolean signedOrEncryptedPart = false;
+
+        Scan(Mail mail) {
+            this.mail = mail;
+        }
+
+        void add(CalendarAttach attach) {
+            allowedUri(attach).ifPresent(uri -> candidates.putIfAbsent(uri, new Candidate(uri, attach)));
+        }
+
+        boolean hasSignedOrEncryptedPart() {
+            return signedOrEncryptedPart;
+        }
+
+        List<Candidate> candidates() {
+            if (candidates.size() > configuration.maxAttachments()) {
+                LOGGER.info("Mail {} references {} drive files, only the first {} are embedded",
+                    mail.getName(), candidates.size(), configuration.maxAttachments());
+            }
+            return candidates.values().stream()
+                .limit(configuration.maxAttachments())
+                .collect(ImmutableList.toImmutableList());
+        }
+    }
+
+    private Scan scan(Mail mail, MimeMessage message) throws MessagingException, IOException {
+        Scan scan = new Scan(mail);
+        scan(scan, message, 0);
+        return scan;
+    }
+
+    private void scan(Scan scan, Part part, int depth) throws MessagingException, IOException {
+        if (scan.signedOrEncryptedPart) {
+            return;
+        }
+        if (isAnyMimeType(part, SIGNED_OR_ENCRYPTED_MIME_TYPES)) {
+            // Saving the modified message could alter the signed content (header folding, transfer encodings...)
+            scan.signedOrEncryptedPart = true;
+            return;
+        }
+        if (part.isMimeType("multipart/*")) {
+            if (depth >= MAX_MIME_DEPTH) {
+                LOGGER.info("Mail {} has a MIME structure deeper than {} levels, ignoring its deepest parts", scan.mail.getName(), MAX_MIME_DEPTH);
+                return;
+            }
+            if (part.getContent() instanceof MimeMultipart multipart) {
+                for (int i = 0; i < multipart.getCount(); i++) {
+                    scan(scan, multipart.getBodyPart(i), depth + 1);
+                }
+            }
+        } else if (isCalendar(part)) {
+            try (InputStream calendar = part.getInputStream()) {
+                ICalendarAttachExtractor.extract(calendar, scan::add);
+            }
+        }
+    }
+
+    private static boolean isCalendar(Part part) throws MessagingException {
+        return isAnyMimeType(part, CALENDAR_MIME_TYPES)
+            || filename(part).map(name -> name.toLowerCase(Locale.US).endsWith(ICS_EXTENSION)).orElse(false);
+    }
+
+    private static Optional<String> filename(Part part) {
+        try {
+            return Optional.ofNullable(part.getFileName());
+        } catch (MessagingException e) {
+            return Optional.empty();
+        }
+    }
+
+    private static boolean isAnyMimeType(Part part, List<String> mimeTypes) throws MessagingException {
+        for (String mimeType : mimeTypes) {
+            if (part.isMimeType(mimeType)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Optional<URI> allowedUri(CalendarAttach attach) {
+        if (attach.uri().length() > MAX_URL_LENGTH) {
+            return Optional.empty();
+        }
+        try {
+            URI uri = new URI(attach.uri());
+            return configuration.allowedUrls().stream()
+                .flatMap(allowedUrl -> allowedUrl.match(uri).stream())
+                .findFirst();
+        } catch (URISyntaxException e) {
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * Downloads the candidates, at most maxConcurrentDownloads at a time and within totalTimeout, keeping the files
+     * fitting the budget (the encoded size the resulting message can still grow by), in order of appearance.
+     */
+    private List<EmbeddedFile> download(Mail mail, List<Candidate> candidates, AtomicLong budget) {
+        return Flux.fromIterable(candidates)
+            .index()
+            // Not flatMapSequential: files downloaded after a slow one would be lost upon timeout; sorted back below
+            .flatMap(indexed -> download(mail, indexed.getT2(), budget).map(file -> Tuples.of(indexed.getT1(), file)),
+                configuration.maxConcurrentDownloads())
+            // Bounds the time a mail is held: the downloads still running are cancelled, the files already available kept
+            .take(configuration.totalTimeout())
+            .sort(Comparator.comparing(Tuple2::getT1))
+            .map(Tuple2::getT2)
+            .collectList()
+            .blockOptional()
+            .orElse(ImmutableList.of());
+    }
+
+    private Mono<EmbeddedFile> download(Mail mail, Candidate candidate, AtomicLong budget) {
+        return Mono.defer(() -> {
+            long maxSize = Math.min(configuration.maxAttachmentSize(), maxDecodedSize(budget.get()));
+            if (maxSize <= 0) {
+                LOGGER.info("No room left in mail {} for the calendar attachment from {}", mail.getName(), origin(candidate.uri()));
+                return Mono.empty();
+            }
+            return downloader.download(candidate.uri(), maxSize)
+                .flatMap(file -> Mono.justOrEmpty(toEmbeddedFile(mail, candidate, file)))
+                .filter(file -> reserve(mail, candidate, file, budget));
+        }).onErrorResume(e -> {
+            LOGGER.warn("Failed to download the calendar attachment of mail {} from {}: {}",
+                mail.getName(), origin(candidate.uri()), describe(e));
+            return Mono.empty();
+        });
+    }
+
+    private static String describe(Throwable e) {
+        if (e instanceof DownloadFailedException) {
+            return e.getMessage();
+        }
+        return e.getClass().getSimpleName() + ": " + e.getMessage();
+    }
+
+    private boolean reserve(Mail mail, Candidate candidate, EmbeddedFile file, AtomicLong budget) {
+        long encodedSize = encodedPartSize(file.content().length);
+        long previous = budget.getAndUpdate(remaining -> remaining >= encodedSize ? remaining - encodedSize : remaining);
+        if (previous < encodedSize) {
+            LOGGER.info("No room left in mail {} for the calendar attachment from {} ({} bytes)",
+                mail.getName(), origin(candidate.uri()), file.content().length);
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Upper bound of the size of a part holding that many bytes, base64 encoded.
+     */
+    @VisibleForTesting
+    static long encodedPartSize(long decodedSize) {
+        long base64Size = 4 * ((decodedSize + 2) / 3);
+        long lines = (base64Size + BASE64_LINE_LENGTH - 1) / BASE64_LINE_LENGTH;
+        return base64Size + 2 * lines + PART_OVERHEAD;
+    }
+
+    /**
+     * Lower bound of the number of bytes whose part fits the given size once base64 encoded.
+     */
+    @VisibleForTesting
+    static long maxDecodedSize(long encodedPartSize) {
+        long encodedContent = encodedPartSize - PART_OVERHEAD;
+        if (encodedContent <= 0) {
+            return 0;
+        }
+        long base64Size = encodedContent / BASE64_ENCODED_LINE_LENGTH * BASE64_LINE_LENGTH;
+        return base64Size / 4 * 3;
+    }
+
+    private Optional<EmbeddedFile> toEmbeddedFile(Mail mail, Candidate candidate, DownloadedFile file) {
+        Optional<ContentType> declaredType = candidate.attach().formatType().flatMap(EmbedCalendarAttachments::parseContentType);
+        Optional<ContentType> responseType = file.contentType().flatMap(EmbedCalendarAttachments::parseContentType);
+        boolean landingPage = responseType.filter(type -> type.match(TEXT_HTML)).isPresent()
+            && declaredType.filter(type -> type.match(TEXT_HTML)).isEmpty();
+        if (landingPage) {
+            LOGGER.warn("The calendar attachment of mail {} from {} is an HTML page, not embedding it",
+                mail.getName(), origin(candidate.uri()));
+            return Optional.empty();
+        }
+        String contentType = declaredType.or(() -> responseType)
+            .filter(type -> !type.match("multipart/*") && !type.match("message/*"))
+            .map(type -> withCharset(type, declaredType, responseType))
+            .orElse(OCTET_STREAM);
+        return Optional.of(new EmbeddedFile(filename(candidate, file), contentType, file.content()));
+    }
+
+    private static Optional<ContentType> parseContentType(String contentType) {
+        try {
+            return Optional.of(new ContentType(contentType));
+        } catch (ParseException e) {
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * The base type, with the charset of text types (declared, else served) as only parameter.
+     */
+    private static String withCharset(ContentType type, Optional<ContentType> declaredType, Optional<ContentType> responseType) {
+        String baseType = type.getBaseType().toLowerCase(Locale.US);
+        if (!type.match("text/*")) {
+            return baseType;
+        }
+        return declaredType.or(() -> responseType)
+            .flatMap(declared -> Optional.ofNullable(declared.getParameter("charset")))
+            .or(() -> responseType.filter(served -> served.match(baseType)).flatMap(served -> Optional.ofNullable(served.getParameter("charset"))))
+            .map(EmbedCalendarAttachments::sanitizeCharset)
+            .filter(charset -> !charset.isEmpty())
+            .map(charset -> {
+                ParameterList parameters = new ParameterList();
+                parameters.set("charset", charset);
+                return new ContentType(type.getPrimaryType().toLowerCase(Locale.US), type.getSubType().toLowerCase(Locale.US), parameters).toString();
+            })
+            .orElse(baseType);
+    }
+
+    private static String sanitizeCharset(String charset) {
+        return CHARSET_UNSAFE_CHARACTERS.matcher(charset).replaceAll("");
+    }
+
+    private static String filename(Candidate candidate, DownloadedFile file) {
+        return candidate.attach().filename()
+            .or(() -> file.contentDisposition().flatMap(EmbedCalendarAttachments::dispositionFilename))
+            .or(() -> lastPathSegment(candidate.uri()))
+            .map(EmbedCalendarAttachments::sanitizeFilename)
+            .filter(name -> !name.isEmpty() && !name.equals(".") && !name.equals(".."))
+            .orElse(DEFAULT_FILENAME);
+    }
+
+    private static Optional<String> dispositionFilename(String contentDisposition) {
+        try {
+            return Optional.ofNullable(new ContentDisposition(contentDisposition).getParameter("filename"));
+        } catch (ParseException e) {
+            return Optional.empty();
+        }
+    }
+
+    private static Optional<String> lastPathSegment(URI uri) {
+        return Optional.ofNullable(uri.getRawPath())
+            .map(path -> path.substring(path.lastIndexOf('/') + 1))
+            .filter(segment -> !segment.isEmpty())
+            .flatMap(segment -> {
+                try {
+                    return Optional.of(URLDecoder.decode(segment.replace("+", "%2B"), StandardCharsets.UTF_8));
+                } catch (IllegalArgumentException e) {
+                    return Optional.empty();
+                }
+            });
+    }
+
+    @VisibleForTesting
+    static String sanitizeFilename(String filename) {
+        String safe = HEADER_UNSAFE_CHARACTERS.matcher(filename).replaceAll("");
+        String withoutPath = safe.substring(Math.max(safe.lastIndexOf('/'), safe.lastIndexOf('\\')) + 1).trim();
+        if (withoutPath.codePointCount(0, withoutPath.length()) <= MAX_FILENAME_LENGTH) {
+            return withoutPath;
+        }
+        return withoutPath.substring(0, withoutPath.offsetByCodePoints(0, MAX_FILENAME_LENGTH));
+    }
+
+    private static String origin(URI uri) {
+        return uri.getScheme() + "://" + uri.getHost() + (uri.getPort() >= 0 ? ":" + uri.getPort() : "");
+    }
+
+    /**
+     * Modifies a copy of the message, which replaces the original only once fully modified and checked.
+     */
+    private void embed(Mail mail, List<EmbeddedFile> files) throws MessagingException, IOException, MessageSizeExceeded {
+        MimeMessage copy = copyOf(mail.getMessage());
+        MimeMultipart mixed = topLevelMixed(copy);
+        for (EmbeddedFile file : files) {
+            mixed.addBodyPart(toBodyPart(file));
+        }
+        copy.setContent(mixed);
+        copy.saveChanges();
+        checkSize(copy);
+        mail.setMessage(copy);
+        LOGGER.info("Embedded {} calendar attachment(s) in mail {}", files.size(), mail.getName());
+    }
+
+    @VisibleForTesting
+    MimeMessage copyOf(MimeMessage original) throws MessagingException {
+        return new ModifiedMessage(original);
+    }
+
+    /**
+     * The top level multipart/mixed of the message, or a new one wrapping its original content (raw, with its content
+     * headers, so that it is not re-encoded).
+     */
+    private static MimeMultipart topLevelMixed(MimeMessage message) throws MessagingException, IOException {
+        if (message.isMimeType("multipart/mixed") && message.getContent() instanceof MimeMultipart multipart) {
+            return multipart;
+        }
+        InternetHeaders contentHeaders = new InternetHeaders();
+        for (Header header : Collections.list(message.getMatchingHeaders(CONTENT_HEADERS.toArray(String[]::new)))) {
+            contentHeaders.addHeader(header.getName(), header.getValue());
+        }
+        byte[] rawContent;
+        try (var rawStream = message.getRawInputStream()) {
+            rawContent = rawStream.readAllBytes();
+        }
+        MimeBodyPart original = new MimeBodyPart(contentHeaders, rawContent);
+        for (String header : CONTENT_HEADERS) {
+            message.removeHeader(header);
+        }
+        MimeMultipart mixed = new MimeMultipart("mixed");
+        mixed.addBodyPart(original);
+        return mixed;
+    }
+
+    private static MimeBodyPart toBodyPart(EmbeddedFile file) throws MessagingException {
+        MimeBodyPart part = new MimeBodyPart();
+        part.setDataHandler(new DataHandler(new ByteArrayDataSource(file.content(), file.contentType())));
+        part.setFileName(file.filename());
+        part.setDisposition(Part.ATTACHMENT);
+        part.setHeader("Content-Transfer-Encoding", "base64");
+        return part;
+    }
+
+    private void checkSize(MimeMessage message) throws IOException, MessagingException, MessageSizeExceeded {
+        SizeLimitedOutputStream outputStream = new SizeLimitedOutputStream(configuration.maxMessageSize());
+        try {
+            message.writeTo(outputStream);
+        } catch (IOException e) {
+            // jakarta.mail may wrap the exception thrown by the stream: rely on the stream state
+            if (!outputStream.isLimitExceeded()) {
+                throw e;
+            }
+            throw new MessageSizeExceeded();
+        }
+        if (outputStream.isLimitExceeded()) {
+            throw new MessageSizeExceeded();
+        }
+    }
+}
