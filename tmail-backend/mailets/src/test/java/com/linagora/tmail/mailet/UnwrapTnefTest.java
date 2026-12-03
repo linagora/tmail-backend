@@ -85,6 +85,8 @@ class UnwrapTnefTest {
     private Logger logger;
     private Level originalLogLevel;
     private ListAppender<ILoggingEvent> logs;
+    private int originalCompressedRtfLimit;
+    private int originalMapiRtfLimit;
 
     @BeforeAll
     static void loadFixture() throws IOException {
@@ -99,6 +101,9 @@ class UnwrapTnefTest {
 
     @BeforeEach
     void setUp() throws MessagingException {
+        // UnwrapTnef lowers these JVM-wide limits, never raising them back: restore them after each test
+        originalCompressedRtfLimit = CompressedRTF.getMaxRecordLength();
+        originalMapiRtfLimit = MAPIRtfAttribute.getMaxRecordLength();
         mailet = new UnwrapTnef();
         mailet.init(FakeMailetConfig.builder().build());
 
@@ -114,6 +119,8 @@ class UnwrapTnefTest {
     void tearDown() {
         logger.detachAppender(logs);
         logger.setLevel(originalLogLevel);
+        CompressedRTF.setMaxRecordLength(originalCompressedRtfLimit);
+        MAPIRtfAttribute.setMaxRecordLength(originalMapiRtfLimit);
     }
 
     @Test
@@ -634,8 +641,236 @@ class UnwrapTnefTest {
         int expected = 30 * 1024 * 1024;
         assertThat(MAPIAttribute.getMaxRecordLength()).isGreaterThanOrEqualTo(expected);
         assertThat(TNEFAttribute.getMaxRecordLength()).isGreaterThanOrEqualTo(expected);
-        assertThat(MAPIRtfAttribute.getMaxRecordLength()).isGreaterThanOrEqualTo(expected);
-        assertThat(CompressedRTF.getMaxRecordLength()).isGreaterThanOrEqualTo(expected);
+    }
+
+    @Test
+    void initShouldLowerCompressedRtfLimitsToTheSmallestMaxRtfSize() throws Exception {
+        mailet.init(FakeMailetConfig.builder()
+            .setProperty("maxRtfSize", "2M")
+            .build());
+        new UnwrapTnef().init(FakeMailetConfig.builder()
+            .setProperty("maxRtfSize", "3M")
+            .build());
+
+        int expected = 2 * 1024 * 1024;
+        assertThat(MAPIRtfAttribute.getMaxRecordLength()).isEqualTo(expected);
+        assertThat(CompressedRTF.getMaxRecordLength()).isEqualTo(expected);
+    }
+
+    @Test
+    void initShouldLowerCompressedRtfLimitsByDefault() {
+        // setUp initialized the mailet with its default maxRtfSize
+        int expected = 5 * 1024 * 1024;
+        assertThat(MAPIRtfAttribute.getMaxRecordLength()).isEqualTo(expected);
+        assertThat(CompressedRTF.getMaxRecordLength()).isEqualTo(expected);
+    }
+
+    @Test
+    void compressedRtfLargerThanMaxRtfSizeShouldBeLeftUntouched() throws Exception {
+        mailet.init(FakeMailetConfig.builder()
+            .setProperty("maxRtfSize", "1M")
+            .build());
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setMultipartWithBodyParts(
+                textPart("Hello"),
+                tnefPart(new TnefBuilder()
+                    .bigUncompressedRtfBody()
+                    .attachment(new TnefFile("small.txt", "small".getBytes(StandardCharsets.US_ASCII))))));
+        byte[] before = asBytes(mail.getMessage());
+
+        mailet.service(mail);
+
+        // POI refuses to decompress the RTF property
+        assertThat(asBytes(mail.getMessage())).isEqualTo(before);
+        assertThat(logs.list)
+            .extracting(ILoggingEvent::getFormattedMessage)
+            .contains("Failed to unwrap TNEF attachment(s) of mail mail, leaving it untouched");
+    }
+
+    @Test
+    void hugeDeclaredLzfuSizeShouldBeLeftUntouched() throws Exception {
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setMultipartWithBodyParts(
+                textPart("Hello"),
+                tnefPart(new TnefBuilder()
+                    .rtfBody(TnefBuilder.CompressedRtf.lzfu(Integer.MAX_VALUE))
+                    .attachment(new TnefFile("small.txt", "small".getBytes(StandardCharsets.US_ASCII))))));
+        byte[] before = asBytes(mail.getMessage());
+
+        mailet.service(mail);
+
+        assertThat(asBytes(mail.getMessage())).isEqualTo(before);
+    }
+
+    @Test
+    void compressedRtfPropertiesDeclaringMoreThanMaxRtfSizeInTotalShouldBeLeftUntouchedWithoutParsing() throws Exception {
+        // Each property is within the POI per property limit, not their total
+        int threeMegabytes = 3 * 1024 * 1024;
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setMultipartWithBodyParts(
+                textPart("Hello"),
+                tnefPart(new TnefBuilder()
+                    .rtfBody(TnefBuilder.CompressedRtf.lzfu(threeMegabytes))
+                    .rtfBody(TnefBuilder.CompressedRtf.lzfu(threeMegabytes))
+                    .attachment(new TnefFile("small.txt", "small".getBytes(StandardCharsets.US_ASCII))))));
+        byte[] before = asBytes(mail.getMessage());
+
+        mailet.service(mail);
+
+        assertThat(asBytes(mail.getMessage())).isEqualTo(before);
+        assertThat(logs.list)
+            .extracting(ILoggingEvent::getFormattedMessage)
+            .contains("TNEF part of mail mail declares 6291456 bytes of compressed RTF (more than 5242880), leaving it untouched");
+        assertThat(logs.list)
+            .extracting(ILoggingEvent::getLevel)
+            .doesNotContain(Level.WARN, Level.ERROR);
+    }
+
+    @Test
+    void declaredRtfSizeShouldAccountForTheRtfBodyOfTheFixture() throws Exception {
+        int rtfBodyLength = new HMEFMessage(new ByteArrayInputStream(tnefBytes)).getBody().length();
+
+        assertThat(UnwrapTnef.declaredRtfSize(tnefBytes)).isEqualTo(rtfBodyLength);
+    }
+
+    @Test
+    void mailLargerThanMaxOutputSizeOnceUnwrappedShouldBeLeftUntouched() throws Exception {
+        long unwrappedSize = unwrappedSizeWithDefaultConfiguration();
+        mailet.init(FakeMailetConfig.builder()
+            .setProperty("maxOutputSize", String.valueOf(unwrappedSize - 1024))
+            .build());
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setMultipartWithBodyParts(
+                textPart("Hello"),
+                tnefPart()));
+        byte[] before = asBytes(mail.getMessage());
+
+        mailet.service(mail);
+
+        assertThat(asBytes(mail.getMessage())).isEqualTo(before);
+        assertThat(logs.list)
+            .extracting(ILoggingEvent::getFormattedMessage)
+            .anyMatch(message -> message.startsWith("Unwrapping TNEF attachment(s) of mail mail would generate a message of at least"));
+    }
+
+    @Test
+    void mailSmallerThanMaxOutputSizeOnceUnwrappedShouldBeUnwrapped() throws Exception {
+        long unwrappedSize = unwrappedSizeWithDefaultConfiguration();
+        mailet.init(FakeMailetConfig.builder()
+            .setProperty("maxOutputSize", String.valueOf(unwrappedSize + 10 * 1024))
+            .build());
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setMultipartWithBodyParts(
+                textPart("Hello"),
+                tnefPart()));
+
+        mailet.service(mail);
+
+        assertThat(attachments(reparse(mail.getMessage())))
+            .extracting(ExtractedPart::filename)
+            .containsExactly("message.rtf", "quick.doc", "quick.html", "quick.pdf", "quick.txt", "quick.xml");
+    }
+
+    @Test
+    void keptOriginalTnefPartShouldCountInTheOutputSize() throws Exception {
+        long unwrappedSize = unwrappedSizeWithDefaultConfiguration();
+        mailet.init(FakeMailetConfig.builder()
+            .setProperty("keepOriginal", "true")
+            .setProperty("maxOutputSize", String.valueOf(unwrappedSize + 10 * 1024))
+            .build());
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setMultipartWithBodyParts(
+                textPart("Hello"),
+                tnefPart()));
+        byte[] before = asBytes(mail.getMessage());
+
+        mailet.service(mail);
+
+        assertThat(asBytes(mail.getMessage())).isEqualTo(before);
+    }
+
+    @Test
+    void outputSizeBudgetShouldStopParsingFurtherTnefPartsOnceExceeded() throws Exception {
+        long unwrappedSize = unwrappedSizeWithDefaultConfiguration();
+        mailet.init(FakeMailetConfig.builder()
+            .setProperty("maxOutputSize", String.valueOf(unwrappedSize * 3 / 2))
+            .build());
+        // Parsing the last TNEF part would fail and log a warning
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setMultipartWithBodyParts(
+                textPart("Hello"),
+                tnefPart(),
+                tnefPart(),
+                MimeMessageBuilder.bodyPartBuilder()
+                    .data("this is not a TNEF stream".getBytes(StandardCharsets.US_ASCII))
+                    .type("application/ms-tnef")
+                    .filename("winmail.dat")
+                    .disposition("attachment")));
+        byte[] before = asBytes(mail.getMessage());
+
+        mailet.service(mail);
+
+        assertThat(asBytes(mail.getMessage())).isEqualTo(before);
+        assertThat(logs.list)
+            .extracting(ILoggingEvent::getFormattedMessage)
+            .anyMatch(message -> message.startsWith("Unwrapping TNEF attachment(s) of mail mail would generate a message of at least"));
+        assertThat(logs.list)
+            .extracting(ILoggingEvent::getLevel)
+            .doesNotContain(Level.WARN, Level.ERROR);
+    }
+
+    @Test
+    void failureWhileApplyingModificationsShouldLeaveTheMessageUntouched() throws Exception {
+        UnwrapTnef failingMailet = new UnwrapTnef() {
+            private int appliedActions = 0;
+
+            @Override
+            void apply(Action action) throws MessagingException {
+                appliedActions++;
+                if (appliedActions == 2) {
+                    throw new MessagingException("Simulated failure");
+                }
+                super.apply(action);
+            }
+        };
+        failingMailet.init(FakeMailetConfig.builder().build());
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setMultipartWithBodyParts(
+                textPart("Hello"),
+                tnefPart(),
+                tnefPart()));
+        MimeMessage original = mail.getMessage();
+        byte[] before = asBytes(original);
+
+        failingMailet.service(mail);
+
+        assertThat(mail.getMessage()).isSameAs(original);
+        assertThat(asBytes(mail.getMessage())).isEqualTo(before);
+        // A parsed message is written from its raw bytes until saved: check its in-memory MIME tree as well
+        MimeMultipart root = (MimeMultipart) original.getContent();
+        assertThat(root.getCount()).isEqualTo(3);
+        assertThat(root.getBodyPart(1).isMimeType("application/ms-tnef")).isTrue();
+        assertThat(root.getBodyPart(2).isMimeType("application/ms-tnef")).isTrue();
+        assertThat(logs.list)
+            .extracting(ILoggingEvent::getFormattedMessage)
+            .contains("Failed to unwrap TNEF attachment(s) of mail mail, leaving it untouched");
+    }
+
+    @Test
+    void unwrappingShouldKeepTheMessageId() throws Exception {
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .addHeader("Message-ID", "<tnef-test@example.com>")
+            .setMultipartWithBodyParts(
+                textPart("Hello"),
+                tnefPart()));
+
+        mailet.service(mail);
+
+        MimeMessage message = reparse(mail.getMessage());
+        assertThat(message.getMessageID()).isEqualTo("<tnef-test@example.com>");
+        assertThat(attachments(message))
+            .extracting(ExtractedPart::filename)
+            .contains("quick.doc");
     }
 
     @Test
@@ -1032,6 +1267,140 @@ class UnwrapTnefTest {
     }
 
     @Test
+    void tnefInAlternativeNestedInAlternativeShouldBeAttachedNextToTheOutermostAlternative() throws Exception {
+        // Outlook layout: alternative{ text, alternative{ html, winmail.dat } }
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setContent(MimeMessageBuilder.multipartBuilder()
+                .subType("alternative")
+                .addBody(textPart("Plain"))
+                .addBody(MimeMessageBuilder.bodyPartBuilder().data(MimeMessageBuilder.multipartBuilder()
+                    .subType("alternative")
+                    .addBody(MimeMessageBuilder.bodyPartBuilder().data("<p>Html</p>").type("text/html; charset=UTF-8"))
+                    .addBody(tnefPart())
+                    .build()))
+                .build()));
+
+        mailet.service(mail);
+
+        MimeMessage message = reparse(mail.getMessage());
+        assertThat(message.isMimeType("multipart/mixed")).isTrue();
+        MimeMultipart root = (MimeMultipart) message.getContent();
+        assertThat(root.getCount()).isEqualTo(7);
+        MimeMultipart outerAlternative = (MimeMultipart) root.getBodyPart(0).getContent();
+        assertThat(root.getBodyPart(0).isMimeType("multipart/alternative")).isTrue();
+        assertThat(outerAlternative.getCount()).isEqualTo(2);
+        MimeMultipart innerAlternative = (MimeMultipart) outerAlternative.getBodyPart(1).getContent();
+        assertThat(innerAlternative.getCount()).isEqualTo(1);
+        assertThat(innerAlternative.getBodyPart(0).isMimeType("text/html")).isTrue();
+        assertThat(attachments(message))
+            .extracting(ExtractedPart::filename)
+            .containsExactly("message.rtf", "quick.doc", "quick.html", "quick.pdf", "quick.txt", "quick.xml");
+    }
+
+    @Test
+    void innerAlternativeLeftEmptyShouldBeDroppedFromTheOuterAlternative() throws Exception {
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setContent(MimeMessageBuilder.multipartBuilder()
+                .subType("alternative")
+                .addBody(textPart("Plain"))
+                .addBody(MimeMessageBuilder.bodyPartBuilder().data(MimeMessageBuilder.multipartBuilder()
+                    .subType("alternative")
+                    .addBody(tnefPart())
+                    .build()))
+                .build()));
+
+        mailet.service(mail);
+
+        MimeMessage message = reparse(mail.getMessage());
+        MimeMultipart root = (MimeMultipart) message.getContent();
+        assertThat(root.getCount()).isEqualTo(7);
+        MimeMultipart alternative = (MimeMultipart) root.getBodyPart(0).getContent();
+        assertThat(alternative.getCount()).isEqualTo(1);
+        assertThat(alternative.getBodyPart(0).getContent()).isEqualTo("Plain");
+    }
+
+    @Test
+    void tnefInRelatedNestedInAlternativeShouldBeAttachedNextToTheAlternative() throws Exception {
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setContent(MimeMessageBuilder.multipartBuilder()
+                .subType("alternative")
+                .addBody(textPart("Plain"))
+                .addBody(MimeMessageBuilder.bodyPartBuilder().data(MimeMessageBuilder.multipartBuilder()
+                    .subType("related")
+                    .addBody(MimeMessageBuilder.bodyPartBuilder().data("<p>Html</p>").type("text/html; charset=UTF-8"))
+                    .addBody(tnefPart())
+                    .build()))
+                .build()));
+
+        mailet.service(mail);
+
+        MimeMessage message = reparse(mail.getMessage());
+        MimeMultipart root = (MimeMultipart) message.getContent();
+        assertThat(message.isMimeType("multipart/mixed")).isTrue();
+        assertThat(root.getCount()).isEqualTo(7);
+        MimeMultipart alternative = (MimeMultipart) root.getBodyPart(0).getContent();
+        assertThat(alternative.getBodyPart(1).isMimeType("multipart/related")).isTrue();
+        assertThat(((MimeMultipart) alternative.getBodyPart(1).getContent()).getCount()).isEqualTo(1);
+        assertThat(attachments(message))
+            .extracting(ExtractedPart::filename)
+            .containsExactly("message.rtf", "quick.doc", "quick.html", "quick.pdf", "quick.txt", "quick.xml");
+    }
+
+    @Test
+    void tnefInAlternativeAndSiblingTnefInTheSameMixedShouldBothBeUnwrapped() throws Exception {
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setMultipartWithBodyParts(
+                MimeMessageBuilder.bodyPartBuilder().data(textAndHtmlAlternatives()
+                    .addBody(tnefPart())
+                    .build()),
+                tnefPart(new TnefBuilder()
+                    .attachment(new TnefFile("second.txt", "second".getBytes(StandardCharsets.US_ASCII))))));
+
+        mailet.service(mail);
+
+        MimeMessage message = reparse(mail.getMessage());
+        MimeMultipart root = (MimeMultipart) message.getContent();
+        assertThat(root.getCount()).isEqualTo(8);
+        assertThat(root.getBodyPart(0).isMimeType("multipart/alternative")).isTrue();
+        assertThat(((MimeMultipart) root.getBodyPart(0).getContent()).getCount()).isEqualTo(2);
+        assertThat(attachments(message))
+            .extracting(ExtractedPart::filename)
+            .containsExactly("message.rtf", "quick.doc", "quick.html", "quick.pdf", "quick.txt", "quick.xml", "second.txt");
+    }
+
+    @Test
+    void contentTypeShouldBeGuessedFromTheSanitizedFilename() throws Exception {
+        // POI strips a single trailing NUL from the attachment title
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setMultipartWithBodyParts(
+                textPart("Hello"),
+                tnefPart(new TnefBuilder()
+                    .attachment(new TnefFile("report.pdf\0", "%PDF-1.4".getBytes(StandardCharsets.US_ASCII))))));
+
+        mailet.service(mail);
+
+        assertThat(attachments(reparse(mail.getMessage())))
+            .extracting(ExtractedPart::filename, ExtractedPart::contentType)
+            .containsExactly(org.assertj.core.groups.Tuple.tuple("report.pdf", "application/pdf"));
+    }
+
+    @Test
+    void controlCharactersOnlyFilenameShouldGetAGeneratedIndexedName() throws Exception {
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setMultipartWithBodyParts(
+                textPart("Hello"),
+                tnefPart(new TnefBuilder()
+                    .attachment(new TnefFile("first.txt", "first".getBytes(StandardCharsets.US_ASCII)))
+                    .attachment(new TnefFile("\u007F\u007F", "second".getBytes(StandardCharsets.US_ASCII))))));
+
+        mailet.service(mail);
+
+        assertThat(attachments(reparse(mail.getMessage())))
+            .extracting(ExtractedPart::filename)
+            .containsExactly("first.txt", "attachment-2");
+    }
+
+    @Test
     void extractedEmlFileShouldNotBeABase64EncodedMessageRfc822() throws Exception {
         TnefBuilder tnef = new TnefBuilder()
             .attachment(new TnefFile("forwarded.eml", "Subject: hi\r\n\r\nbody\r\n".getBytes(StandardCharsets.US_ASCII)));
@@ -1097,6 +1466,22 @@ class UnwrapTnefTest {
         }
 
         @Test
+        void initShouldRejectInvalidMaxRtfSize() {
+            assertThatThrownBy(() -> new UnwrapTnef().init(FakeMailetConfig.builder()
+                    .setProperty("maxRtfSize", "invalid")
+                    .build()))
+                .isInstanceOf(MessagingException.class);
+        }
+
+        @Test
+        void initShouldRejectZeroMaxOutputSize() {
+            assertThatThrownBy(() -> new UnwrapTnef().init(FakeMailetConfig.builder()
+                    .setProperty("maxOutputSize", "0")
+                    .build()))
+                .isInstanceOf(MessagingException.class);
+        }
+
+        @Test
         void initShouldRejectInvalidMaxAttachments() {
             assertThatThrownBy(() -> new UnwrapTnef().init(FakeMailetConfig.builder()
                     .setProperty("maxAttachments", "many")
@@ -1142,16 +1527,30 @@ class UnwrapTnefTest {
         private static final short MAPI_TYPE_BINARY = 0x0102;
         private static final short MAPI_ID_RTF_COMPRESSED = 0x1009;
         private static final int UNCOMPRESSED_RTF_SIGNATURE = 0x414C454D; // "MELA"
+        private static final int COMPRESSED_RTF_SIGNATURE = 0x75465A4C; // "LZFu"
 
         record TnefAttributeId(int level, int id, int type) {
+        }
+
+        /**
+         * Compressed RTF property: the content is not decompressed by the builder, only the header matters.
+         */
+        record CompressedRtf(int signature, int declaredSize, byte[] content) {
+            static CompressedRtf lzfu(int declaredSize) {
+                return new CompressedRtf(COMPRESSED_RTF_SIGNATURE, declaredSize, new byte[16]);
+            }
         }
 
         private final ByteArrayOutputStream messageAttributes = new ByteArrayOutputStream();
         private final ByteArrayOutputStream attachmentAttributes = new ByteArrayOutputStream();
 
         TnefBuilder bigUncompressedRtfBody() {
-            byte[] rtf = BIG_RTF;
-            int valueLength = 16 + rtf.length;
+            return rtfBody(new CompressedRtf(UNCOMPRESSED_RTF_SIGNATURE, BIG_RTF.length, BIG_RTF));
+        }
+
+        TnefBuilder rtfBody(CompressedRtf rtf) {
+            byte[] content = rtf.content();
+            int valueLength = 16 + content.length;
             int padding = (4 - valueLength % 4) % 4;
             byte[] mapiProperties = ByteBuffer.allocate(16 + valueLength + padding).order(ByteOrder.LITTLE_ENDIAN)
                 .putInt(1) // property count
@@ -1160,11 +1559,11 @@ class UnwrapTnefTest {
                 .putInt(1) // value count
                 .putInt(valueLength)
                 // Compressed RTF header, then content
-                .putInt(rtf.length + 12) // size of what follows this field
-                .putInt(rtf.length)
-                .putInt(UNCOMPRESSED_RTF_SIGNATURE)
+                .putInt(content.length + 12) // size of what follows this field
+                .putInt(rtf.declaredSize())
+                .putInt(rtf.signature())
                 .putInt(0) // CRC, unused for uncompressed content
-                .put(rtf)
+                .put(content)
                 .array(); // trailing padding bytes are already zeroed
 
             writeAttribute(messageAttributes, MAPI_PROPERTIES, mapiProperties);
@@ -1254,6 +1653,20 @@ class UnwrapTnefTest {
             .name("mail")
             .mimeMessage(new MimeMessage(SESSION, new ByteArrayInputStream(raw.toString().getBytes(StandardCharsets.US_ASCII))))
             .build();
+    }
+
+    /**
+     * Size of the [text, fixture TNEF] mail once unwrapped by a mailet with the default configuration.
+     */
+    private static long unwrappedSizeWithDefaultConfiguration() throws Exception {
+        UnwrapTnef defaultMailet = new UnwrapTnef();
+        defaultMailet.init(FakeMailetConfig.builder().build());
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setMultipartWithBodyParts(
+                textPart("Hello"),
+                tnefPart()));
+        defaultMailet.service(mail);
+        return asBytes(mail.getMessage()).length;
     }
 
     private static Mail mailOf(MimeMessageBuilder builder) throws MessagingException, IOException {
