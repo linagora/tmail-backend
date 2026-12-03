@@ -22,18 +22,23 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URLConnection;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import jakarta.activation.DataHandler;
 import jakarta.mail.BodyPart;
@@ -73,11 +78,12 @@ import com.google.common.collect.ImmutableMap;
  * from the file extension, defaulting to <code>application/octet-stream</code>; <code>message/*</code> types, which
  * can not be base64 encoded, become <code>application/octet-stream</code> too).</p>
  *
- * <p>When the TNEF part is an alternative of a <code>multipart/alternative</code>, the extracted files (and the
- * original TNEF part when kept) are not added as alternatives, which mail clients would hide: the TNEF part is
- * removed from the alternative and the files are attached next to it, in its enclosing
- * <code>multipart/mixed</code> or in a new <code>multipart/mixed</code> wrapping the alternative. An alternative
- * left empty is dropped.</p>
+ * <p>When the TNEF part lives in a <code>multipart/alternative</code> or a <code>multipart/related</code>, the
+ * extracted files (and the original TNEF part when kept) are not added there, where mail clients would hide them:
+ * the TNEF part is removed and the files are attached next to the outermost alternative or related multipart of the
+ * chain enclosing it (for instance next to the outer alternative of
+ * <code>alternative{text, alternative{html, winmail.dat}}</code>), in its enclosing <code>multipart/mixed</code> or
+ * in a new <code>multipart/mixed</code> wrapping it. Alternative or related multiparts left empty are dropped.</p>
  *
  * <p>The mail is left untouched when:</p>
  * <ul>
@@ -86,27 +92,47 @@ import com.google.common.collect.ImmutableMap;
  *     could invalidate the signature, so even TNEF parts outside of the signed part are left alone</li>
  *     <li>its MIME structure nests more than 16 multiparts: the MIME tree is never walked deeper, which bounds
  *     the processing of maliciously nested mails</li>
+ *     <li>the unwrapped message would be larger than <code>maxOutputSize</code></li>
  *     <li>a TNEF part can not be parsed (a warning is logged; the mail is never failed nor dropped)</li>
  * </ul>
  * <p>The MIME tree is walked once, recording TNEF parts without parsing them: mails without TNEF part are left
  * untouched at the cost of that walk only, and TNEF parts are only parsed once the walk completed without meeting
- * a signed or encrypted part nor an excessive depth.</p>
+ * a signed or encrypted part nor an excessive depth. The modifications are then computed and applied on a copy of
+ * the message, which only replaces the original once fully modified: a failure at any step leaves the original
+ * message untouched.</p>
  *
  * <p>Filenames are untrusted (they come from the TNEF container or from the original part headers): control
  * characters (including CR and LF), Unicode format characters (such as bidirectional overrides) and line
- * separators are removed, as well as any leading path, before they are written to MIME headers. A generated name
- * is used when nothing is left.</p>
+ * separators are removed, as well as any leading path, before they are used. A generated name is used when nothing
+ * is left.</p>
  * <p>A given TNEF part is left untouched when it exceeds <code>maxTnefSize</code>, when it contains more than
- * <code>maxAttachments</code> files, or when there is nothing to extract from it.</p>
+ * <code>maxAttachments</code> files, when its compressed RTF properties declare more than <code>maxRtfSize</code>
+ * decompressed bytes, or when there is nothing to extract from it.</p>
  *
  * <p>When some files of a TNEF part can not be extracted (for instance embedded Outlook messages, which carry
  * no data section), the other files are extracted and the original TNEF part is kept as well, regardless of
  * <code>keepOriginal</code>, so that no data is lost. A warning is logged.</p>
  *
- * <p>Apache POI bounds the size of each TNEF record it parses (1 MB for MAPI properties by default: a rich text
- * body with inline images easily exceeds it). Upon initialization this mailet raises these limits to at least
- * <code>maxTnefSize</code>. These limits are JVM-wide static settings of Apache POI: they are never lowered,
- * and the highest <code>maxTnefSize</code> of all UnwrapTnef instances applies to every POI user of the JVM.</p>
+ * <p>Memory: Apache POI decompresses every compressed RTF property (LZFu, up to 8 times the compressed size) as soon
+ * as a TNEF part is parsed, whether <code>includeRtfBody</code> is set or not. Before parsing, the TNEF bytes are
+ * scanned for compressed RTF headers and the part is skipped when their declared sizes add up to more than
+ * <code>maxRtfSize</code>. While planning, the size of the resulting message is estimated (extracted files base64
+ * encoded, plus the rest of the message) and processing stops, before parsing any further TNEF part, as soon as it
+ * exceeds <code>maxOutputSize</code>. Processing a mail thus holds, at most and roughly: the message and its copy,
+ * one TNEF part (<code>maxTnefSize</code>) and its parsed content, three times <code>maxRtfSize</code> (POI keeps
+ * the decompressed RTF twice, and its compressed form) and the extracted files (bounded by
+ * <code>maxOutputSize</code>), per concurrently processed mail.</p>
+ *
+ * <p>Apache POI bounds the size of the records it parses with JVM-wide static settings, shared by every POI user of
+ * the JVM and every UnwrapTnef instance. Upon initialization this mailet:</p>
+ * <ul>
+ *     <li>raises the TNEF and MAPI attribute limits (1 MB by default for MAPI properties: a rich text body with
+ *     inline images easily exceeds it) to at least <code>maxTnefSize</code>. They are never lowered: the highest
+ *     <code>maxTnefSize</code> of all instances applies.</li>
+ *     <li>lowers the compressed RTF limits (50 MB by default) to at most <code>maxRtfSize</code>. They are never
+ *     raised: the smallest <code>maxRtfSize</code> of all instances applies, and a compressed RTF property larger
+ *     than it makes the TNEF part unparseable.</li>
+ * </ul>
  *
  * <p>Configuration parameters:</p>
  * <ul>
@@ -114,10 +140,15 @@ import com.google.common.collect.ImmutableMap;
  *     rich text body, add it as a <code>message.rtf</code> attachment.</li>
  *     <li><b>keepOriginal</b> (optional, default <code>false</code>): keep the original
  *     <code>winmail.dat</code> part next to the extracted attachments.</li>
- *     <li><b>maxTnefSize</b> (optional, default <code>20M</code>): TNEF parts whose decoded size exceeds this
- *     value are left untouched. Units: B, K, M, G.</li>
+ *     <li><b>maxTnefSize</b> (optional, default <code>14M</code>): TNEF parts whose decoded size exceeds this
+ *     value are left untouched. Once base64 encoded again, the files of a 14M TNEF part take about 19M, which still
+ *     fits the default <code>maxOutputSize</code>. Units: B, K, M, G.</li>
  *     <li><b>maxAttachments</b> (optional, default <code>100</code>): TNEF parts containing more files than this
  *     value are left untouched.</li>
+ *     <li><b>maxRtfSize</b> (optional, default <code>5M</code>): TNEF parts whose compressed RTF properties declare
+ *     more decompressed bytes than this value, in total, are left untouched. Units: B, K, M, G.</li>
+ *     <li><b>maxOutputSize</b> (optional, default <code>20M</code>): mails which would be larger than this value
+ *     once unwrapped are left untouched. Units: B, K, M, G.</li>
  * </ul>
  *
  * <p>Sample configuration, to be placed in the <code>local-delivery</code> processor before
@@ -126,8 +157,10 @@ import com.google.common.collect.ImmutableMap;
  * &lt;mailet match="All" class="com.linagora.tmail.mailet.UnwrapTnef"&gt;
  *   &lt;includeRtfBody&gt;true&lt;/includeRtfBody&gt;
  *   &lt;keepOriginal&gt;false&lt;/keepOriginal&gt;
- *   &lt;maxTnefSize&gt;20M&lt;/maxTnefSize&gt;
+ *   &lt;maxTnefSize&gt;14M&lt;/maxTnefSize&gt;
  *   &lt;maxAttachments&gt;100&lt;/maxAttachments&gt;
+ *   &lt;maxRtfSize&gt;5M&lt;/maxRtfSize&gt;
+ *   &lt;maxOutputSize&gt;20M&lt;/maxOutputSize&gt;
  * &lt;/mailet&gt;
  * &lt;mailet match="All" class="com.linagora.tmail.mailets.TmailLocalDelivery"/&gt;
  * </code></pre>
@@ -139,10 +172,14 @@ public class UnwrapTnef extends GenericMailet {
     static final String KEEP_ORIGINAL = "keepOriginal";
     static final String MAX_TNEF_SIZE = "maxTnefSize";
     static final String MAX_ATTACHMENTS = "maxAttachments";
+    static final String MAX_RTF_SIZE = "maxRtfSize";
+    static final String MAX_OUTPUT_SIZE = "maxOutputSize";
 
     static final String RTF_BODY_FILENAME = "message.rtf";
-    private static final String DEFAULT_MAX_TNEF_SIZE = "20M";
+    private static final String DEFAULT_MAX_TNEF_SIZE = "14M";
     private static final int DEFAULT_MAX_ATTACHMENTS = 100;
+    private static final String DEFAULT_MAX_RTF_SIZE = "5M";
+    private static final String DEFAULT_MAX_OUTPUT_SIZE = "20M";
     static final int MAX_MIME_DEPTH = 16;
     private static final String DEFAULT_ATTACHMENT_NAME = "attachment";
     // Control characters (CR, LF, NUL, NEL...), format characters (bidi overrides such as U+202E...) and Unicode
@@ -151,6 +188,15 @@ public class UnwrapTnef extends GenericMailet {
     private static final String WINMAIL_DAT = "winmail.dat";
     private static final String TNEF_CONTENT_TYPE = "application/ms-tnef";
     private static final String OCTET_STREAM = "application/octet-stream";
+    // Compressed RTF header: compressed size, raw size, signature, CRC (little endian 32 bits integers)
+    private static final int COMPRESSED_RTF_LZFU_SIGNATURE = 0x75465A4C;
+    private static final int COMPRESSED_RTF_MELA_SIGNATURE = 0x414C454D;
+    private static final int COMPRESSED_RTF_SIGNATURE_OFFSET = 8;
+    private static final int COMPRESSED_RTF_HEADER_END_OFFSET = 8;
+    // Generous estimate of the headers and boundary of an attachment part, filename excluded
+    private static final long PART_HEADERS_SIZE_ESTIMATE = 512;
+    // Base64 encoding as performed by jakarta.mail: 76 characters lines
+    private static final int BASE64_LINE_LENGTH = 76;
     private static final List<String> TNEF_MIME_TYPES = ImmutableList.of(TNEF_CONTENT_TYPE, "application/vnd.ms-tnef");
     private static final List<String> SIGNED_OR_ENCRYPTED_MIME_TYPES = ImmutableList.of("multipart/signed", "multipart/encrypted",
         "application/pkcs7-mime", "application/x-pkcs7-mime");
@@ -198,12 +244,51 @@ public class UnwrapTnef extends GenericMailet {
         .put("mp4", "video/mp4")
         .build();
 
+    /**
+     * A modification of the copy of the message being unwrapped.
+     */
     @FunctionalInterface
-    private interface Action {
+    interface Action {
         void apply() throws MessagingException;
     }
 
-    private record Extraction(List<MimeBodyPart> parts, boolean keepOriginal) {
+    private record Extraction(List<MimeBodyPart> parts, boolean keepOriginal, long encodedSize) {
+    }
+
+    /**
+     * A file extracted from a TNEF part, its filename being already sanitized.
+     */
+    private record ExtractedFile(String filename, byte[] contents) {
+        long estimatedEncodedSize() {
+            long base64Size = (contents.length + 2L) / 3 * 4;
+            long lineBreaksSize = 2 * ((base64Size + BASE64_LINE_LENGTH - 1) / BASE64_LINE_LENGTH);
+            // The filename appears twice, possibly RFC 2231 encoded
+            long filenameSize = 2L * filename.getBytes(StandardCharsets.UTF_8).length * 3;
+            return base64Size + lineBreaksSize + PART_HEADERS_SIZE_ESTIMATE + filenameSize;
+        }
+    }
+
+    /**
+     * Attachment parts extracted from a TNEF part, with an estimate of their encoded size.
+     */
+    private static final class ExtractedParts {
+        private final ImmutableList.Builder<MimeBodyPart> parts = ImmutableList.builder();
+        private long encodedSize = 0;
+        private boolean empty = true;
+
+        void add(ExtractedFile file) throws MessagingException {
+            parts.add(attachmentPart(file.filename(), guessContentType(file.filename()), file.contents()));
+            encodedSize += file.estimatedEncodedSize();
+            empty = false;
+        }
+
+        boolean isEmpty() {
+            return empty;
+        }
+
+        Extraction toExtraction(boolean keepOriginal) {
+            return new Extraction(parts.build(), keepOriginal, encodedSize);
+        }
     }
 
     /**
@@ -223,15 +308,28 @@ public class UnwrapTnef extends GenericMailet {
 
     /**
      * A multipart of the MIME tree, with the part owning it and its enclosing container ({@code null} for the root).
+     * Hiding containers (<code>multipart/alternative</code>, <code>multipart/related</code>) are not displayed as a
+     * list of attachments by mail clients.
      */
-    private record Container(Part owner, MimeMultipart multipart, Container parent, boolean alternative, boolean mixed) {
+    private record Container(Part owner, MimeMultipart multipart, Container parent, boolean hiding, boolean mixed) {
         static Container of(Part owner, MimeMultipart multipart, Container parent) throws MessagingException {
-            return new Container(owner, multipart, parent,
-                owner.isMimeType("multipart/alternative"), owner.isMimeType("multipart/mixed"));
+            boolean hiding = owner.isMimeType("multipart/alternative") || owner.isMimeType("multipart/related");
+            return new Container(owner, multipart, parent, hiding, owner.isMimeType("multipart/mixed"));
         }
 
         boolean hasMixedParent() {
             return parent != null && parent.mixed();
+        }
+
+        /**
+         * @return the outermost container of the chain of hiding containers starting at this one
+         */
+        Container outermostHidingContainer() {
+            Container current = this;
+            while (current.parent() != null && current.parent().hiding()) {
+                current = current.parent();
+            }
+            return current;
         }
     }
 
@@ -247,16 +345,22 @@ public class UnwrapTnef extends GenericMailet {
      */
     private static final class Scan {
         private final Mail mail;
+        private final MimeMessage message;
         private final List<TnefCandidate> candidates = new ArrayList<>();
         private final List<Container> containers = new ArrayList<>();
         private boolean aborted = false;
 
-        private Scan(Mail mail) {
+        private Scan(Mail mail, MimeMessage message) {
             this.mail = mail;
+            this.message = message;
         }
 
         Mail mail() {
             return mail;
+        }
+
+        MimeMessage message() {
+            return message;
         }
 
         void add(TnefCandidate candidate) {
@@ -282,9 +386,87 @@ public class UnwrapTnef extends GenericMailet {
         boolean isAborted() {
             return aborted;
         }
+
+        boolean hasCandidates() {
+            return !aborted && !candidates.isEmpty();
+        }
     }
 
-    private record Configuration(boolean includeRtfBody, boolean keepOriginal, long maxTnefSize, int maxAttachments) {
+    /**
+     * Lower bound of the size of the unwrapped message: starts from the message without its TNEF parts, then adds
+     * back the TNEF parts that are kept and the encoded size of the extracted files. Being monotonic, it can be
+     * checked after each TNEF part, so that no further TNEF part is parsed once the budget is exceeded.
+     */
+    private static final class OutputBudget {
+        private final long maxOutputSize;
+        private long estimatedSize;
+
+        OutputBudget(Scan scan, long maxOutputSize) throws MessagingException {
+            this.maxOutputSize = maxOutputSize;
+            this.estimatedSize = messageSize(scan.message());
+            for (TnefCandidate candidate : scan.candidates()) {
+                estimatedSize -= sizeOf(candidate.part());
+            }
+        }
+
+        void account(TnefCandidate candidate, Optional<Extraction> extraction) throws MessagingException, OutputSizeExceeded {
+            boolean tnefPartRemoved = extraction.map(value -> !value.keepOriginal()).orElse(false);
+            if (!tnefPartRemoved) {
+                estimatedSize += sizeOf(candidate.part());
+            }
+            estimatedSize += extraction.map(Extraction::encodedSize).orElse(0L);
+            if (estimatedSize > maxOutputSize) {
+                throw new OutputSizeExceeded(estimatedSize);
+            }
+        }
+
+        private static long sizeOf(Part part) throws MessagingException {
+            return Math.max(part.getSize(), 0);
+        }
+
+        private static long messageSize(MimeMessage message) throws MessagingException {
+            long size = sizeOf(message);
+            Enumeration<String> headerLines = message.getAllHeaderLines();
+            while (headerLines.hasMoreElements()) {
+                size += headerLines.nextElement().length() + 2;
+            }
+            return size;
+        }
+    }
+
+    private static final class OutputSizeExceeded extends Exception {
+        private static final long serialVersionUID = 1L;
+
+        private final long estimatedSize;
+
+        OutputSizeExceeded(long estimatedSize) {
+            super("Unwrapped message would exceed the maximum output size", null, false, false);
+            this.estimatedSize = estimatedSize;
+        }
+
+        long estimatedSize() {
+            return estimatedSize;
+        }
+    }
+
+    /**
+     * Copy of the message being unwrapped, keeping its Message-ID upon {@link #saveChanges()}.
+     */
+    private static final class UnwrappedMessage extends MimeMessage {
+        UnwrappedMessage(MimeMessage original) throws MessagingException {
+            super(original);
+        }
+
+        @Override
+        protected void updateMessageID() throws MessagingException {
+            if (getMessageID() == null) {
+                super.updateMessageID();
+            }
+        }
+    }
+
+    private record Configuration(boolean includeRtfBody, boolean keepOriginal, long maxTnefSize, int maxAttachments,
+                                 long maxRtfSize, long maxOutputSize) {
     }
 
     private Configuration configuration;
@@ -294,20 +476,24 @@ public class UnwrapTnef extends GenericMailet {
         configuration = new Configuration(
             getInitParameter(INCLUDE_RTF_BODY, true),
             getInitParameter(KEEP_ORIGINAL, false),
-            parseMaxTnefSize(getInitParameter(MAX_TNEF_SIZE, DEFAULT_MAX_TNEF_SIZE)),
-            parseMaxAttachments(getInitParameter(MAX_ATTACHMENTS, String.valueOf(DEFAULT_MAX_ATTACHMENTS))));
-        raisePoiRecordLimits(configuration);
+            parseSizeParameter(MAX_TNEF_SIZE, DEFAULT_MAX_TNEF_SIZE),
+            parseMaxAttachments(getInitParameter(MAX_ATTACHMENTS, String.valueOf(DEFAULT_MAX_ATTACHMENTS))),
+            parseSizeParameter(MAX_RTF_SIZE, DEFAULT_MAX_RTF_SIZE),
+            parseSizeParameter(MAX_OUTPUT_SIZE, DEFAULT_MAX_OUTPUT_SIZE));
+        adjustPoiRecordLimits(configuration);
     }
 
     /**
-     * Apache POI record limits are JVM-wide static settings: only ever raise them.
+     * Apache POI record limits are JVM-wide static settings: the TNEF and MAPI attribute limits are only ever raised
+     * (highest maxTnefSize wins), the compressed RTF limits are only ever lowered (smallest maxRtfSize wins).
      */
-    private static synchronized void raisePoiRecordLimits(Configuration configuration) {
-        int minimum = Math.toIntExact(configuration.maxTnefSize());
-        raiseLimit(MAPIAttribute::getMaxRecordLength, MAPIAttribute::setMaxRecordLength, minimum);
-        raiseLimit(TNEFAttribute::getMaxRecordLength, TNEFAttribute::setMaxRecordLength, minimum);
-        raiseLimit(MAPIRtfAttribute::getMaxRecordLength, MAPIRtfAttribute::setMaxRecordLength, minimum);
-        raiseLimit(CompressedRTF::getMaxRecordLength, CompressedRTF::setMaxRecordLength, minimum);
+    private static synchronized void adjustPoiRecordLimits(Configuration configuration) {
+        int maxTnefSize = Math.toIntExact(configuration.maxTnefSize());
+        raiseLimit(MAPIAttribute::getMaxRecordLength, MAPIAttribute::setMaxRecordLength, maxTnefSize);
+        raiseLimit(TNEFAttribute::getMaxRecordLength, TNEFAttribute::setMaxRecordLength, maxTnefSize);
+        int maxRtfSize = Math.toIntExact(configuration.maxRtfSize());
+        lowerLimit(MAPIRtfAttribute::getMaxRecordLength, MAPIRtfAttribute::setMaxRecordLength, maxRtfSize);
+        lowerLimit(CompressedRTF::getMaxRecordLength, CompressedRTF::setMaxRecordLength, maxRtfSize);
     }
 
     private static void raiseLimit(IntSupplier getter, IntConsumer setter, int minimum) {
@@ -316,15 +502,22 @@ public class UnwrapTnef extends GenericMailet {
         }
     }
 
-    private static long parseMaxTnefSize(String value) throws MessagingException {
+    private static void lowerLimit(IntSupplier getter, IntConsumer setter, int maximum) {
+        if (getter.getAsInt() > maximum) {
+            setter.accept(maximum);
+        }
+    }
+
+    private long parseSizeParameter(String parameter, String defaultValue) throws MessagingException {
+        String value = getInitParameter(parameter, defaultValue);
         long bytes;
         try {
             bytes = Size.parse(value).asBytes();
         } catch (Exception e) {
-            throw new MessagingException("Invalid " + MAX_TNEF_SIZE + ": " + value, e);
+            throw new MessagingException("Invalid " + parameter + ": " + value, e);
         }
         if (bytes <= 0 || bytes >= Integer.MAX_VALUE) {
-            throw new MessagingException(MAX_TNEF_SIZE + " must be strictly positive and lower than 2G, got " + value);
+            throw new MessagingException(parameter + " must be strictly positive and lower than 2G, got " + value);
         }
         return bytes;
     }
@@ -350,23 +543,43 @@ public class UnwrapTnef extends GenericMailet {
     @Override
     public void service(Mail mail) {
         try {
-            MimeMessage message = mail.getMessage();
-            Scan scan = scan(mail, message);
-            if (scan.isAborted() || scan.candidates().isEmpty()) {
-                return;
+            // Cheap walk of the original message: mails without TNEF part are neither copied nor modified
+            if (scan(mail, mail.getMessage()).hasCandidates()) {
+                unwrapCopy(mail);
             }
-            List<Action> actions = plan(scan);
-            if (actions.isEmpty()) {
-                return;
-            }
-            for (Action action : actions) {
-                action.apply();
-            }
-            message.saveChanges();
-            LOGGER.info("Unwrapped TNEF attachment(s) of mail {}", mail.getName());
+        } catch (OutputSizeExceeded e) {
+            LOGGER.info("Unwrapping TNEF attachment(s) of mail {} would generate a message of at least {} bytes (more than {}), leaving it untouched",
+                mail.getName(), e.estimatedSize(), configuration.maxOutputSize());
         } catch (Exception e) {
             LOGGER.warn("Failed to unwrap TNEF attachment(s) of mail {}, leaving it untouched", mail.getName(), e);
         }
+    }
+
+    /**
+     * Unwraps a copy of the message, which replaces the original only once all modifications succeeded: the original
+     * message is never partially modified.
+     */
+    private void unwrapCopy(Mail mail) throws MessagingException, IOException, OutputSizeExceeded {
+        MimeMessage copy = new UnwrappedMessage(mail.getMessage());
+        Scan scan = scan(mail, copy);
+        if (!scan.hasCandidates()) {
+            return;
+        }
+        List<Action> actions = plan(scan);
+        if (actions.isEmpty()) {
+            return;
+        }
+        for (Action action : actions) {
+            apply(action);
+        }
+        copy.saveChanges();
+        mail.setMessage(copy);
+        LOGGER.info("Unwrapped TNEF attachment(s) of mail {}", mail.getName());
+    }
+
+    @VisibleForTesting
+    void apply(Action action) throws MessagingException {
+        action.apply();
     }
 
     /**
@@ -375,7 +588,7 @@ public class UnwrapTnef extends GenericMailet {
      * aborted and the message is left untouched.
      */
     private Scan scan(Mail mail, MimeMessage message) throws MessagingException, IOException {
-        Scan scan = new Scan(mail);
+        Scan scan = new Scan(mail, message);
         if (isSignedOrEncrypted(message)) {
             abortOnSignedOrEncryptedPart(scan);
         } else if (message.isMimeType("multipart/*")) {
@@ -402,8 +615,10 @@ public class UnwrapTnef extends GenericMailet {
         for (int i = 0; i < multipart.getCount() && !scan.isAborted(); i++) {
             scanChild(scan, container, multipart.getBodyPart(i), depth);
         }
-        // Recorded after its children, so that modified multiparts are re-attached from the innermost one
-        scan.add(container);
+        if (!scan.isAborted()) {
+            // Recorded after its children, so that modified multiparts are re-attached from the innermost one
+            scan.add(container);
+        }
     }
 
     private void scanChild(Scan scan, Container container, BodyPart child, MimeDepth depth) throws MessagingException, IOException {
@@ -423,43 +638,47 @@ public class UnwrapTnef extends GenericMailet {
 
     /**
      * Parses the TNEF candidates of a successful scan and computes the modifications to apply, without touching the
-     * message, so that any parsing failure leaves it untouched.
+     * message. Stops, before parsing any further TNEF part, as soon as the unwrapped message would exceed the
+     * maximum output size.
      */
-    private List<Action> plan(Scan scan) throws MessagingException, IOException {
+    private List<Action> plan(Scan scan) throws MessagingException, IOException, OutputSizeExceeded {
         List<Action> actions = new ArrayList<>();
         Set<MimeMultipart> modifiedMultiparts = new HashSet<>();
-        // Parts taken out of a multipart/alternative, to be attached next to it rather than as alternatives
-        Map<MimeMultipart, List<BodyPart>> movedOutOfAlternatives = new HashMap<>();
+        // Parts taken out of hiding containers, to be attached next to the outermost one rather than in there
+        Map<MimeMultipart, List<BodyPart>> movedParts = new HashMap<>();
+        OutputBudget budget = new OutputBudget(scan, configuration.maxOutputSize());
         for (TnefCandidate candidate : scan.candidates()) {
-            extract(scan.mail(), candidate.part()).ifPresent(extraction -> {
-                actions.add(replacement(candidate, extraction, movedOutOfAlternatives));
+            Optional<Extraction> extraction = extract(scan.mail(), candidate.part());
+            budget.account(candidate, extraction);
+            if (extraction.isPresent()) {
+                actions.add(replacement(candidate, extraction.get(), movedParts));
                 markModified(candidate.container(), modifiedMultiparts);
-            });
+            }
         }
         // Re-attach the modified multiparts once all their children were processed, innermost first
         scan.containers().stream()
             .filter(container -> modifiedMultiparts.contains(container.multipart()))
             .forEach(container -> actions.add(reattachment(container,
-                movedOutOfAlternatives.getOrDefault(container.multipart(), ImmutableList.of()))));
+                movedParts.getOrDefault(container.multipart(), ImmutableList.of()))));
         return actions;
     }
 
-    private Action replacement(TnefCandidate candidate, Extraction extraction, Map<MimeMultipart, List<BodyPart>> movedOutOfAlternatives) {
+    private Action replacement(TnefCandidate candidate, Extraction extraction, Map<MimeMultipart, List<BodyPart>> movedParts) {
         Container container = candidate.container();
         if (container == null) {
             return () -> replaceMessageContent((MimeMessage) candidate.part(), extraction);
         }
         BodyPart tnefPart = (BodyPart) candidate.part();
-        if (!container.alternative()) {
+        if (!container.hiding()) {
             return () -> replacePart(container.multipart(), tnefPart, extraction);
         }
-        // Extracted files are not alternative representations of the message: move them next to the alternative
-        movedOutOfAlternatives.computeIfAbsent(container.multipart(), key -> new ArrayList<>())
-            .addAll(partsMovedOutOfAlternative(tnefPart, extraction));
+        // Extracted files are neither alternatives nor related resources: move them next to the hiding containers
+        movedParts.computeIfAbsent(container.outermostHidingContainer().multipart(), key -> new ArrayList<>())
+            .addAll(movedParts(tnefPart, extraction));
         return () -> container.multipart().removeBodyPart(tnefPart);
     }
 
-    private static List<BodyPart> partsMovedOutOfAlternative(BodyPart tnefPart, Extraction extraction) {
+    private static List<BodyPart> movedParts(BodyPart tnefPart, Extraction extraction) {
         ImmutableList.Builder<BodyPart> parts = ImmutableList.builder();
         if (extraction.keepOriginal()) {
             parts.add(tnefPart);
@@ -467,28 +686,40 @@ public class UnwrapTnef extends GenericMailet {
         return parts.addAll(extraction.parts()).build();
     }
 
-    private static Action reattachment(Container container, List<BodyPart> movedOutOfAlternative) {
-        if (movedOutOfAlternative.isEmpty()) {
-            return () -> container.owner().setContent(container.multipart());
+    private static Action reattachment(Container container, List<BodyPart> movedParts) {
+        if (movedParts.isEmpty()) {
+            return () -> reattachOrDrop(container);
         }
         if (container.hasMixedParent()) {
-            return () -> attachNextToAlternative(container, movedOutOfAlternative);
+            return () -> attachNextTo(container, movedParts);
         }
-        return () -> wrapAlternative(container, movedOutOfAlternative);
+        return () -> wrapInMixed(container, movedParts);
     }
 
     /**
-     * The alternative already lives in a multipart/mixed: add the moved parts right after it in there, dropping the
-     * alternative if nothing is left in it.
+     * A hiding container nested in the chain of hiding containers is dropped from its parent when the TNEF part it
+     * held was moved out of it, leaving it empty.
      */
-    private static void attachNextToAlternative(Container alternative, List<BodyPart> movedParts) throws MessagingException {
-        MimeMultipart mixed = alternative.parent().multipart();
-        BodyPart alternativePart = (BodyPart) alternative.owner();
-        int insertAt = indexOf(mixed, alternativePart);
-        if (alternative.multipart().getCount() == 0) {
+    private static void reattachOrDrop(Container container) throws MessagingException {
+        if (container.multipart().getCount() == 0 && container.parent() != null) {
+            container.parent().multipart().removeBodyPart((BodyPart) container.owner());
+        } else {
+            container.owner().setContent(container.multipart());
+        }
+    }
+
+    /**
+     * The outermost hiding container lives in a multipart/mixed: add the moved parts right after it in there,
+     * dropping it if nothing is left in it.
+     */
+    private static void attachNextTo(Container hidingContainer, List<BodyPart> movedParts) throws MessagingException {
+        MimeMultipart mixed = hidingContainer.parent().multipart();
+        BodyPart hidingPart = (BodyPart) hidingContainer.owner();
+        int insertAt = indexOf(mixed, hidingPart);
+        if (hidingContainer.multipart().getCount() == 0) {
             mixed.removeBodyPart(insertAt);
         } else {
-            alternativePart.setContent(alternative.multipart());
+            hidingPart.setContent(hidingContainer.multipart());
             insertAt++;
         }
         for (BodyPart part : movedParts) {
@@ -497,20 +728,20 @@ public class UnwrapTnef extends GenericMailet {
     }
 
     /**
-     * Replaces the alternative, in its owner, by a new multipart/mixed holding the alternative (unless nothing is
+     * Replaces the outermost hiding container, in its owner, by a new multipart/mixed holding it (unless nothing is
      * left in it) followed by the moved parts.
      */
-    private static void wrapAlternative(Container alternative, List<BodyPart> movedParts) throws MessagingException {
+    private static void wrapInMixed(Container hidingContainer, List<BodyPart> movedParts) throws MessagingException {
         MimeMultipart mixed = new MimeMultipart("mixed");
-        if (alternative.multipart().getCount() > 0) {
-            MimeBodyPart alternativePart = new MimeBodyPart();
-            alternativePart.setContent(alternative.multipart());
-            mixed.addBodyPart(alternativePart);
+        if (hidingContainer.multipart().getCount() > 0) {
+            MimeBodyPart hidingPart = new MimeBodyPart();
+            hidingPart.setContent(hidingContainer.multipart());
+            mixed.addBodyPart(hidingPart);
         }
         for (BodyPart part : movedParts) {
             mixed.addBodyPart(part);
         }
-        alternative.owner().setContent(mixed);
+        hidingContainer.owner().setContent(mixed);
     }
 
     private static void markModified(Container container, Set<MimeMultipart> modifiedMultiparts) {
@@ -538,7 +769,7 @@ public class UnwrapTnef extends GenericMailet {
                 return i;
             }
         }
-        throw new MessagingException("TNEF part no longer found in its multipart");
+        throw new MessagingException("Part no longer found in its multipart");
     }
 
     private void replaceMessageContent(MimeMessage message, Extraction extraction) throws MessagingException {
@@ -569,25 +800,30 @@ public class UnwrapTnef extends GenericMailet {
             return Optional.empty();
         }
 
-        ImmutableList.Builder<MimeBodyPart> parts = ImmutableList.builder();
-        rtfBodyPart(maybeTnef.get()).ifPresent(parts::add);
-        int failures = extractAttachments(mail, maybeTnef.get().getAttachments(), parts);
+        ExtractedParts extracted = new ExtractedParts();
+        addRtfBody(maybeTnef.get(), extracted);
+        int failures = extractAttachments(mail, maybeTnef.get().getAttachments(), extracted);
 
-        List<MimeBodyPart> result = parts.build();
-        if (result.isEmpty()) {
+        if (extracted.isEmpty()) {
             return Optional.empty();
         }
         if (failures > 0) {
             LOGGER.warn("{} attachment(s) of the TNEF part of mail {} could not be extracted, keeping the original TNEF part",
                 failures, mail.getName());
         }
-        return Optional.of(new Extraction(result, configuration.keepOriginal() || failures > 0));
+        return Optional.of(extracted.toExtraction(configuration.keepOriginal() || failures > 0));
     }
 
     private Optional<HMEFMessage> parseWithinLimits(Mail mail, Part tnefPart) throws MessagingException, IOException {
         Optional<byte[]> tnefBytes = readBounded(tnefPart);
         if (tnefBytes.isEmpty()) {
             LOGGER.info("TNEF part of mail {} exceeds {} bytes, leaving it untouched", mail.getName(), configuration.maxTnefSize());
+            return Optional.empty();
+        }
+        long declaredRtfSize = declaredRtfSize(tnefBytes.get());
+        if (declaredRtfSize > configuration.maxRtfSize()) {
+            LOGGER.info("TNEF part of mail {} declares {} bytes of compressed RTF (more than {}), leaving it untouched",
+                mail.getName(), declaredRtfSize, configuration.maxRtfSize());
             return Optional.empty();
         }
 
@@ -601,37 +837,68 @@ public class UnwrapTnef extends GenericMailet {
         return Optional.of(hmefMessage);
     }
 
-    private Optional<MimeBodyPart> rtfBodyPart(HMEFMessage hmefMessage) throws MessagingException {
+    /**
+     * Upper bound of the memory Apache POI allocates to decompress the compressed RTF properties of a TNEF part, which
+     * it does eagerly upon parsing. POI does not bound their number nor their total size: every compressed RTF header
+     * found in the TNEF bytes is accounted for, as the bytes POI decompresses are always stored as is in the TNEF
+     * stream. Headers declaring more than the POI per property limit are ignored, as POI refuses to decompress them.
+     */
+    @VisibleForTesting
+    static long declaredRtfSize(byte[] tnef) {
+        ByteBuffer buffer = ByteBuffer.wrap(tnef).order(ByteOrder.LITTLE_ENDIAN);
+        long total = 0;
+        for (int signatureAt = COMPRESSED_RTF_SIGNATURE_OFFSET; signatureAt + Integer.BYTES <= tnef.length; signatureAt++) {
+            total += declaredRtfSizeAt(buffer, signatureAt);
+        }
+        return total;
+    }
+
+    private static long declaredRtfSizeAt(ByteBuffer buffer, int signatureAt) {
+        int signature = buffer.getInt(signatureAt);
+        if (signature != COMPRESSED_RTF_LZFU_SIGNATURE && signature != COMPRESSED_RTF_MELA_SIGNATURE) {
+            return 0;
+        }
+        long rawSize = Integer.toUnsignedLong(buffer.getInt(signatureAt - Integer.BYTES));
+        if (rawSize > CompressedRTF.getMaxRecordLength()) {
+            return 0;
+        }
+        if (signature == COMPRESSED_RTF_LZFU_SIGNATURE) {
+            return rawSize;
+        }
+        // Uncompressed (MELA) content is copied as is, up to the declared compressed size
+        long compressedSize = Integer.toUnsignedLong(buffer.getInt(signatureAt - COMPRESSED_RTF_SIGNATURE_OFFSET));
+        return Math.min(compressedSize, Math.max(buffer.limit() - signatureAt - COMPRESSED_RTF_HEADER_END_OFFSET, 0));
+    }
+
+    private void addRtfBody(HMEFMessage hmefMessage, ExtractedParts extracted) throws MessagingException {
         if (!configuration.includeRtfBody()) {
-            return Optional.empty();
+            return;
         }
         String rtfBody = hmefMessage.getBody();
         if (Strings.isNullOrEmpty(rtfBody)) {
-            return Optional.empty();
+            return;
         }
         // POI decodes the RTF bytes as ISO-8859-1: encoding back yields the original bytes
-        return Optional.of(attachmentPart(RTF_BODY_FILENAME, "application/rtf", rtfBody.getBytes(StandardCharsets.ISO_8859_1)));
+        extracted.add(new ExtractedFile(RTF_BODY_FILENAME, rtfBody.getBytes(StandardCharsets.ISO_8859_1)));
     }
 
     /**
      * @return the number of attachments that could not be extracted
      */
-    private static int extractAttachments(Mail mail, List<Attachment> attachments, ImmutableList.Builder<MimeBodyPart> parts) throws MessagingException {
+    private static int extractAttachments(Mail mail, List<Attachment> attachments, ExtractedParts extracted) throws MessagingException {
         int failures = 0;
         for (int i = 0; i < attachments.size(); i++) {
             Attachment attachment = attachments.get(i);
-            byte[] contents;
-            String filename;
+            ExtractedFile file;
             try {
                 // Throws IllegalArgumentException when the attachment has no data section (eg embedded messages)
-                contents = attachment.getContents();
-                filename = attachmentFilename(attachment, i);
+                file = new ExtractedFile(attachmentFilename(attachment, i), attachment.getContents());
             } catch (RuntimeException e) {
                 failures++;
                 LOGGER.warn("Could not extract attachment {} of the TNEF part of mail {}", i + 1, mail.getName(), e);
                 continue;
             }
-            parts.add(attachmentPart(filename, guessContentType(filename), contents));
+            extracted.add(file);
         }
         return failures;
     }
@@ -647,13 +914,21 @@ public class UnwrapTnef extends GenericMailet {
         }
     }
 
+    /**
+     * Sanitized long filename, else sanitized short filename, else a generated name. Sanitized before guessing the
+     * content type from it.
+     */
     private static String attachmentFilename(Attachment attachment, int index) {
-        return Optional.ofNullable(Strings.emptyToNull(attachment.getLongFilename()))
-            .or(() -> Optional.ofNullable(Strings.emptyToNull(attachment.getFilename())))
-            .map(UnwrapTnef::stripPath)
-            .map(String::trim)
+        return Stream.of(attachment.getLongFilename(), attachment.getFilename())
+            .filter(Objects::nonNull)
+            .map(UnwrapTnef::sanitizeFilename)
             .filter(name -> !name.isEmpty())
-            .orElse("attachment-" + (index + 1));
+            .findFirst()
+            .orElse(DEFAULT_ATTACHMENT_NAME + "-" + (index + 1));
+    }
+
+    private static String sanitizeFilename(String filename) {
+        return stripPath(HEADER_UNSAFE_CHARACTERS.matcher(filename).replaceAll("")).trim();
     }
 
     private static String stripPath(String filename) {
@@ -686,15 +961,11 @@ public class UnwrapTnef extends GenericMailet {
         return contentType;
     }
 
-    private static String removeHeaderUnsafeCharacters(String value) {
-        return HEADER_UNSAFE_CHARACTERS.matcher(value).replaceAll("");
-    }
-
     @VisibleForTesting
     static MimeBodyPart attachmentPart(String filename, String contentType, byte[] contents) throws MessagingException {
-        // Single sanitization point for every attachment: filenames come from the (untrusted) TNEF container or
+        // Defensive sanitization point for every attachment: filenames come from the (untrusted) TNEF container or
         // from the decoded MIME headers of the original part. Defend against header injection.
-        String safeFilename = Optional.of(removeHeaderUnsafeCharacters(filename).trim())
+        String safeFilename = Optional.of(sanitizeFilename(filename))
             .filter(name -> !name.isEmpty())
             .orElse(DEFAULT_ATTACHMENT_NAME);
         String safeContentType = base64CompatibleContentType(contentType);
