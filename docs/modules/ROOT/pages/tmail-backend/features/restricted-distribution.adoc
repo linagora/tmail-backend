@@ -22,13 +22,13 @@ Twake Mail extension for Thunderbird) do the rest.
 | `dr` (JMAP returns keywords in lowercase; IMAP clients compare them case-insensitively)
 
 | The header of a restricted email
-| `X-Restricted-Distribution: true`
+| `X-Twake-Restricted-Distribution: true`
 |===
 
 - A client shows the feature to a user only when the labels of the account (JMAP `Label/get`,
   or the IMAP METADATA the Thunderbird extension reads) hold one whose keyword is `dr`. Without
   that label, nothing changes for the user.
-- A client sending a restricted email puts the `X-Restricted-Distribution` header on it and the
+- A client sending a restricted email puts the `X-Twake-Restricted-Distribution` header on it and the
   `dr` keyword on the copy of the sender (draft, then `Sent`).
 - At delivery, TMail turns the header into the `dr` keyword of the copy of each local recipient.
   Clients read the keyword to tell that an email is restricted.
@@ -106,7 +106,7 @@ In the `local-delivery` processor of `mailetcontainer.xml`, add a
 ----
 <processor state="local-delivery" enableJmx="true">
     <!-- ... VacationMailet, Sieve, AddDeliveredToHeader, JMAPFiltering ... -->
-    <mailet match="HasHeader=X-Restricted-Distribution" class="WithStorageDirective">
+    <mailet match="HasHeader=X-Twake-Restricted-Distribution" class="WithStorageDirective">
         <keywords>dr</keywords>
     </mailet>
     <mailet match="All" class="com.linagora.tmail.mailets.TmailLocalDelivery"/>
@@ -129,7 +129,7 @@ with the header to a processor that bounces it, *before* `RemoteDelivery`:
 [source,xml]
 ----
 <processor state="relay" enableJmx="true">
-    <mailet match="HasHeader=X-Restricted-Distribution" class="ToProcessor">
+    <mailet match="HasHeader=X-Twake-Restricted-Distribution" class="ToProcessor">
         <processor>restricted-distribution-denied</processor>
     </mailet>
     <mailet match="All" class="RemoteDelivery">
@@ -166,7 +166,7 @@ browsed with the WebAdmin mail repository routes.
 == Checking the setup
 
 . `GET /users/{user}/labels` lists a label with `"keyword": "dr"` and `"readOnly": true`.
-. Send, from that user, an email with the `X-Restricted-Distribution: true` header to a local
+. Send, from that user, an email with the `X-Twake-Restricted-Distribution: true` header to a local
   user and to an address outside: the local copy has the `dr` keyword (JMAP `Email/get`,
   `keywords`), and the sender receives a bounce for the address outside.
 . The `restricted-distribution-denied` repository holds the refused email.
