@@ -48,7 +48,7 @@ object PropagateDeleteRightTeamMailboxListenerTest {
   val ALICE_ENTRY_KEY: EntryKey = EntryKey.createUserEntryKey(ALICE)
   val TEAM_MAILBOX_MARKETING: TeamMailbox = TeamMailbox(DOMAIN_1, TeamMailboxName("marketing"))
   val TEAM_MAILBOX_MARKETING_SESSION: MailboxSession = MailboxSessionUtil.create(BOB)
-  val FIT_NEW_ACL_RIGHTS: Rfc4314Rights = new MailboxACL.Rfc4314Rights(Right.Lookup, Right.Read)
+  val FIT_NEW_ACL_RIGHTS: Rfc4314Rights = TeamMailboxRepositoryImpl.TEAM_MAILBOX_MEMBER_RIGHTS
   val ADD_DELETE_MAILBOX_RIGHT_COMMAND: Username => MailboxACL.ACLCommand = user => MailboxACL.command()
     .forUser(user)
     .rights(MailboxACL.Right.DeleteMailbox)
@@ -65,7 +65,19 @@ object PropagateDeleteRightTeamMailboxListenerTest {
     val newACLDoesNotContainEntryKey: ACLDiff = ACLDiff.computeDiff(new MailboxACL(),
       new MailboxACL(Pair.of(ALICE_ENTRY_KEY, new MailboxACL.Rfc4314Rights(Right.Lookup, Right.Read))))
 
+    val newACLIsTheReaderOne: ACLDiff = ACLDiff.computeDiff(new MailboxACL(),
+      new MailboxACL(Pair.of(BOB_ENTRY_KEY, TeamMailboxRepositoryImpl.TEAM_MAILBOX_READER_RIGHTS)))
+
+    val memberDemotedToReader: ACLDiff = ACLDiff.computeDiff(new MailboxACL(Pair.of(BOB_ENTRY_KEY, TeamMailboxRepositoryImpl.TEAM_MAILBOX_MEMBER_RIGHTS)),
+      new MailboxACL(Pair.of(BOB_ENTRY_KEY, TeamMailboxRepositoryImpl.TEAM_MAILBOX_READER_RIGHTS)))
+
+    val managerDemotedToMember: ACLDiff = ACLDiff.computeDiff(new MailboxACL(Pair.of(BOB_ENTRY_KEY, TeamMailboxRepositoryImpl.TEAM_MAILBOX_MANAGER_RIGHTS)),
+      new MailboxACL(Pair.of(BOB_ENTRY_KEY, TeamMailboxRepositoryImpl.TEAM_MAILBOX_MEMBER_RIGHTS)))
+
     Stream.of(
+      Arguments.of(newACLIsTheReaderOne, BOB),
+      Arguments.of(memberDemotedToReader, BOB),
+      Arguments.of(managerDemotedToMember, BOB),
       Arguments.of(oldACLDoesNotEmpty, BOB),
       Arguments.of(newACLAlreadyContainDeleteMailboxRight, BOB),
       Arguments.of(newACLDoesNotContainEntryKey, BOB))
@@ -156,6 +168,22 @@ class PropagateDeleteRightTeamMailboxListenerTest {
   }
 
   @Test
+  def needsToAddRightWhenAReaderIsPromotedToMember(): Unit = {
+    val promotion = ACLDiff.computeDiff(new MailboxACL(Pair.of(BOB_ENTRY_KEY, TeamMailboxRepositoryImpl.TEAM_MAILBOX_READER_RIGHTS)),
+      new MailboxACL(Pair.of(BOB_ENTRY_KEY, TeamMailboxRepositoryImpl.TEAM_MAILBOX_MEMBER_RIGHTS)))
+
+    assertThat(testee.needsToAddRight(promotion, BOB)).isTrue
+  }
+
+  @Test
+  def needsToAddRightWhenAReaderIsPromotedToManager(): Unit = {
+    val promotion = ACLDiff.computeDiff(new MailboxACL(Pair.of(BOB_ENTRY_KEY, TeamMailboxRepositoryImpl.TEAM_MAILBOX_READER_RIGHTS)),
+      new MailboxACL(Pair.of(BOB_ENTRY_KEY, TeamMailboxRepositoryImpl.TEAM_MAILBOX_MANAGER_RIGHTS)))
+
+    assertThat(testee.needsToAddRight(promotion, BOB)).isTrue
+  }
+
+  @Test
   def shouldNotPropagateDeleteMailboxRightToReaders(): Unit = {
     when(teamMailboxRepository.listMembers(TEAM_MAILBOX_MARKETING)).thenReturn(SFlux.fromIterable(List(new TeamMailboxMember(BOB, TeamMemberRole(ReaderRole)))))
     val mailboxACLUpdated = new MailboxACLUpdated(
@@ -184,7 +212,7 @@ class PropagateDeleteRightTeamMailboxListenerTest {
       MailboxSession.SessionId.of(42),
       TEAM_MAILBOX_MARKETING.owner, teamMailboxPath,
       ACLDiff.computeDiff(new MailboxACL,
-        new MailboxACL(Pair.of(BOB_ENTRY_KEY, new MailboxACL.Rfc4314Rights(Right.Lookup, Right.Read)),
+        new MailboxACL(Pair.of(BOB_ENTRY_KEY, FIT_NEW_ACL_RIGHTS),
           Pair.of(ALICE_ENTRY_KEY, FIT_NEW_ACL_RIGHTS))),
       TestId.of(18),
       Event.EventId.random)

@@ -677,6 +677,33 @@ class IMAPTeamMailboxIntegrationTest {
     }
 
     @Test
+    void folderCreatedByMemberCanBeDeletedByAReaderOncePromotedToMember(GuiceJamesServer server) throws Exception {
+        server.getProbe(TeamMailboxProbe.class)
+            .addReader(MARKETING_TEAM_MAILBOX, OTHER3);
+
+        assertThat(testIMAPClient.connect(IMAP_HOST, imapPort)
+            .login(MINISTER, MINISTER_PASSWORD)
+            .sendCommand("CREATE #TeamMailbox.marketing.new1"))
+            .contains("CREATE completed");
+
+        TestIMAPClient other3Client = testIMAPClient.connect(IMAP_HOST, imapPort)
+            .login(OTHER3, OTHER3_PASSWORD);
+        assertThat(other3Client.sendCommand("MYRIGHTS #TeamMailbox.marketing.new1"))
+            .contains("* MYRIGHTS \"#TeamMailbox.marketing.new1\" \"lr\"");
+
+        // When the reader is promoted to member
+        server.getProbe(TeamMailboxProbe.class)
+            .addMember(MARKETING_TEAM_MAILBOX, OTHER3);
+
+        // Then he gets the DeleteMailbox right on the folder created before his promotion
+        calmlyAwait.untilAsserted(() -> assertThat(other3Client.sendCommand("MYRIGHTS #TeamMailbox.marketing.new1"))
+            .contains("* MYRIGHTS \"#TeamMailbox.marketing.new1\" \"eiklprstwx"));
+
+        assertThat(other3Client.sendCommand("DELETE #TeamMailbox.marketing.new1"))
+            .contains("DELETE completed");
+    }
+
+    @Test
     void canNotDeleteCustomMailboxWhenNotBelongMember(GuiceJamesServer server) throws Exception {
         // Given: Minister create the team mailbox `marketing.new1` successfully
         TestIMAPClient imapClient = testIMAPClient.connect(IMAP_HOST, imapPort)

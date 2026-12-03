@@ -84,13 +84,18 @@ class PropagateDeleteRightTeamMailboxListener @Inject()(teamMailboxRepository: T
         SMono.empty
       })
 
+  // The entry just got the rights of a member or a manager: upon a new member, a folder inheriting them on creation, or
+  // a reader being promoted. A reader entry never qualifies.
   @VisibleForTesting
   def needsToAddRight(aclDiff: ACLDiff, member: Username): Boolean = {
     val entryKey: EntryKey = EntryKey.createUserEntryKey(member)
     val oldEntries: Option[MailboxACL.Rfc4314Rights] = Option(aclDiff.getOldACL.getEntries.get(entryKey))
     val newEntries: Option[MailboxACL.Rfc4314Rights] = Option(aclDiff.getNewACL.getEntries.get(entryKey))
 
-    oldEntries.forall(_.isEmpty) && newEntries.isDefined &&
-      newEntries.exists(rights => !rights.contains(MailboxACL.Right.DeleteMailbox))
+    !oldEntries.exists(hasMemberRights) &&
+      newEntries.exists(rights => hasMemberRights(rights) && !rights.contains(MailboxACL.Right.DeleteMailbox))
   }
+
+  private def hasMemberRights(rights: MailboxACL.Rfc4314Rights): Boolean =
+    rights.list().containsAll(TeamMailboxRepositoryImpl.BASIC_TEAM_MAILBOX_RIGHTS)
 }
