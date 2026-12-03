@@ -1050,6 +1050,11 @@ class UnwrapTnefTest {
         assertThat(root.getCount()).isEqualTo(3);
         assertThat(root.getBodyPart(1).isMimeType("application/ms-tnef")).isTrue();
         assertThat(root.getBodyPart(2).isMimeType("application/ms-tnef")).isTrue();
+        // The failure happened while applying the second modification, not before
+        assertThat(logs.list)
+            .filteredOn(event -> event.getLevel() == Level.WARN)
+            .singleElement()
+            .satisfies(event -> assertThat(event.getThrowableProxy().getMessage()).isEqualTo("Simulated failure"));
         assertThat(logs.list)
             .extracting(ILoggingEvent::getFormattedMessage)
             .contains("Failed to unwrap TNEF attachment(s) of mail mail, leaving it untouched");
