@@ -417,10 +417,17 @@ public class UnwrapTnef extends GenericMailet {
         }
 
         private long outermostRemovableSize(Part part, Container parent) throws MessagingException {
-            if (parent == null || !isRemovable(part) || isRemovable(parent.owner())) {
-                return 0;
+            if (isOutermostRemovable(part, parent)) {
+                return partSize(part);
             }
-            return partSize(part);
+            return 0;
+        }
+
+        /**
+         * @return whether the part, enclosed in the given container, is removable while its container is not
+         */
+        private boolean isOutermostRemovable(Part part, Container parent) {
+            return parent != null && isRemovable(part) && !isRemovable(parent.owner());
         }
 
         void add(Container container) {
