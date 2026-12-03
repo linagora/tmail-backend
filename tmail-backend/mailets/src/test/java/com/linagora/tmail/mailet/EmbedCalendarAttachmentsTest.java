@@ -28,6 +28,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -42,6 +43,7 @@ import jakarta.mail.MessagingException;
 import jakarta.mail.Part;
 import jakarta.mail.Session;
 import jakarta.mail.internet.ContentType;
+import jakarta.mail.internet.MimeBodyPart;
 import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.internet.MimeMultipart;
 
@@ -320,6 +322,111 @@ class EmbedCalendarAttachmentsTest {
         assertThat(new ContentType(part.getContentType()).getParameter("charset")).isEqualTo("UTF-8");
         assertThat(new ContentType(part.getContentType()).getParameter("format")).isNull();
         assertThat(new String(part.getInputStream().readAllBytes(), StandardCharsets.UTF_8)).isEqualTo("Réunion");
+    }
+
+    @Test
+    void shouldLeaveMailUntouchedWhenTheExactSizeExceedsMaxMessageSize() throws Exception {
+        // The copy grows beyond what the budget accounted for: only the exact size check catches it
+        EmbedCalendarAttachments paddingMailet = new EmbedCalendarAttachments(downloader) {
+            @Override
+            MimeMessage copyOf(MimeMessage original) throws MessagingException {
+                MimeMessage copy = super.copyOf(original);
+                copy.addHeader("X-Padding", Strings.repeat("a", 2 * 1024 * 1024));
+                return copy;
+            }
+        };
+        paddingMailet.init(config("1M"));
+        downloader.serve(DRIVE_URL, PDF, Optional.of("application/pdf"), Optional.empty());
+        Mail mail = mail(invitation(calendar("ATTACH:" + DRIVE_URL)));
+        MimeMessage original = mail.getMessage();
+
+        paddingMailet.service(mail);
+
+        assertThat(downloader.requests).hasSize(1);
+        assertThat(mail.getMessage()).isSameAs(original);
+    }
+
+    @Test
+    void shouldLeaveMailsDeeperThanTheMimeDepthLimitUntouched() throws Exception {
+        downloader.serve(DRIVE_URL, PDF, Optional.of("application/pdf"), Optional.empty());
+        StringBuilder nested = new StringBuilder("Content-Type: multipart/signed; protocol=\"application/pkcs7-signature\"; boundary=\"signed\"\r\n\r\n"
+            + "--signed\r\nContent-Type: text/plain\r\n\r\nsigned\r\n"
+            + "--signed\r\nContent-Type: application/pkcs7-signature\r\n\r\nc2ln\r\n--signed--\r\n");
+        for (int i = 0; i < EmbedCalendarAttachments.MAX_MIME_DEPTH; i++) {
+            nested = new StringBuilder("Content-Type: multipart/mixed; boundary=\"n" + i + "\"\r\n\r\n--n" + i + "\r\n" + nested + "--n" + i + "--\r\n");
+        }
+        Mail mail = mail("From: alice@example.com\r\n"
+            + "MIME-Version: 1.0\r\n"
+            + "Content-Type: multipart/mixed; boundary=\"b\"\r\n"
+            + "\r\n"
+            + "--b\r\n"
+            + "Content-Type: text/calendar\r\n"
+            + "\r\n"
+            + calendar("ATTACH:" + DRIVE_URL)
+            + "--b\r\n"
+            + nested
+            + "--b--\r\n");
+        MimeMessage original = mail.getMessage();
+
+        testee.service(mail);
+
+        assertThat(downloader.requests).isEmpty();
+        assertThat(mail.getMessage()).isSameAs(original);
+    }
+
+    @Test
+    void shouldAccountForLongNonAsciiFilenames() throws Exception {
+        String cjkFilename = "\u4F1A".repeat(250) + ".pdf";
+        byte[] notes = "notes".getBytes(StandardCharsets.UTF_8);
+        downloader.serve(DRIVE_URL, PDF, Optional.of("application/pdf"), Optional.empty());
+        downloader.serve(OTHER_DRIVE_URL, notes, Optional.of("text/plain"), Optional.empty());
+        String rawMessage = invitation(calendar("ATTACH;FILENAME=" + cjkFilename + ":" + DRIVE_URL, "ATTACH:" + OTHER_DRIVE_URL));
+        long originalSize = mail(rawMessage).getMessageSize();
+        // Fits both files with the fixed part overhead only, not the RFC 2231 encoded CJK filename
+        long maxMessageSize = originalSize + 2048 + EmbedCalendarAttachments.encodedPartSize(PDF.length)
+            + EmbedCalendarAttachments.encodedPartSize(notes.length) + 200;
+        testee.init(config(maxMessageSize + "B"));
+        Mail mail = mail(rawMessage);
+
+        testee.service(mail);
+
+        assertThat(embeddedAttachments(reparse(mail.getMessage()))).extracting(Attachment::filename).containsExactly("notes.txt");
+        assertThat((long) serialize(mail.getMessage()).length).isLessThanOrEqualTo(maxMessageSize);
+    }
+
+    @Test
+    void filenameOverheadShouldBoundTheEncodedFilenameHeaders() throws Exception {
+        String cjkFilename = "\u4F1A".repeat(250) + ".pdf";
+        MimeBodyPart part = new MimeBodyPart();
+        part.setContent("", "application/pdf");
+        part.setFileName(cjkFilename);
+        part.setDisposition(Part.ATTACHMENT);
+        MimeMessage message = new MimeMessage(SESSION);
+        message.setContent(new MimeMultipart(part));
+        // Updates the headers of the part, as when embedding
+        message.saveChanges();
+        long headersSize = Collections.list(part.getAllHeaderLines()).stream().mapToLong(line -> line.length() + 2).sum();
+
+        assertThat(EmbedCalendarAttachments.filenameOverhead(cjkFilename)).isGreaterThan(headersSize);
+    }
+
+    @Test
+    void shouldLabelTextFilesWithoutCharsetWithTheDetectedOne() throws Exception {
+        downloader.serve("https://alice-drive.example.com/ascii.txt", "plain".getBytes(StandardCharsets.US_ASCII), Optional.empty(), Optional.empty());
+        downloader.serve("https://alice-drive.example.com/utf8.txt", "Réunion".getBytes(StandardCharsets.UTF_8), Optional.of("text/plain"), Optional.empty());
+        downloader.serve("https://alice-drive.example.com/latin1.csv", "Réunion".getBytes(StandardCharsets.ISO_8859_1), Optional.of("text/csv"), Optional.empty());
+        Mail mail = mail(invitation(calendar("ATTACH;FMTTYPE=text/plain:https://alice-drive.example.com/ascii.txt",
+            "ATTACH:https://alice-drive.example.com/utf8.txt", "ATTACH:https://alice-drive.example.com/latin1.csv")));
+
+        testee.service(mail);
+
+        MimeMultipart multipart = (MimeMultipart) reparse(mail.getMessage()).getContent();
+        List<String> contentTypes = new ArrayList<>();
+        for (int i = 2; i < multipart.getCount(); i++) {
+            ContentType contentType = new ContentType(multipart.getBodyPart(i).getContentType());
+            contentTypes.add(contentType.getBaseType() + ";" + contentType.getParameter("charset"));
+        }
+        assertThat(contentTypes).containsExactly("text/plain;us-ascii", "text/plain;utf-8", "application/octet-stream;null");
     }
 
     @Test

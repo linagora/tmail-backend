@@ -585,7 +585,9 @@ attaches them to outgoing mails, so that every recipient gets them.
 === How it works
 
 1. Only iCalendar parts are read: `text/calendar`, `application/ics` or a `.ics` filename, at any depth of the MIME
-tree (never inside attached messages). Mails without any are left untouched, without copy nor network access.
+tree (never inside attached messages). Mails without any are left untouched, without copy nor network access. The MIME
+tree is never walked deeper than 16 nested multiparts: mails nesting more are left untouched, as signed parts may hide
+below.
 2. iCalendar parts are scanned line by line, without being fully parsed, for URI valued `ATTACH` properties. Inline
 (`VALUE=BINARY`) attachments and alarm (`VALARM`) attachments are ignored.
 3. Only URLs matching one of the `allowedUrls` origins are downloaded: this protects against Server Side Request
@@ -599,7 +601,9 @@ original content. The calendar parts are left untouched.
 Filename: the `FILENAME` (or `X-FILENAME`...) parameter of the `ATTACH` property, else the one of the
 `Content-Disposition` response header, else the last segment of the URL path. Control characters (including CR and LF),
 bidirectional and other format characters, and any leading path are removed. Content type: the `FMTTYPE` parameter,
-else the response `Content-Type`, else `application/octet-stream`.
+else the response `Content-Type`, else `application/octet-stream`. Text files keep the declared or served charset;
+without any, the charset is detected (US-ASCII or UTF-8), files in another charset being attached as
+`application/octet-stream`.
 
 Safeguards:
 
@@ -611,7 +615,8 @@ fit are dropped, and the exact size of the resulting mail is checked.
 attached.
 
 Embedding is best effort: the mail is always relayed. It is left untouched when it contains a signed or encrypted
-part (modifying it could invalidate the signature), when nothing could be downloaded, or upon any failure (logged).
+part (modifying it could invalidate the signature), when its MIME structure is too deep, when nothing could be
+downloaded, or upon any failure (logged).
 A failed download only skips that file. Share links being secrets, logs only show the origin of URLs.
 
 === Configuration
