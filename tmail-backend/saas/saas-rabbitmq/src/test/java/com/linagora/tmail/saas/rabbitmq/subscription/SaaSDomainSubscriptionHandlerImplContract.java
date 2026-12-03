@@ -28,6 +28,8 @@ import org.apache.james.domainlist.api.DomainList;
 import org.apache.james.mailbox.quota.MaxQuotaManager;
 import org.junit.jupiter.api.Test;
 
+import com.linagora.tmail.dkim.DomainDkimConfiguration;
+import com.linagora.tmail.dkim.DomainDkimRepository;
 import com.linagora.tmail.rate.limiter.api.RateLimitingRepository;
 import com.linagora.tmail.rate.limiter.api.model.LimitUpdate;
 import com.linagora.tmail.rate.limiter.api.model.RateLimitingDefinition;
@@ -43,6 +45,7 @@ public interface SaaSDomainSubscriptionHandlerImplContract {
     MaxQuotaManager maxQuotaManager();
     RateLimitingRepository rateLimitingRepository();
     SaaSAccountRepository saasAccountRepository();
+    DomainDkimRepository domainDkimRepository();
 
     SaaSDomainSubscriptionHandlerImpl handler();
 
@@ -171,6 +174,31 @@ public interface SaaSDomainSubscriptionHandlerImplContract {
         handler().handleMessage(message).block();
 
         assertThat(domainList().containsDomain(domain)).isFalse();
+    }
+
+    @Test
+    default void shouldRemoveDkimConfigurationWhenDomainIsDisabled() throws Exception {
+        String domainName = "remove.com";
+        Domain domain = Domain.of(domainName);
+        domainList().addDomain(domain);
+        domainDkimRepository().store(domain, new DomainDkimConfiguration("s1", "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----", "AAAA")).block();
+
+        handler().handleMessage(new SaaSDomainSubscriptionMessage.SaaSDomainCancelSubscriptionMessage(domainName, Optional.empty(), DOMAIN_DISABLED)).block();
+
+        assertThat(domainDkimRepository().get(domain).blockOptional()).isEmpty();
+    }
+
+    @Test
+    default void shouldKeepDkimConfigurationWhenCancellationKeepsDomainEnabled() throws Exception {
+        String domainName = "keep.com";
+        Domain domain = Domain.of(domainName);
+        domainList().addDomain(domain);
+        DomainDkimConfiguration configuration = new DomainDkimConfiguration("s1", "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----", "AAAA");
+        domainDkimRepository().store(domain, configuration).block();
+
+        handler().handleMessage(new SaaSDomainSubscriptionMessage.SaaSDomainCancelSubscriptionMessage(domainName, Optional.empty(), true)).block();
+
+        assertThat(domainDkimRepository().get(domain).blockOptional()).contains(configuration);
     }
 
     @Test

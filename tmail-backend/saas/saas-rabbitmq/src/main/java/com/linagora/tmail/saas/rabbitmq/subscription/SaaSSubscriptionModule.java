@@ -42,6 +42,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.inject.AbstractModule;
 import com.google.inject.Provides;
 import com.google.inject.multibindings.ProvidesIntoSet;
+import com.linagora.tmail.dkim.DomainDkimRepository;
 import com.linagora.tmail.rate.limiter.api.RateLimitingRepository;
 import com.linagora.tmail.saas.api.SaaSAccountRepository;
 import com.linagora.tmail.saas.rabbitmq.TWPCommonRabbitMQConfiguration;
@@ -79,13 +80,15 @@ public class SaaSSubscriptionModule extends AbstractModule {
                                                                          DomainList domainList,
                                                                          MaxQuotaManager maxQuotaManager,
                                                                          RateLimitingRepository rateLimitingRepository,
-                                                                         SaaSAccountRepository saasAccountRepository) {
+                                                                         SaaSAccountRepository saasAccountRepository,
+                                                                         DomainDkimRepository domainDkimRepository) {
         return new SaaSDomainSubscriptionConsumer(channelPool, rabbitMQConfiguration, twpCommonRabbitMQConfiguration,
             saasSubscriptionRabbitMQConfiguration,
             new SaaSDomainSubscriptionHandlerImpl(domainList,
                 maxQuotaManager,
                 rateLimitingRepository,
-                saasAccountRepository),
+                saasAccountRepository,
+                domainDkimRepository),
             DomainSubscriptionConsumerConfig.DEFAULT);
     }
 

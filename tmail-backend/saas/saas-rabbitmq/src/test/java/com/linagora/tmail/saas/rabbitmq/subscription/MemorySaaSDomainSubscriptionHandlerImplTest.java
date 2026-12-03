@@ -24,6 +24,8 @@ import org.apache.james.mailbox.inmemory.quota.InMemoryPerUserMaxQuotaManager;
 import org.apache.james.mailbox.quota.MaxQuotaManager;
 import org.junit.jupiter.api.BeforeEach;
 
+import com.linagora.tmail.dkim.DomainDkimRepository;
+import com.linagora.tmail.dkim.MemoryDomainDkimRepository;
 import com.linagora.tmail.rate.limiter.api.RateLimitingRepository;
 import com.linagora.tmail.rate.limiter.api.memory.MemoryRateLimitingRepository;
 import com.linagora.tmail.saas.api.SaaSAccountRepository;
@@ -34,6 +36,7 @@ public class MemorySaaSDomainSubscriptionHandlerImplTest implements SaaSDomainSu
     private MaxQuotaManager maxQuotaManager;
     private RateLimitingRepository rateLimitingRepository;
     private SaaSAccountRepository saasAccountRepository;
+    private MemoryDomainDkimRepository domainDkimRepository;
 
     private SaaSDomainSubscriptionHandlerImpl handler;
 
@@ -43,8 +46,9 @@ public class MemorySaaSDomainSubscriptionHandlerImplTest implements SaaSDomainSu
         maxQuotaManager = new InMemoryPerUserMaxQuotaManager();
         rateLimitingRepository = new MemoryRateLimitingRepository();
         saasAccountRepository = new MemorySaaSAccountRepository();
+        domainDkimRepository = new MemoryDomainDkimRepository();
 
-        handler = new SaaSDomainSubscriptionHandlerImpl(domainList, maxQuotaManager, rateLimitingRepository, saasAccountRepository);
+        handler = new SaaSDomainSubscriptionHandlerImpl(domainList, maxQuotaManager, rateLimitingRepository, saasAccountRepository, domainDkimRepository);
     }
 
 
@@ -66,6 +70,11 @@ public class MemorySaaSDomainSubscriptionHandlerImplTest implements SaaSDomainSu
     @Override
     public SaaSAccountRepository saasAccountRepository() {
         return saasAccountRepository;
+    }
+
+    @Override
+    public DomainDkimRepository domainDkimRepository() {
+        return domainDkimRepository;
     }
 
     @Override
