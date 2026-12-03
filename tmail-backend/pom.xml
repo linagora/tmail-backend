@@ -102,6 +102,7 @@
         <module>webadmin/webadmin-rate-limit</module>
         <module>webadmin/webadmin-mailing-list</module>
         <module>webadmin/webadmin-domain-signature-templates</module>
+        <module>webadmin/webadmin-dkim</module>
         <module>webadmin/webadmin-tmail-tasks</module>
         <module>healthcheck</module>
 
@@ -360,6 +361,11 @@
             <dependency>
                 <groupId>${project.groupId}</groupId>
                 <artifactId>webadmin-domain-signature-templates</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>${project.groupId}</groupId>
+                <artifactId>webadmin-dkim</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

@@ -2067,6 +2067,106 @@ Return codes:
 
 Note: this endpoint is only available in LDAP-based deployments.
 
+== Domain DKIM
+
+Administrators can store, for each domain, the DKIM private key and selector used to sign its outgoing emails.
+The `com.linagora.tmail.mailet.DomainDKIMSign` mailet (see xref:tmail-backend/configure/extra-mailet.adoc#_domaindkimsign[Extra mailets])
+signs emails if and only if their sender domain has such a configuration (and, when its `validateDNSValidityPriorSigning`
+option is enabled, the matching DKIM DNS record is published).
+
+The private key is write-only: it is never returned by WebAdmin. The matching public key is computed and stored when the
+configuration is stored: read routes expose it, together with the DNS record to publish.
+
+With the Cassandra and PostgreSQL backends, removing a domain also removes its DKIM configuration. A SaaS subscription
+cancellation removes it with every backend. With the memory backend, delete the DKIM configuration before removing the domain.
+
+The DKIM DNS record name (`<selector>._domainkey.<domain>`) must not exceed 253 characters.
+
+The `DomainDKIMSign` mailet caches DKIM configurations: changes are applied to signed emails after at most its
+`cacheRetention` (5 minutes by default).
+
+=== Getting the DKIM configuration of a domain
+
+....
+curl -XGET http://ip:port/domains/domain.tld/dkim
+....
+
+Will return:
+
+....
+{
+  "selector": "s1",
+  "publicKey": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA...",
+  "dnsRecord": {
+    "name": "s1._domainkey.domain.tld",
+    "type": "TXT",
+    "value": "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA..."
+  }
+}
+....
+
+Return codes:
+
+- `200` The DKIM configuration of the domain
+- `400` Invalid domain
+- `404` The domain does not exist, or has no DKIM configuration
+
+=== Storing the DKIM configuration of a domain
+
+....
+curl -XPUT http://ip:port/domains/domain.tld/dkim \
+  -d '{"selector": "s1", "privateKey": "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg...\n-----END PRIVATE KEY-----\n"}'
+....
+
+Creates or replaces the DKIM configuration of the domain: replacing it is how keys are rotated.
+
+- `selector`: the DKIM selector, made of DNS labels (letters, digits, hyphens, separated by dots).
+- `privateKey`: optional, an unencrypted PEM encoded RSA private key, either PKCS#8 (`BEGIN PRIVATE KEY`) or PKCS#1
+(`BEGIN RSA PRIVATE KEY`), of at least 1024 bits (2048 bits recommended). Such a key can be generated with:
+
+....
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out dkim.pem
+....
+
+When `privateKey` is omitted, the server generates a new 2048 bits RSA key:
+
+....
+curl -XPUT http://ip:port/domains/domain.tld/dkim -d '{"selector": "s1"}'
+....
+
+The private key never leaves the server: use the `GET` route to retrieve the DNS record to publish. Each call generates
+a new key, so to rotate keys without breaking verification of emails in transit, use a new selector and keep publishing
+the previous DNS record for a while.
+
+A stored key is used for signing right away, while its DNS record may not be published yet, which makes DKIM
+verification fail. Either publish the DNS record before storing the key (only possible when providing the key), or enable
+the `validateDNSValidityPriorSigning` option of the `DomainDKIMSign` mailet, which only signs once the record publishes
+the stored public key.
+
+The DNS record value of a 2048 bits key exceeds 255 characters, the maximum length of a single TXT string. DNS providers
+usually split it transparently. In zone files, split it into several quoted strings, which are concatenated, for instance
+`s1._domainkey IN TXT ( "v=DKIM1; k=rsa; p=MIIBIjANBgkqh..." "...IDAQAB" )`.
+
+Return codes:
+
+- `204` The DKIM configuration was stored
+- `400` Invalid domain, invalid JSON, invalid or missing selector, invalid or blank private key
+- `404` The domain does not exist
+
+=== Deleting the DKIM configuration of a domain
+
+....
+curl -XDELETE http://ip:port/domains/domain.tld/dkim
+....
+
+Emails of this domain will no longer be DKIM-signed by `DomainDKIMSign`. This operation is idempotent.
+
+Return codes:
+
+- `204` The DKIM configuration was deleted
+- `400` Invalid domain
+- `404` The domain does not exist
+
 == Templates provisioning
 
 Email templates are simply messages stored in a user's `Templates` mailbox. These endpoints allow

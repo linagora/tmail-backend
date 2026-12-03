@@ -80,6 +80,7 @@ import com.linagora.tmail.OpenPaasModule;
 import com.linagora.tmail.OpenPaasModuleChooserConfiguration;
 import com.linagora.tmail.configuration.OpenPaasConfiguration;
 import com.linagora.tmail.disconnector.EventBusDisconnectorModule;
+import com.linagora.tmail.dkim.MemoryDomainDkimRepositoryModule;
 import com.linagora.tmail.imap.TMailIMAPModule;
 import com.linagora.tmail.james.app.modules.jmap.MemoryDomainSignatureTemplateRepositoryModule;
 import com.linagora.tmail.james.app.modules.jmap.MemoryDownloadAllModule;
@@ -136,6 +137,7 @@ import com.linagora.tmail.webadmin.archival.InboxArchivalTaskModule;
 import com.linagora.tmail.webadmin.cleanup.MailboxesCleanupModule;
 import com.linagora.tmail.webadmin.contact.aucomplete.ContactIndexingModule;
 import com.linagora.tmail.webadmin.data.DomainTasksModule;
+import com.linagora.tmail.webadmin.dkim.DomainDkimRoutesModule;
 import com.linagora.tmail.webadmin.domainsignature.DomainSignatureTemplateRoutesModule;
 import com.linagora.tmail.webadmin.jmap.JmapSettingsReportRoutesModule;
 import com.linagora.tmail.webadmin.jmap.JmapSettingsRoutesModule;
@@ -217,12 +219,14 @@ public class MemoryServer {
             new MemoryRateLimiterModule(),
             new MemoryRateLimitingModule(),
             new RateLimitsRoutesModule(),
+            new DomainDkimRoutesModule(),
             new MemoryUserQuotaReporterModule(),
             new UserQuotaReporterRoutesModule(),
             new InMemoryEmailAddressContactSearchEngineModule(),
             new MemoryTmailEventBusModule(),
             new EmailAddressContactRoutesModule(),
             new MemoryDomainSignatureTemplateRepositoryModule(),
+            new MemoryDomainDkimRepositoryModule(),
             new MemoryLabelRepositoryModule(),
             new MemoryKeywordEmailQueryViewModule(),
             new MemoryJmapSettingsRepositoryModule(),

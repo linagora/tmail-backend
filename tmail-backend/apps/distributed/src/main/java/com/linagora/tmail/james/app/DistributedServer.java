@@ -240,6 +240,7 @@ import com.linagora.tmail.webadmin.contact.aucomplete.ContactIndexingModule;
 import com.linagora.tmail.webadmin.data.DomainTasksModule;
 import com.linagora.tmail.webadmin.data.UserDataTieringRoutesModule;
 import com.linagora.tmail.webadmin.data.UserDataTieringTaskModule;
+import com.linagora.tmail.webadmin.dkim.DomainDkimRoutesModule;
 import com.linagora.tmail.webadmin.domainsignature.DomainSignatureTemplateRoutesModule;
 import com.linagora.tmail.webadmin.jmap.JmapSettingsReportRoutesModule;
 import com.linagora.tmail.webadmin.jmap.JmapSettingsRoutesModule;
@@ -294,6 +295,7 @@ public class DistributedServer {
         new MailQueueRoutesModule(),
         new MailRepositoriesRoutesModule(),
         new RateLimitsRoutesModule(),
+        new DomainDkimRoutesModule(),
         new UserQuotaReporterRoutesModule(),
         new QuotaSumRoutesModule(),
         new TeamMailboxModule(),
