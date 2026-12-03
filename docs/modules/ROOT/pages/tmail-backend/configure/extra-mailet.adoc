@@ -339,24 +339,31 @@ The `UnwrapTnef` mailet replaces these TNEF attachments by the regular attachmen
    encoded, become `application/octet-stream` too)
 4. Optionally adds the rich text body carried by the TNEF container as a `message.rtf` attachment
 
-When the TNEF part is one of the alternatives of a `multipart/alternative`, the extracted files
-(and the original TNEF part when kept) are not added as alternatives, which mail clients would hide:
-the TNEF part is removed from the alternative and the files are attached next to it, in its
-enclosing `multipart/mixed`, or in a new `multipart/mixed` wrapping the alternative. An alternative
-left empty is dropped.
+When the TNEF part lives in a `multipart/alternative` or a `multipart/related`, the extracted
+files (and the original TNEF part when kept) are not added there, where mail clients would hide
+them: the TNEF part is removed and the files are attached next to the outermost alternative or
+related multipart of the chain enclosing it - for instance next to the outer alternative of
+`alternative{ text, alternative{ html, winmail.dat } }`, as Outlook sometimes produces - in its
+enclosing `multipart/mixed`, or in a new `multipart/mixed` wrapping it. Alternative or related
+multiparts left empty are dropped.
 
 The mail is left untouched when it contains, at any depth, a signed or encrypted part
 (`multipart/signed`, `multipart/encrypted`, `application/pkcs7-mime`) - rewriting the MIME tree
 could invalidate the signature, so even TNEF parts located outside of the signed part are left
-alone - or when a TNEF part can not be parsed (a warning is logged; the mail is never failed nor
-dropped). A given TNEF part is left untouched when it exceeds `maxTnefSize`, contains more than
-`maxAttachments` files, or contains nothing to extract.
+alone -, when the unwrapped message would be larger than `maxOutputSize`, or when a TNEF part can
+not be parsed (a warning is logged; the mail is never failed nor dropped). A given TNEF part is left
+untouched when it exceeds `maxTnefSize`, contains more than `maxAttachments` files, declares more
+than `maxRtfSize` bytes of compressed RTF, or contains nothing to extract.
 
 The mail is also left untouched when its MIME structure nests more than 16 multiparts: the mailet
 never walks deeper, protecting the server against maliciously nested mails. The MIME tree is walked
 once, recording TNEF parts without parsing them: mails without TNEF part, by far the most common, only
 pay for that walk, and TNEF parts are only parsed when the walk met neither a signed or encrypted
 part nor an excessive depth.
+
+Modifications are atomic: TNEF parts are parsed and the modifications applied on a copy of the
+message (keeping its `Message-ID`), which replaces the original only once fully modified. A failure
+at any step leaves the original message untouched.
 
 Filenames (read from the TNEF container, or from the headers of the original part) are not trusted:
 control characters (including CR and LF, which could otherwise inject MIME headers), Unicode format
@@ -368,11 +375,33 @@ the other files are extracted and the original `winmail.dat` part is kept as wel
 value of `keepOriginal`, so that no data is lost. A warning is logged.
 
 TNEF parsing relies on https://poi.apache.org/components/hmef/[Apache POI HMEF]. Apache POI
-bounds the size of each record it parses (1 MB by default for MAPI properties, which a rich text
-body with inline images easily exceeds). Upon initialization the mailet raises these limits to
-at least `maxTnefSize`. Note that these limits are JVM-wide static settings of Apache POI: they
-are never lowered, and the highest `maxTnefSize` of all `UnwrapTnef` instances applies to every
-Apache POI user of the JVM.
+bounds the size of the records it parses with JVM-wide static settings, shared by every Apache POI
+user of the JVM and every `UnwrapTnef` instance. Upon initialization the mailet:
+
+* raises the TNEF and MAPI attribute limits (1 MB by default for MAPI properties, which a rich
+  text body with inline images easily exceeds) to at least `maxTnefSize`. They are never lowered:
+  the highest `maxTnefSize` of all instances applies.
+* lowers the compressed RTF limits (50 MB by default) to at most `maxRtfSize`. They are never
+  raised: the smallest `maxRtfSize` of all instances applies. A TNEF part carrying a compressed RTF
+  property larger than it can not be parsed, and is left untouched with a warning.
+
+==== Memory usage
+
+Apache POI decompresses every compressed RTF property (LZFu, expanding up to 8 times) as soon as a
+TNEF part is parsed, whether `includeRtfBody` is set or not, and does not bound their number. Before
+parsing, the mailet scans the TNEF bytes for compressed RTF headers and leaves the TNEF part
+untouched when their declared sizes add up to more than `maxRtfSize`.
+
+While planning the modifications, the mailet estimates the size of the resulting message (the
+extracted files base64 encoded, plus the rest of the message). It stops, before parsing any
+further TNEF part, as soon as this estimate exceeds `maxOutputSize`, and leaves the mail untouched.
+This also bounds the work spent on mails carrying many TNEF parts.
+
+Processing a mail thus holds at most, roughly: the message and its copy, one TNEF part
+(`maxTnefSize`) and its parsed content, three times `maxRtfSize` (Apache POI keeps the decompressed
+RTF twice, plus its compressed form) and the extracted files (bounded by `maxOutputSize`). With the
+default values and a 20 MB message, plan for up to about 120 MB of heap per mail processed
+concurrently by this mailet, in the worst case.
 
 === Configuration
 
@@ -393,12 +422,24 @@ Apache POI user of the JVM.
 |Keep the original `winmail.dat` part next to the extracted attachments.
 
 |maxTnefSize
-|20M
-|TNEF parts bigger than this size (decoded) are left untouched. Units: B, K, M, G.
+|14M
+|TNEF parts bigger than this size (decoded) are left untouched. Once base64 encoded again, the
+files of a 14M TNEF part take about 19M, which still fits the default `maxOutputSize`. Units: B, K,
+M, G.
 
 |maxAttachments
 |100
 |TNEF parts containing more files than this value are left untouched.
+
+|maxRtfSize
+|5M
+|TNEF parts whose compressed RTF properties declare more decompressed bytes than this value, in
+total, are left untouched. Rich text bodies with inline images rarely exceed a few megabytes. Also
+caps the JVM-wide Apache POI compressed RTF limits (see above). Units: B, K, M, G.
+
+|maxOutputSize
+|20M
+|Mails which would be larger than this value once unwrapped are left untouched. Units: B, K, M, G.
 |===
 
 ==== Sample configuration
@@ -412,8 +453,10 @@ of `mailetcontainer.xml`, before `TmailLocalDelivery`:
     <mailet match="All" class="com.linagora.tmail.mailet.UnwrapTnef">
         <includeRtfBody>true</includeRtfBody>
         <keepOriginal>false</keepOriginal>
-        <maxTnefSize>20M</maxTnefSize>
+        <maxTnefSize>14M</maxTnefSize>
         <maxAttachments>100</maxAttachments>
+        <maxRtfSize>5M</maxRtfSize>
+        <maxOutputSize>20M</maxOutputSize>
     </mailet>
     <mailet match="All" class="com.linagora.tmail.mailets.TmailLocalDelivery"/>
 </processor>
