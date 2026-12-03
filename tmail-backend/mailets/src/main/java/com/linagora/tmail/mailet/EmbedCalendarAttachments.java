@@ -30,6 +30,7 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -67,12 +68,15 @@ import com.google.common.base.Splitter;
 import com.google.common.base.Strings;
 import com.google.common.collect.ImmutableList;
 import com.linagora.tmail.mailet.utils.AllowedDriveUrl;
+import com.linagora.tmail.mailet.utils.AttachmentExtractor;
 import com.linagora.tmail.mailet.utils.CalendarAttachmentDownloader;
 import com.linagora.tmail.mailet.utils.CalendarAttachmentDownloader.DownloadFailedException;
 import com.linagora.tmail.mailet.utils.CalendarAttachmentDownloader.DownloadedFile;
 import com.linagora.tmail.mailet.utils.HttpCalendarAttachmentDownloader;
 import com.linagora.tmail.mailet.utils.ICalendarAttachExtractor;
 import com.linagora.tmail.mailet.utils.ICalendarAttachExtractor.CalendarAttach;
+import com.linagora.tmail.mailet.utils.PlainAttachmentExtractor;
+import com.linagora.tmail.mailet.utils.TdrivePublicLinkExtractor;
 
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -95,8 +99,9 @@ import reactor.util.function.Tuples;
  * are ignored). The host of an origin may contain a <code>%</code> wildcard matching the user specific part of the
  * drive host, within a single DNS label: <code>https://%-drive.example.com</code> matches
  * <code>https://alice-drive.example.com/...</code> but neither <code>https://alice.evil-drive.example.com/...</code>
- * nor <code>https://alice-drive.example.com.evil.com/...</code>. Redirects are never followed, no credential nor
- * cookie is sent, and only identity encoded <code>200</code> responses are accepted. A <code>text/html</code>
+ * nor <code>https://alice-drive.example.com.evil.com/...</code>. URL fragments are dropped. Redirects are never
+ * followed, no cookie is sent, no credential but the share code of a Twake Drive public link (see
+ * <code>extractorEngine</code>), and only identity encoded <code>200</code> responses are accepted. A <code>text/html</code>
  * response is rejected unless the <code>ATTACH</code> property declares a <code>text/html</code> FMTTYPE: it is the
  * drive landing page of a link, not the file. Share links being secrets, logs only show the origin of URLs.</p>
  *
@@ -139,6 +144,12 @@ import reactor.util.function.Tuples;
  *     <li><b>downloadTimeout</b> (optional, default <code>60s</code>): bounds each download as a whole.</li>
  *     <li><b>totalTimeout</b> (optional, default <code>120s</code>): bounds the downloads of a mail as a whole: the
  *     ones still running are then cancelled, the files already downloaded are embedded.</li>
+ *     <li><b>extractorEngine</b> (optional, default <code>plain</code>): how URLs turn into files.
+ *     <code>plain</code> downloads them as is. <code>tdrivePublicLink</code> resolves Twake Drive public links
+ *     (<code>https://alice-drive.example.com/public?sharecode=...</code>, which serve an HTML page) through the
+ *     cozy-stack API of <code>alice.example.com</code>, authenticated by the share code: a shared file is downloaded,
+ *     a shared directory is downloaded as a zip archive. The cozy-stack origin must itself match
+ *     <code>allowedUrls</code>, e.g. <code>https://%.example.com</code>. Other URLs are downloaded as is.</li>
  * </ul>
  *
  * <pre><code>
@@ -165,6 +176,7 @@ public class EmbedCalendarAttachments extends GenericMailet {
     static final String CONNECT_TIMEOUT = "connectTimeout";
     static final String DOWNLOAD_TIMEOUT = "downloadTimeout";
     static final String TOTAL_TIMEOUT = "totalTimeout";
+    static final String EXTRACTOR_ENGINE = "extractorEngine";
 
     private static final String DEFAULT_MAX_ATTACHMENT_SIZE = "20M";
     private static final String DEFAULT_MAX_CONCURRENT_DOWNLOADS = "2";
@@ -272,6 +284,7 @@ public class EmbedCalendarAttachments extends GenericMailet {
 
     private Configuration configuration;
     private CalendarAttachmentDownloader downloader;
+    private AttachmentExtractor extractor;
 
     public EmbedCalendarAttachments() {
     }
@@ -295,6 +308,48 @@ public class EmbedCalendarAttachments extends GenericMailet {
         if (downloader == null) {
             downloader = new HttpCalendarAttachmentDownloader(configuration.connectTimeout(), configuration.downloadTimeout());
         }
+        extractor = parseExtractorEngine().create(downloader, uri -> allowed(uri).isPresent());
+    }
+
+    /**
+     * How the URLs of ATTACH properties turn into files.
+     */
+    enum ExtractorEngine {
+        // The URL is the file
+        PLAIN("plain") {
+            @Override
+            AttachmentExtractor create(CalendarAttachmentDownloader downloader, Predicate<URI> isAllowed) {
+                return new PlainAttachmentExtractor(downloader);
+            }
+        },
+        // Twake Drive public share links, other URLs being downloaded as is
+        TDRIVE_PUBLIC_LINK("tdrivePublicLink") {
+            @Override
+            AttachmentExtractor create(CalendarAttachmentDownloader downloader, Predicate<URI> isAllowed) {
+                return new TdrivePublicLinkExtractor(downloader, isAllowed);
+            }
+        };
+
+        private final String value;
+
+        ExtractorEngine(String value) {
+            this.value = value;
+        }
+
+        abstract AttachmentExtractor create(CalendarAttachmentDownloader downloader, Predicate<URI> isAllowed);
+
+        static Optional<ExtractorEngine> parse(String value) {
+            return Arrays.stream(values())
+                .filter(engine -> engine.value.equalsIgnoreCase(value.trim()))
+                .findFirst();
+        }
+    }
+
+    private ExtractorEngine parseExtractorEngine() throws MessagingException {
+        String value = getInitParameter(EXTRACTOR_ENGINE, ExtractorEngine.PLAIN.value);
+        return ExtractorEngine.parse(value)
+            .orElseThrow(() -> new MessagingException("Invalid " + EXTRACTOR_ENGINE + ": " + value + ", expecting one of "
+                + Arrays.stream(ExtractorEngine.values()).map(engine -> engine.value).toList()));
     }
 
     private List<AllowedDriveUrl> parseAllowedUrls() throws MessagingException {
@@ -512,13 +567,16 @@ public class EmbedCalendarAttachments extends GenericMailet {
             return Optional.empty();
         }
         try {
-            URI uri = new URI(attach.uri());
-            return configuration.allowedUrls().stream()
-                .flatMap(allowedUrl -> allowedUrl.match(uri).stream())
-                .findFirst();
+            return allowed(new URI(attach.uri()));
         } catch (URISyntaxException e) {
             return Optional.empty();
         }
+    }
+
+    private Optional<URI> allowed(URI uri) {
+        return configuration.allowedUrls().stream()
+            .flatMap(allowedUrl -> allowedUrl.match(uri).stream())
+            .findFirst();
     }
 
     /**
@@ -547,7 +605,9 @@ public class EmbedCalendarAttachments extends GenericMailet {
                 LOGGER.info("No room left in mail {} for the calendar attachment from {}", mail.getName(), origin(candidate.uri()));
                 return Mono.empty();
             }
-            return downloader.download(candidate.uri(), maxSize)
+            // A single extraction may take several HTTP requests: downloadTimeout bounds them as a whole
+            return extractor.extract(candidate.uri(), maxSize)
+                .timeout(configuration.downloadTimeout())
                 .flatMap(file -> Mono.justOrEmpty(toEmbeddedFile(mail, candidate, file)))
                 .filter(file -> reserve(mail, candidate, file, budget));
         }).onErrorResume(e -> {

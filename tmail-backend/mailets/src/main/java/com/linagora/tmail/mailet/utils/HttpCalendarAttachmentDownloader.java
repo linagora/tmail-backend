@@ -19,19 +19,21 @@
 package com.linagora.tmail.mailet.utils;
 
 import static io.netty.handler.codec.http.HttpHeaderNames.ACCEPT_ENCODING;
+import static io.netty.handler.codec.http.HttpHeaderNames.AUTHORIZATION;
 import static io.netty.handler.codec.http.HttpHeaderNames.CONTENT_DISPOSITION;
 import static io.netty.handler.codec.http.HttpHeaderNames.CONTENT_ENCODING;
 import static io.netty.handler.codec.http.HttpHeaderNames.CONTENT_LENGTH;
 import static io.netty.handler.codec.http.HttpHeaderNames.CONTENT_TYPE;
 
 import java.io.ByteArrayOutputStream;
-import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Optional;
 
 import com.google.common.base.Splitter;
 import com.google.common.primitives.Longs;
 
+import io.netty.buffer.ByteBufAllocator;
 import io.netty.channel.ChannelOption;
 import io.netty.handler.codec.http.HttpHeaders;
 import io.netty.handler.codec.http.HttpResponseStatus;
@@ -41,14 +43,15 @@ import reactor.netty.http.client.HttpClient;
 import reactor.netty.http.client.HttpClientResponse;
 
 /**
- * Downloads files with the reactor-netty HTTP client: redirects never followed, no retry, no cookie nor credential
- * sent, TLS with hostname verification for https URLs, only identity encoded 200 responses accepted. The body is
+ * Downloads files with the reactor-netty HTTP client: redirects never followed, no retry, no cookie sent, no credential
+ * but the bearer token of the request, TLS with hostname verification for https URLs, only identity encoded 200 responses accepted. The body is
  * buffered in memory up to the maximum size: a larger declared Content-Length fails before reading the body, a larger
  * body fails as soon as the maximum is exceeded. The whole exchange is bounded by the download timeout. Failing or
  * cancelling a download closes its connection.
  */
 public final class HttpCalendarAttachmentDownloader implements CalendarAttachmentDownloader {
     private static final String IDENTITY = "identity";
+    private static final String JSON_API = "application/vnd.api+json";
     private static final int MAX_INITIAL_CAPACITY = 1024 * 1024;
 
     private final HttpClient httpClient;
@@ -64,12 +67,24 @@ public final class HttpCalendarAttachmentDownloader implements CalendarAttachmen
     }
 
     @Override
-    public Mono<DownloadedFile> download(URI uri, long maxSize) {
-        return httpClient.get()
-            .uri(uri)
+    public Mono<DownloadedFile> download(Request request, long maxSize) {
+        return send(request)
             .response((response, body) -> handle(response, body, maxSize))
             .single()
             .timeout(downloadTimeout);
+    }
+
+    private HttpClient.ResponseReceiver<?> send(Request request) {
+        HttpClient client = request.bearerToken()
+            .map(token -> httpClient.headers(headers -> headers.set(AUTHORIZATION, "Bearer " + token)))
+            .orElse(httpClient);
+        return request.jsonBody()
+            .<HttpClient.ResponseReceiver<?>>map(body -> client
+                .headers(headers -> headers.set(CONTENT_TYPE, JSON_API))
+                .post()
+                .uri(request.uri())
+                .send(ByteBufFlux.fromString(Mono.just(body), StandardCharsets.UTF_8, ByteBufAllocator.DEFAULT)))
+            .orElseGet(() -> client.get().uri(request.uri()));
     }
 
     private static Mono<DownloadedFile> handle(HttpClientResponse response, ByteBufFlux body, long maxSize) {

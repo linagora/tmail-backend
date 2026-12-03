@@ -39,7 +39,8 @@ import com.google.common.base.CharMatcher;
  * upload from URL <code>upload.from.url.allowed.sources</code>.
  *
  * <p>Only the scheme, host and port are configured: any path is accepted on a matching origin. URLs carrying user
- * information or a fragment, IP literals and hosts that are not valid DNS names are rejected.</p>
+ * information, IP literals and hosts that are not valid DNS names are rejected. Fragments, never sent to servers, are
+ * dropped.</p>
  */
 public record AllowedDriveUrl(Pattern hostPattern, int port, String asString) {
     static final int DEFAULT_HTTPS_PORT = 443;
@@ -151,7 +152,7 @@ public record AllowedDriveUrl(Pattern hostPattern, int port, String asString) {
     }
 
     /**
-     * @return the normalized URL (lowercase scheme and host, no trailing dot nor default port) when it is an HTTPS URL
+     * @return the normalized URL (lowercase scheme and host, no trailing dot, default port nor fragment) when it is an HTTPS URL
      * on an origin matching this pattern: two spellings of a given URL are normalized to equal URIs
      */
     public Optional<URI> match(URI uri) {
@@ -163,9 +164,7 @@ public record AllowedDriveUrl(Pattern hostPattern, int port, String asString) {
     }
 
     private boolean isOnAllowedPort(URI uri) {
-        return isHttpsWithHost(uri)
-            && uri.getRawFragment() == null
-            && effectivePort(uri) == port;
+        return isHttpsWithHost(uri) && effectivePort(uri) == port;
     }
 
     private static URI normalize(URI uri, String normalizedHost) {

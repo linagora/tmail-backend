@@ -18,8 +18,10 @@
 
 package com.linagora.tmail.mailet;
 
+import static net.javacrumbs.jsonunit.assertj.JsonAssertions.assertThatJson;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -51,6 +53,7 @@ import org.apache.mailet.Mail;
 import org.apache.mailet.base.test.FakeMail;
 import org.apache.mailet.base.test.FakeMailetConfig;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import com.google.common.base.Strings;
@@ -65,12 +68,12 @@ class EmbedCalendarAttachmentsTest {
     record Attachment(String filename, String contentType, byte[] content) {
     }
 
-    record Request(URI uri, long maxSize) {
+    record Call(URI uri, long maxSize, Optional<String> bearerToken, Optional<String> jsonBody) {
     }
 
     static class FakeDownloader implements CalendarAttachmentDownloader {
         final Map<String, DownloadedFile> files = new ConcurrentHashMap<>();
-        final List<Request> requests = new CopyOnWriteArrayList<>();
+        final List<Call> requests = new CopyOnWriteArrayList<>();
         final AtomicInteger inFlight = new AtomicInteger();
         final AtomicInteger maxInFlight = new AtomicInteger();
         final Set<String> hanging = ConcurrentHashMap.newKeySet();
@@ -85,9 +88,11 @@ class EmbedCalendarAttachmentsTest {
         }
 
         @Override
-        public Mono<DownloadedFile> download(URI uri, long maxSize) {
+        public Mono<DownloadedFile> download(CalendarAttachmentDownloader.Request request, long maxSize) {
+            URI uri = request.uri();
             return Mono.defer(() -> {
-                requests.add(new Request(uri, maxSize));
+                requests.add(new Call(uri, maxSize, request.bearerToken(),
+                    request.jsonBody()));
                 DownloadedFile file = files.get(uri.toString());
                 if (file == null) {
                     return Mono.error(new DownloadFailedException("Unexpected HTTP status 404"));
@@ -257,7 +262,7 @@ class EmbedCalendarAttachmentsTest {
 
         testee.service(mail);
 
-        assertThat(downloader.requests).extracting(Request::uri).containsExactly(URI.create(DRIVE_URL));
+        assertThat(downloader.requests).extracting(Call::uri).containsExactly(URI.create(DRIVE_URL));
         assertThat(embeddedAttachments(reparse(mail.getMessage()))).extracting(Attachment::filename).containsExactly("report.pdf");
     }
 
@@ -429,6 +434,196 @@ class EmbedCalendarAttachmentsTest {
         assertThat(contentTypes).containsExactly("text/plain;us-ascii", "text/plain;utf-8", "application/octet-stream;null");
     }
 
+    @Nested
+    class TdrivePublicLink {
+        private static final String SHARE_LINK = "https://alice-drive.example.com/public?sharecode=Hf1RZvUBDDH8";
+        private static final String STACK = "https://alice.example.com/";
+        private static final String FILE_ID = "0196eac1-e776-7494-8431-22d79164c5f8";
+        private static final String DIRECTORY_ID = "efc948fd6fbde66aa150fb1eee2d7148";
+
+        @BeforeEach
+        void setUp() throws MessagingException {
+            testee.init(FakeMailetConfig.builder()
+                .setProperty(EmbedCalendarAttachments.ALLOWED_URLS, "https://%-drive.example.com, https://%.example.com")
+                .setProperty(EmbedCalendarAttachments.MAX_MESSAGE_SIZE, "1M")
+                .setProperty(EmbedCalendarAttachments.EXTRACTOR_ENGINE, "tdrivePublicLink")
+                .build());
+        }
+
+        @Test
+        void shouldNotCallDriveApisOutsideOfTheAllowedUrls() throws Exception {
+            testee.init(FakeMailetConfig.builder()
+                .setProperty(EmbedCalendarAttachments.ALLOWED_URLS, "https://%-drive.example.com")
+                .setProperty(EmbedCalendarAttachments.MAX_MESSAGE_SIZE, "1M")
+                .setProperty(EmbedCalendarAttachments.EXTRACTOR_ENGINE, "tdrivePublicLink")
+                .build());
+            shareFile();
+            Mail mail = mail(invitation(calendar("ATTACH:https://admin-drive.example.com/public?sharecode=Hf1RZvUBDDH8")));
+            MimeMessage original = mail.getMessage();
+
+            testee.service(mail);
+
+            assertThat(downloader.requests).isEmpty();
+            assertThat(mail.getMessage()).isSameAs(original);
+        }
+
+        private static String permission(String... ids) {
+            return "{\"data\":{\"type\":\"io.cozy.permissions\",\"attributes\":{\"type\":\"share\",\"permissions\":"
+                + "{\"files\":{\"type\":\"io.cozy.files\",\"verbs\":[\"GET\"],\"values\":[\""
+                + String.join("\",\"", ids) + "\"]}}}}}";
+        }
+
+        private static String metadata(String type, String name, long size) {
+            return "{\"data\":{\"type\":\"io.cozy.files\",\"attributes\":{\"type\":\"" + type + "\",\"name\":\"" + name
+                + "\",\"size\":\"" + size + "\"}}}";
+        }
+
+        private void shareFile() {
+            downloader.serve(STACK + "permissions/self", permission(FILE_ID));
+            downloader.serve(STACK + "files/" + FILE_ID, metadata("file", "J1.pdf", PDF.length));
+            downloader.serve(STACK + "files/download/" + FILE_ID, PDF, Optional.of("application/pdf"),
+                Optional.of("inline; filename=\"J1.pdf\""));
+        }
+
+        @Test
+        void shouldEmbedSharedFiles() throws Exception {
+            shareFile();
+            Mail mail = mail(invitation(calendar("ATTACH:" + SHARE_LINK)));
+
+            testee.service(mail);
+
+            assertThat(embeddedAttachments(reparse(mail.getMessage())))
+                .usingRecursiveFieldByFieldElementComparator()
+                .containsExactly(new Attachment("J1.pdf", "application/pdf", PDF));
+        }
+
+        @Test
+        void shouldAuthenticateApiCallsWithTheSharecode() throws Exception {
+            shareFile();
+            Mail mail = mail(invitation(calendar("ATTACH:" + SHARE_LINK)));
+
+            testee.service(mail);
+
+            assertThat(downloader.requests)
+                .extracting(request -> request.uri().toString(), Call::bearerToken)
+                .containsExactly(
+                    tuple(STACK + "permissions/self", Optional.of("Hf1RZvUBDDH8")),
+                    tuple(STACK + "files/" + FILE_ID, Optional.of("Hf1RZvUBDDH8")),
+                    tuple(STACK + "files/download/" + FILE_ID, Optional.of("Hf1RZvUBDDH8")));
+        }
+
+        @Test
+        void shouldIgnoreFragments() throws Exception {
+            shareFile();
+            Mail mail = mail(invitation(calendar("ATTACH:" + SHARE_LINK + "#/", "ATTACH:" + SHARE_LINK)));
+
+            testee.service(mail);
+
+            assertThat(embeddedAttachments(reparse(mail.getMessage()))).extracting(Attachment::filename).containsExactly("J1.pdf");
+        }
+
+        @Test
+        void shouldEmbedSharedDirectoriesAsZipArchives() throws Exception {
+            byte[] zip = "PK zip".getBytes(StandardCharsets.UTF_8);
+            downloader.serve(STACK + "permissions/self", permission(DIRECTORY_ID));
+            downloader.serve(STACK + "files/" + DIRECTORY_ID, "{\"data\":{\"attributes\":{\"type\":\"directory\",\"name\":\"ux-review\"}}}");
+            downloader.serve(STACK + "files/archive", "{\"links\":{\"related\":\"/files/archive/7390821089fb3274/ux-review.zip\"}}");
+            downloader.serve(STACK + "files/archive/7390821089fb3274/ux-review.zip", zip, Optional.of("application/zip"),
+                Optional.of("attachment; filename=\"ux-review.zip\""));
+            Mail mail = mail(invitation(calendar("ATTACH:" + SHARE_LINK)));
+
+            testee.service(mail);
+
+            assertThat(embeddedAttachments(reparse(mail.getMessage())))
+                .usingRecursiveFieldByFieldElementComparator()
+                .containsExactly(new Attachment("ux-review.zip", "application/zip", zip));
+            assertThat(downloader.requests)
+                .filteredOn(request -> request.uri().toString().equals(STACK + "files/archive"))
+                .singleElement()
+                .satisfies(request -> {
+                    assertThat(request.bearerToken()).contains("Hf1RZvUBDDH8");
+                    assertThatJson(request.jsonBody().orElseThrow())
+                        .isEqualTo("{\"data\":{\"type\":\"io.cozy.archives\",\"attributes\":{\"name\":\"ux-review\",\"ids\":[\"" + DIRECTORY_ID + "\"]}}}");
+                });
+        }
+
+        @Test
+        void shouldRejectArchiveLinksOutsideOfTheStack() throws Exception {
+            downloader.serve(STACK + "permissions/self", permission(DIRECTORY_ID));
+            downloader.serve(STACK + "files/" + DIRECTORY_ID, "{\"data\":{\"attributes\":{\"type\":\"directory\",\"name\":\"ux-review\"}}}");
+            downloader.serve(STACK + "files/archive", "{\"links\":{\"related\":\"https://evil.com/files/archive/a.zip\"}}");
+            Mail mail = mail(invitation(calendar("ATTACH:" + SHARE_LINK)));
+            MimeMessage original = mail.getMessage();
+
+            testee.service(mail);
+
+            assertThat(downloader.requests).extracting(request -> request.uri().getHost()).doesNotContain("evil.com");
+            assertThat(mail.getMessage()).isSameAs(original);
+        }
+
+        @Test
+        void shouldNotDownloadSharedFilesLargerThanTheLimit() throws Exception {
+            downloader.serve(STACK + "permissions/self", permission(FILE_ID));
+            downloader.serve(STACK + "files/" + FILE_ID, metadata("file", "big.iso", 100L * 1024 * 1024));
+            Mail mail = mail(invitation(calendar("ATTACH:" + SHARE_LINK)));
+            MimeMessage original = mail.getMessage();
+
+            testee.service(mail);
+
+            assertThat(downloader.requests).extracting(request -> request.uri().toString())
+                .doesNotContain(STACK + "files/download/" + FILE_ID);
+            assertThat(mail.getMessage()).isSameAs(original);
+        }
+
+        @Test
+        void shouldSkipRevokedShares() throws Exception {
+            Mail mail = mail(invitation(calendar("ATTACH:" + SHARE_LINK)));
+            MimeMessage original = mail.getMessage();
+
+            testee.service(mail);
+
+            assertThat(downloader.requests).extracting(request -> request.uri().toString()).containsExactly(STACK + "permissions/self");
+            assertThat(mail.getMessage()).isSameAs(original);
+        }
+
+        @Test
+        void shouldSkipSharesOfSeveralFiles() throws Exception {
+            downloader.serve(STACK + "permissions/self", permission(FILE_ID, DIRECTORY_ID));
+            Mail mail = mail(invitation(calendar("ATTACH:" + SHARE_LINK)));
+            MimeMessage original = mail.getMessage();
+
+            testee.service(mail);
+
+            assertThat(downloader.requests).hasSize(1);
+            assertThat(mail.getMessage()).isSameAs(original);
+        }
+
+        @Test
+        void shouldDownloadOtherUrlsAsIs() throws Exception {
+            downloader.serve(DRIVE_URL, PDF, Optional.of("application/pdf"), Optional.empty());
+            Mail mail = mail(invitation(calendar("ATTACH:" + DRIVE_URL)));
+
+            testee.service(mail);
+
+            assertThat(downloader.requests).extracting(Call::uri, Call::bearerToken)
+                .containsExactly(tuple(URI.create(DRIVE_URL), Optional.empty()));
+            assertThat(embeddedAttachments(reparse(mail.getMessage()))).extracting(Attachment::filename).containsExactly("report.pdf");
+        }
+
+        @Test
+        void initShouldRejectUnknownEngines() {
+            EmbedCalendarAttachments mailet = new EmbedCalendarAttachments(downloader);
+
+            assertThatThrownBy(() -> mailet.init(FakeMailetConfig.builder()
+                .setProperty(EmbedCalendarAttachments.ALLOWED_URLS, "https://%-drive.example.com")
+                .setProperty(EmbedCalendarAttachments.MAX_MESSAGE_SIZE, "1M")
+                .setProperty(EmbedCalendarAttachments.EXTRACTOR_ENGINE, "unknown")
+                .build()))
+                .isInstanceOf(MessagingException.class)
+                .hasMessageContaining("tdrivePublicLink");
+        }
+    }
+
     @Test
     void shouldEmbedSeveralAttachmentsInOrder() throws Exception {
         downloader.deferred = true;
@@ -577,7 +772,7 @@ class EmbedCalendarAttachmentsTest {
 
         testee.service(mail);
 
-        assertThat(downloader.requests).extracting(Request::uri).containsExactly(URI.create(DRIVE_URL));
+        assertThat(downloader.requests).extracting(Call::uri).containsExactly(URI.create(DRIVE_URL));
     }
 
     @Test
@@ -742,7 +937,7 @@ class EmbedCalendarAttachmentsTest {
 
         testee.service(mail);
 
-        assertThat(downloader.requests).extracting(Request::maxSize).containsExactly(1024L);
+        assertThat(downloader.requests).extracting(Call::maxSize).containsExactly(1024L);
         assertThat(mail.getMessage()).isSameAs(original);
     }
 
