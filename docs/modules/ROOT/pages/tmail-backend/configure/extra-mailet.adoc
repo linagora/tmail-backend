@@ -470,3 +470,104 @@ of `mailetcontainer.xml`, before `TmailLocalDelivery`:
     <mailet match="All" class="com.linagora.tmail.mailets.TmailLocalDelivery"/>
 </processor>
 ....
+
+== DomainDKIMSign
+
+=== Purpose
+
+The `DomainDKIMSign` mailet DKIM-signs outgoing emails with the key of the domain of their `From:` header, *if and only
+if* this domain has a DKIM configuration. Emails whose `From:` domain has no DKIM configuration, as well as emails without
+a valid `From:` header, are left untouched.
+
+This enables multi-tenant deployments where each domain owns its DKIM key and selector, managed at runtime through
+WebAdmin (see xref:tmail-backend/webadmin.adoc#_domain_dkim[Domain DKIM routes]) instead of through `mailetcontainer.xml`.
+
+The `From:` header domain is used, as it is the one DMARC alignment is checked against. Alignment of the `From:` header
+with the authenticated user is expected to be enforced at send time. Signing is delegated to James' `DKIMSign` mailet.
+DKIM configuration updates are taken into account without restart, after at most the cache retention (5 minutes by
+default).
+
+=== Parameters
+
+[cols="1,1,3", options="header"]
+|===
+|Parameter
+|Default
+|Description
+
+|signatureTemplate
+|`v=1; a=rsa-sha256; c=relaxed/relaxed; d=%DOMAIN; s=%SELECTOR; h=from:to:cc:subject:date:message-id:reply-to:in-reply-to:references:mime-version:content-type; bh=; b=;`
+|DKIM signature template. `%DOMAIN` and `%SELECTOR`, both mandatory, are replaced by the `From:` domain and its
+selector. The template is validated upon start, by signing a sample email: an invalid template prevents the server
+from starting.
+
+|forceCRLF
+|`true`
+|Compute the body hash assuming LF will be converted to CRLF when sending. See James' `DKIMSign`.
+
+|cacheEnabled
+|`true`
+|Caches, per domain, the DKIM configuration read from the `domains` table (including the absence of configuration), and
+the signer built from it. Building a signer parses the private key of the domain, which costs about 3 times more than
+signing an email (around 4 ms against 1.3 ms for a 2048 bits key). When `false`, the configuration is read and a signer
+is built for each email.
+
+|cacheMaxSize
+|`20MiB`
+|Maximum (estimated) memory footprint of the cache, with units: `KiB`, `MiB`, `GiB`, defaulting to bytes. A domain with
+a 2048 bits DKIM key weights around 5 KiB, a domain without DKIM configuration around 150 bytes: the default holds about
+4,000 domains with DKIM. Size it for the domains actively sending emails: beyond it, rarely used domains are evicted.
+
+|cacheRetention
+|`5m`
+|How long the DKIM configuration of a domain is cached: the maximum delay for a DKIM configuration change (new key,
+deletion) to be taken into account. Duration, unit defaults to seconds, for instance `30s`, `5m`.
+
+|validateDNSValidityPriorSigning
+|`false`
+|When `true`, an email is only signed if the DKIM DNS record of its domain (`<selector>._domainkey.<domain>`) publishes
+the stored public key. This avoids signing with a key that is not (yet) published, typically right after a key was
+generated through WebAdmin, which would make DKIM verification fail at the recipient. Unsigned emails are logged
+(`WARN`). It costs a DNS lookup per signed email.
+|===
+
+=== Error handling
+
+If the DKIM configuration of a domain cannot be read from the database, or if the stored private key
+cannot be used, the mailet fails and, by default, the email goes to the `error` processor.
+
+To favour delivery over signing, and send such emails unsigned, ignore errors of the mailet with `onMailetException`:
+
+[source,xml]
+----
+<mailet match="All" class="com.linagora.tmail.mailet.DomainDKIMSign">
+  <onMailetException>ignore</onMailetException>
+</mailet>
+----
+
+=== Example Configuration
+
+Place it right before `RemoteDelivery`, after any mailet modifying the message. Only emails whose sender is allowed to
+relay must reach it, otherwise spoofed emails would get signed: in the default configuration, the *relay* processor is
+only reached by emails matching the `relay-allowed` matcher of the *transport* processor (SMTP authentication, authorized
+networks, JMAP...).
+Adapt it to your own relay authorization setup.
+
+[source,xml]
+----
+<processor state="relay" enableJmx="true">
+  <!-- Other mailets... -->
+
+  <mailet match="All" class="com.linagora.tmail.mailet.DomainDKIMSign">
+    <validateDNSValidityPriorSigning>true</validateDNSValidityPriorSigning>
+    <onMailetException>ignore</onMailetException>
+  </mailet>
+
+  <mailet match="All" class="RemoteDelivery">
+    <!-- RemoteDelivery configuration... -->
+  </mailet>
+</processor>
+----
+
+It can be combined with xref:tmail-backend/configure/domainDnsValidator.adoc[DomainDnsValidator] to check the DKIM DNS
+record of the domain is published.
