@@ -22,7 +22,7 @@ import java.util.stream.Stream
 
 import com.linagora.tmail.team.TeamMailboxNameLiterals.given
 import com.linagora.tmail.team.TeamMailboxRepositoryContract.DOMAIN_1
-import com.linagora.tmail.team.TeamMemberRole.ManagerRole
+import com.linagora.tmail.team.TeamMemberRole.{ManagerRole, ReaderRole}
 import eu.timepit.refined.auto._
 import org.apache.commons.lang3.tuple.Pair
 import org.apache.james.core.Username
@@ -153,6 +153,22 @@ class PropagateDeleteRightTeamMailboxListenerTest {
       teamMailboxPath,
       ADD_DELETE_MAILBOX_RIGHT_COMMAND.apply(BOB),
       TEAM_MAILBOX_MARKETING_SESSION)
+  }
+
+  @Test
+  def shouldNotPropagateDeleteMailboxRightToReaders(): Unit = {
+    when(teamMailboxRepository.listMembers(TEAM_MAILBOX_MARKETING)).thenReturn(SFlux.fromIterable(List(new TeamMailboxMember(BOB, TeamMemberRole(ReaderRole)))))
+    val mailboxACLUpdated = new MailboxACLUpdated(
+      MailboxSession.SessionId.of(42),
+      TEAM_MAILBOX_MARKETING.owner, TEAM_MAILBOX_MARKETING.mailboxPath("sub1"),
+      ACLDiff.computeDiff(new MailboxACL,
+        new MailboxACL(Pair.of(BOB_ENTRY_KEY, FIT_NEW_ACL_RIGHTS))),
+      TestId.of(18),
+      Event.EventId.random)
+
+    SMono(testee.reactiveEvent(mailboxACLUpdated)).block()
+
+    verify(mailboxManager, never()).applyRightsCommandReactive(any(), any(), any())
   }
 
   @Test

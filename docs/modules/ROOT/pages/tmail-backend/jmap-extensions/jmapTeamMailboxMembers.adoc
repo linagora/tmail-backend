@@ -22,7 +22,10 @@ We introduce the `TeamMailboxMember` object representing the information of memb
 
 The `Role` JSON object has the following properties:
 
- * **role**: `String`. The role of a member within the team mailbox. Possible values include `manager`, `member`.
+ * **role**: `String`. The role of a member within the team mailbox. Possible values include `manager`, `member`, `reader`.
+    ** `reader` can read the emails of the team mailbox, without changing them (no keyword, move, deletion nor folder
+    change) nor sending emails using the address of the team mailbox. A `reader` can view members of the team mailboxes
+    that her has access to.
     ** `member` can view members of the team mailboxes that her has access to.
     ** `manager` can view members of the team mailboxes that her has access to, add members, remove members and promote `member` to `manager`.
 

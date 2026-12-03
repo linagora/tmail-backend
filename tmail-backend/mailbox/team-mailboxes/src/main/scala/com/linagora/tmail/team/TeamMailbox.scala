@@ -22,7 +22,7 @@ import com.google.common.base.CharMatcher
 import com.linagora.tmail.team.TeamMailbox.{TEAM_MAILBOX_ADMIN_LOCAL_PART, TEAM_MAILBOX_LOCAL_PART}
 import com.linagora.tmail.team.TeamMailboxName.TeamMailboxNameType
 import com.linagora.tmail.team.TeamMailboxNameSpace.TEAM_MAILBOX_NAMESPACE
-import com.linagora.tmail.team.TeamMemberRole.{ManagerRole, MemberRole, Role}
+import com.linagora.tmail.team.TeamMemberRole.{ManagerRole, MemberRole, ReaderRole, Role}
 import eu.timepit.refined
 import eu.timepit.refined.api.{Refined, Validate}
 import eu.timepit.refined.auto._
@@ -194,10 +194,13 @@ object TeamMemberRole extends Enumeration {
   type Role = Value
   val ManagerRole: Value = Value("manager")
   val MemberRole: Value = Value("member")
+  // Reads the team mailbox without changing it: no flag, no move, no deletion, no folder, can not send as the team
+  val ReaderRole: Value = Value("reader")
 
   def from(value: String): Option[TeamMemberRole] = value match {
     case "manager" => Some(TeamMemberRole(ManagerRole))
     case "member" => Some(TeamMemberRole(MemberRole))
+    case "reader" => Some(TeamMemberRole(ReaderRole))
     case _ => None
   }
 }
@@ -213,6 +216,9 @@ object TeamMailboxMember {
 
   def asManager(username: Username): TeamMailboxMember =
     TeamMailboxMember(username, TeamMemberRole(ManagerRole))
+
+  def asReader(username: Username): TeamMailboxMember =
+    TeamMailboxMember(username, TeamMemberRole(ReaderRole))
 }
 
 case class TeamMailboxMember(username: Username, role: TeamMemberRole)

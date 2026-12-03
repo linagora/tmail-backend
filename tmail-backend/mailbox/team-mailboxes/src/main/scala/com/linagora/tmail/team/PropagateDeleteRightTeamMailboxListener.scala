@@ -21,6 +21,7 @@ package com.linagora.tmail.team
 import com.google.common.annotations.VisibleForTesting
 import com.linagora.tmail.team.PropagateDeleteRightTeamMailboxListener.GROUP
 import com.linagora.tmail.team.TeamMailboxNameSpace.TEAM_MAILBOX_NAMESPACE
+import com.linagora.tmail.team.TeamMemberRole.ReaderRole
 import jakarta.inject.Inject
 import org.apache.james.core.Username
 import org.apache.james.events.EventListener.ReactiveGroupEventListener
@@ -60,6 +61,8 @@ class PropagateDeleteRightTeamMailboxListener @Inject()(teamMailboxRepository: T
                 case _: TeamMailboxNotFoundException => SFlux.empty
                 case e => SFlux.error(e)
               }
+              // A reader can not delete folders
+              .filter(member => !ReaderRole.equals(member.role.value))
               .filter(member => needsToAddRight(mailboxACLUpdated.getAclDiff, member.username))
               .flatMap(teamMailboxMember => applyRightsCommand(teamMailboxMember.username, mailboxACLUpdated.getMailboxPath))
           case _ => SMono.empty

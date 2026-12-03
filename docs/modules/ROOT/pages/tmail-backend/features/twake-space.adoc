@@ -7,8 +7,7 @@ The Twake Space extension follows the spaces of TwakeSpace, and gives each of th
 xref:tmail-backend/features/teamMailboxes.adoc[team mailbox]:
 
 - A space gets a team mailbox, with an address derived from its name, as soon as TMail hears about it.
-- Space admins become managers of the team mailbox, space editors become members. Viewers get no access, as team
-mailboxes have no read only access.
+- Space admins become managers of the team mailbox, space editors become members and space viewers readers.
 - The team mailbox follows the members of the space: additions, removals and role changes.
 - The mail the team mailbox receives and sends is reported to the space feed.
 - A deleted space loses access to its team mailbox at once. The team mailbox is deleted 30 days later.

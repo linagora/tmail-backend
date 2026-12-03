@@ -98,6 +98,27 @@ class TMailCanSendFromTest extends CanSendFromContract {
   }
 
   @Test
+  def teamMailboxReaderCannotSend(): Unit = {
+    val teamMailbox = TeamMailbox(CanSendFromContract.DOMAIN, TeamMailboxName("marketing"))
+    SMono(teamMailboxRepository.createTeamMailbox(teamMailbox)).block()
+    SMono(teamMailboxRepository.addMember(teamMailbox, TeamMailboxMember.asReader(CanSendFromContract.USER))).block()
+
+    assertThat(testee.userCanSendFrom(CanSendFromContract.USER, Username.fromLocalPartWithDomain("marketing", CanSendFromContract.DOMAIN)))
+      .isFalse
+  }
+
+  @Test
+  def allValidFromAddressesForUserShouldNotListTeamMailboxOfWhichUserIsReader(): Unit = {
+    val teamMailbox = TeamMailbox(CanSendFromContract.DOMAIN, TeamMailboxName("marketing"))
+    SMono(teamMailboxRepository.createTeamMailbox(teamMailbox)).block()
+    SMono(teamMailboxRepository.addMember(teamMailbox, TeamMailboxMember.asReader(CanSendFromContract.USER))).block()
+
+    assertThat(Flux.from(testee.allValidFromAddressesForUser(CanSendFromContract.USER))
+      .collectList().block())
+      .containsOnly(new MailAddress(CanSendFromContract.USER.asString()))
+  }
+
+  @Test
   def nonMembersCannotSend(): Unit = {
     val teamMailbox = TeamMailbox(CanSendFromContract.DOMAIN, TeamMailboxName("marketing"))
     SMono(teamMailboxRepository.createTeamMailbox(teamMailbox)).block()

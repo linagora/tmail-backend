@@ -191,7 +191,7 @@ class SpaceEventsConsumerTest {
 
         TeamMailbox teamMailbox = teamMailbox("equipe-ventes");
         assertThat(members(teamMailbox))
-            .containsExactlyInAnyOrder(TeamMailboxMember.asManager(ALICE), TeamMailboxMember.asMember(BOB));
+            .containsExactlyInAnyOrder(TeamMailboxMember.asManager(ALICE), TeamMailboxMember.asMember(BOB), TeamMailboxMember.asReader(CAROL));
         assertThat(spaceMailbox(teamMailbox).binding())
             .contains(new SpaceBinding(ORGANIZATION, SPACE, Optional.empty()));
     }
@@ -338,7 +338,7 @@ class SpaceEventsConsumerTest {
         handle("twake.space.synced", created(SPACE, "Sales renamed", member(ALICE, "editor"), member(BOB, "viewer")));
 
         assertThat(members(teamMailbox("sales")))
-            .containsExactly(TeamMailboxMember.asMember(ALICE));
+            .containsExactlyInAnyOrder(TeamMailboxMember.asMember(ALICE), TeamMailboxMember.asReader(BOB));
     }
 
     @Test
@@ -382,7 +382,7 @@ class SpaceEventsConsumerTest {
         handle("twake.space.member.added", memberEvent(SPACE, member(BOB, "editor"), member(CAROL, "viewer")));
 
         assertThat(members(teamMailbox("sales")))
-            .containsExactlyInAnyOrder(TeamMailboxMember.asManager(ALICE), TeamMailboxMember.asMember(BOB));
+            .containsExactlyInAnyOrder(TeamMailboxMember.asManager(ALICE), TeamMailboxMember.asMember(BOB), TeamMailboxMember.asReader(CAROL));
     }
 
     @Test
@@ -392,7 +392,7 @@ class SpaceEventsConsumerTest {
         handle("twake.space.member.role.changed", memberEvent(SPACE, member(ALICE, "editor"), member(BOB, "viewer")));
 
         assertThat(members(teamMailbox("sales")))
-            .containsExactly(TeamMailboxMember.asMember(ALICE));
+            .containsExactlyInAnyOrder(TeamMailboxMember.asMember(ALICE), TeamMailboxMember.asReader(BOB));
     }
 
     @Test
