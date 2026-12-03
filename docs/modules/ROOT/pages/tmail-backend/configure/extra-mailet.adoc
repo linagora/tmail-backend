@@ -317,4 +317,75 @@ server's configured domain list.
 </mailet>
 ....
 
+== UnwrapTnef
+
+=== Purpose
+
+Microsoft Outlook, when sending mails in "Rich Text" format, packs the message body and all its
+attachments into a single TNEF container: a `winmail.dat` attachment with the
+`application/ms-tnef` content type. Such attachments are unusable from the webmail or from any
+JMAP client.
+
+The `UnwrapTnef` mailet replaces these TNEF attachments by the regular attachments they contain.
+
+=== How it works
+
+1. Walks the whole MIME tree of the message, nested multiparts included
+2. Considers a part as TNEF when its content type is `application/ms-tnef` or
+   `application/vnd.ms-tnef`, or when its filename is `winmail.dat` (case-insensitive)
+3. Replaces each TNEF part by one `attachment` part per embedded file, base64 encoded, with the
+   original filename and a content type guessed from the file extension (defaulting to
+   `application/octet-stream`)
+4. Optionally adds the rich text body carried by the TNEF container as a `message.rtf` attachment
+
+The mail is left untouched when it is signed or encrypted (`multipart/signed`,
+`application/pkcs7-mime`), or when a TNEF part can not be parsed (a warning is logged; the mail
+is never failed nor dropped). A given TNEF part is left untouched when it exceeds `maxTnefSize`,
+contains more than `maxAttachments` files, or contains nothing to extract.
+
+TNEF parsing relies on https://poi.apache.org/components/hmef/[Apache POI HMEF].
+
+=== Configuration
+
+==== Parameters
+
+[cols="1,1,3", options="header"]
+|===
+|Parameter
+|Default
+|Description
+
+|includeRtfBody
+|true
+|Add the rich text body of the TNEF container, when present, as a `message.rtf` attachment.
+
+|keepOriginal
+|false
+|Keep the original `winmail.dat` part next to the extracted attachments.
+
+|maxTnefSize
+|20M
+|TNEF parts bigger than this size (decoded) are left untouched. Units: B, K, M, G.
+
+|maxAttachments
+|100
+|TNEF parts containing more files than this value are left untouched.
+|===
+
+==== Sample configuration
+
+The mailet is not enabled by default. To enable it, add it to the `local-delivery` processor
+of `mailetcontainer.xml`, before `TmailLocalDelivery`:
+
+....
+<processor state="local-delivery" enableJmx="true">
+    <!-- ... -->
+    <mailet match="All" class="com.linagora.tmail.mailet.UnwrapTnef">
+        <includeRtfBody>true</includeRtfBody>
+        <keepOriginal>false</keepOriginal>
+        <maxTnefSize>20M</maxTnefSize>
+        <maxAttachments>100</maxAttachments>
+    </mailet>
+    <mailet match="All" class="com.linagora.tmail.mailets.TmailLocalDelivery"/>
+</processor>
 ....
