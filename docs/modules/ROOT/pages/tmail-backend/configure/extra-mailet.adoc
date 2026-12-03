@@ -339,13 +339,14 @@ The `UnwrapTnef` mailet replaces these TNEF attachments by the regular attachmen
    encoded, become `application/octet-stream` too)
 4. Optionally adds the rich text body carried by the TNEF container as a `message.rtf` attachment
 
-When the TNEF part lives in a `multipart/alternative` or a `multipart/related`, the extracted
-files (and the original TNEF part when kept) are not added there, where mail clients would hide
-them: the TNEF part is removed and the files are attached next to the outermost alternative or
-related multipart of the chain enclosing it - for instance next to the outer alternative of
-`alternative{ text, alternative{ html, winmail.dat } }`, as Outlook sometimes produces - in its
-enclosing `multipart/mixed`, or in a new `multipart/mixed` wrapping it. Alternative or related
-multiparts left empty are dropped.
+When the TNEF part lives, at any depth, in a `multipart/alternative` or a `multipart/related`,
+the extracted files (and the original TNEF part when kept) are not added there, where mail clients
+would hide them: the TNEF part is removed and the files are attached next to the outermost
+alternative or related multipart enclosing it - for instance next to the outer alternative of
+`alternative{ text, alternative{ html, winmail.dat } }`, as Outlook sometimes produces, or next to
+the alternative of `alternative{ mixed{ text, winmail.dat }, html }` - in its enclosing
+`multipart/mixed`, or in a new `multipart/mixed` wrapping it. Multiparts left empty in there are
+dropped. A TNEF part in a `multipart/mixed` without such ancestor is replaced in place.
 
 The mail is left untouched when it contains, at any depth, a signed or encrypted part
 (`multipart/signed`, `multipart/encrypted`, `application/pkcs7-mime`) - rewriting the MIME tree
@@ -394,12 +395,15 @@ compressed RTF headers and leaves the TNEF part untouched when their declared si
 than `maxRtfSize`. Headers found inside embedded files (attached Outlook `.msg` messages, forwarded
 `winmail.dat`...) are conservatively counted as well.
 
-While planning the modifications, the mailet estimates the size of the resulting message (the
-extracted files base64 encoded, plus the rest of the message). Mails whose content other than TNEF
-parts already exceeds `maxOutputSize` are left untouched before being copied or parsed. Otherwise
-the mailet stops, before parsing any further TNEF part, as soon as this estimate exceeds
-`maxOutputSize`, and leaves the mail untouched. This also bounds the work spent on mails carrying
-many TNEF parts.
+While planning the modifications, the mailet maintains a lower bound of the size of the resulting
+message: the parts of the message which surely survive unwrapping (TNEF parts, and multiparts which
+may end up empty and dropped, are not counted), plus the base64 content of the extracted files
+(their headers and boundaries are not counted). Mails whose surviving content alone already exceeds
+`maxOutputSize` are left untouched before being copied or parsed. Otherwise the mailet stops,
+before parsing any further TNEF part, as soon as this lower bound exceeds `maxOutputSize`, and
+leaves the mail untouched. This also bounds the work spent on mails carrying many TNEF parts.
+Finally, the unwrapped message is serialized, without buffering, to check its exact size: it only
+replaces the original when it does not exceed `maxOutputSize`.
 
 Processing a mail thus holds at most, roughly: the message and its copy, one TNEF part
 (`maxTnefSize`) and its parsed content, three times `maxRtfSize` (Apache POI keeps the decompressed

@@ -907,6 +907,88 @@ class UnwrapTnefTest {
     }
 
     @Test
+    void outputLargerThanItsEstimateAndThanMaxOutputSizeShouldBeLeftUntouched() throws Exception {
+        // The kept quoted-printable TNEF message content gets re-encoded as base64, which the estimate does not count
+        long unwrappedSize = unwrappedSize(keptQuotedPrintableSinglePartTnefMail(), "20M");
+        mailet.init(FakeMailetConfig.builder()
+            .setProperty("keepOriginal", "true")
+            .setProperty("maxOutputSize", String.valueOf(unwrappedSize - 1024))
+            .build());
+        Mail mail = keptQuotedPrintableSinglePartTnefMail();
+        byte[] before = asBytes(mail.getMessage());
+
+        mailet.service(mail);
+
+        assertThat(asBytes(mail.getMessage())).isEqualTo(before);
+        assertThat(logs.list)
+            .extracting(ILoggingEvent::getFormattedMessage)
+            .anyMatch(message -> message.startsWith("Unwrapping TNEF attachment(s) of mail mail would generate a message of at least"));
+    }
+
+    @Test
+    void outputJustSmallerThanMaxOutputSizeShouldBeUnwrapped() throws Exception {
+        long unwrappedSize = unwrappedSize(keptQuotedPrintableSinglePartTnefMail(), "20M");
+        mailet.init(FakeMailetConfig.builder()
+            .setProperty("keepOriginal", "true")
+            .setProperty("maxOutputSize", String.valueOf(unwrappedSize + 1024))
+            .build());
+        Mail mail = keptQuotedPrintableSinglePartTnefMail();
+
+        mailet.service(mail);
+
+        assertThat(attachments(reparse(mail.getMessage())))
+            .extracting(ExtractedPart::filename)
+            .containsExactly("winmail.dat", "message.rtf", "quick.doc", "quick.html", "quick.pdf", "quick.txt", "quick.xml");
+    }
+
+    @Test
+    void manySmallAttachmentsFittingMaxOutputSizeShouldBeExtracted() throws Exception {
+        mailet.init(FakeMailetConfig.builder()
+            .setProperty("maxOutputSize", "30K")
+            .build());
+        TnefBuilder tnef = new TnefBuilder();
+        for (int i = 1; i <= 100; i++) {
+            tnef.attachment(new TnefFile("f" + i + ".txt", new byte[] {'a'}));
+        }
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setMultipartWithBodyParts(
+                textPart("Hello"),
+                tnefPart(tnef)));
+
+        mailet.service(mail);
+
+        assertThat(attachments(reparse(mail.getMessage()))).hasSize(100);
+        assertThat(asBytes(mail.getMessage()).length).isLessThanOrEqualTo(30 * 1024);
+    }
+
+    @Test
+    void preambleOfAnAlternativeDroppedByUnwrappingShouldNotCountInTheOutputSize() throws Exception {
+        mailet.init(FakeMailetConfig.builder()
+            .setProperty("maxOutputSize", "20K")
+            .build());
+        byte[] smallTnef = new TnefBuilder()
+            .attachment(new TnefFile("small.txt", "small".getBytes(StandardCharsets.US_ASCII)))
+            .build();
+        String raw = "MIME-Version: 1.0\r\n"
+            + "Subject: preamble\r\n"
+            + "Content-Type: multipart/alternative; boundary=\"alt\"\r\n\r\n"
+            + ("x".repeat(78) + "\r\n").repeat(320) // 25 KiB preamble
+            + "--alt\r\n"
+            + "Content-Type: application/ms-tnef\r\n"
+            + "Content-Disposition: attachment; filename=\"winmail.dat\"\r\n"
+            + "Content-Transfer-Encoding: base64\r\n\r\n"
+            + Base64.getMimeEncoder().encodeToString(smallTnef) + "\r\n"
+            + "--alt--\r\n";
+        Mail mail = mailOf(new MimeMessage(SESSION, new ByteArrayInputStream(raw.getBytes(StandardCharsets.US_ASCII))));
+
+        mailet.service(mail);
+
+        assertThat(attachments(reparse(mail.getMessage())))
+            .extracting(ExtractedPart::filename)
+            .containsExactly("small.txt");
+    }
+
+    @Test
     void outputSizeBudgetShouldStopParsingFurtherTnefPartsOnceExceeded() throws Exception {
         long unwrappedSize = unwrappedSizeWithDefaultConfiguration();
         mailet.init(FakeMailetConfig.builder()
@@ -1415,6 +1497,29 @@ class UnwrapTnefTest {
     }
 
     @Test
+    void tnefInMixedNestedInAlternativeShouldBeAttachedNextToTheAlternative() throws Exception {
+        // alternative{ mixed{ text, winmail.dat }, html }: files in the mixed would be hidden when html is displayed
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setContent(plainWithTnefOrHtmlAlternatives()));
+
+        mailet.service(mail);
+
+        MimeMessage message = reparse(mail.getMessage());
+        assertThat(message.isMimeType("multipart/mixed")).isTrue();
+        assertTnefMovedOutOfPlainWithTnefOrHtmlAlternatives((MimeMultipart) message.getContent());
+    }
+
+    @Test
+    void tnefInMixedNestedInAlternativeNestedInMixedShouldBeAttachedInTheOuterMixed() throws Exception {
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setMultipartWithBodyParts(MimeMessageBuilder.bodyPartBuilder().data(plainWithTnefOrHtmlAlternatives())));
+
+        mailet.service(mail);
+
+        assertTnefMovedOutOfPlainWithTnefOrHtmlAlternatives((MimeMultipart) reparse(mail.getMessage()).getContent());
+    }
+
+    @Test
     void innerAlternativeLeftEmptyShouldBeDroppedFromTheOuterAlternative() throws Exception {
         Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
             .setContent(MimeMessageBuilder.multipartBuilder()
@@ -1615,6 +1720,42 @@ class UnwrapTnefTest {
         }
     }
 
+    /**
+     * alternative{ mixed{ text, winmail.dat }, html }
+     */
+    private static MimeMultipart plainWithTnefOrHtmlAlternatives() throws MessagingException, IOException {
+        return MimeMessageBuilder.multipartBuilder()
+            .subType("alternative")
+            .addBody(MimeMessageBuilder.bodyPartBuilder().data(MimeMessageBuilder.multipartBuilder()
+                .subType("mixed")
+                .addBody(textPart("Plain"))
+                .addBody(tnefPart())
+                .build()))
+            .addBody(MimeMessageBuilder.bodyPartBuilder().data("<p>Html</p>").type("text/html; charset=UTF-8"))
+            .build();
+    }
+
+    /**
+     * mixed{ alternative{ mixed{ text }, html }, extracted files... }
+     */
+    private static void assertTnefMovedOutOfPlainWithTnefOrHtmlAlternatives(MimeMultipart root) throws Exception {
+        assertThat(root.getCount()).isEqualTo(7);
+        assertThat(root.getBodyPart(0).isMimeType("multipart/alternative")).isTrue();
+        MimeMultipart alternative = (MimeMultipart) root.getBodyPart(0).getContent();
+        assertThat(alternative.getCount()).isEqualTo(2);
+        MimeMultipart plainBranch = (MimeMultipart) alternative.getBodyPart(0).getContent();
+        assertThat(plainBranch.getCount()).isEqualTo(1);
+        assertThat(plainBranch.getBodyPart(0).getContent()).isEqualTo("Plain");
+        assertThat(alternative.getBodyPart(1).isMimeType("text/html")).isTrue();
+        List<String> rootAttachments = new ArrayList<>();
+        for (int i = 1; i < root.getCount(); i++) {
+            assertThat(root.getBodyPart(i).getDisposition()).isEqualTo(Part.ATTACHMENT);
+            rootAttachments.add(root.getBodyPart(i).getFileName());
+        }
+        assertThat(rootAttachments)
+            .containsExactly("message.rtf", "quick.doc", "quick.html", "quick.pdf", "quick.txt", "quick.xml");
+    }
+
     private static MimeMessageBuilder.MultipartBuilder textAndHtmlAlternatives() throws MessagingException, IOException {
         return MimeMessageBuilder.multipartBuilder()
             .subType("alternative")
@@ -1808,6 +1949,44 @@ class UnwrapTnefTest {
         assertThat(logs.list)
             .extracting(ILoggingEvent::getLevel)
             .doesNotContain(Level.WARN, Level.ERROR);
+    }
+
+    /**
+     * Single part TNEF message, quoted-printable encoded (every byte but printable ones escaped, as binary content
+     * requires: jakarta.mail would encode CR and LF bytes as line breaks).
+     */
+    private static Mail keptQuotedPrintableSinglePartTnefMail() throws Exception {
+        StringBuilder raw = new StringBuilder("MIME-Version: 1.0\r\n"
+            + "Subject: quoted printable\r\n"
+            + "Content-Type: application/ms-tnef\r\n"
+            + "Content-Disposition: attachment; filename=\"winmail.dat\"\r\n"
+            + "Content-Transfer-Encoding: quoted-printable\r\n\r\n");
+        int lineLength = 0;
+        for (byte value : tnefBytes) {
+            int unsigned = value & 0xFF;
+            String token = unsigned > ' ' && unsigned < 127 && unsigned != '=' ? String.valueOf((char) unsigned) : String.format("=%02X", unsigned);
+            if (lineLength + token.length() > 75) {
+                raw.append("=\r\n");
+                lineLength = 0;
+            }
+            raw.append(token);
+            lineLength += token.length();
+        }
+        raw.append("\r\n");
+        return mailOf(new MimeMessage(SESSION, new ByteArrayInputStream(raw.toString().getBytes(StandardCharsets.US_ASCII))));
+    }
+
+    /**
+     * Size of the mail once unwrapped by a mailet keeping the original TNEF part, with the given maximum output size.
+     */
+    private static long unwrappedSize(Mail mail, String maxOutputSize) throws Exception {
+        UnwrapTnef referenceMailet = new UnwrapTnef();
+        referenceMailet.init(FakeMailetConfig.builder()
+            .setProperty("keepOriginal", "true")
+            .setProperty("maxOutputSize", maxOutputSize)
+            .build());
+        referenceMailet.service(mail);
+        return asBytes(mail.getMessage()).length;
     }
 
     /**
