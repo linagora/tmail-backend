@@ -363,6 +363,64 @@ Return codes:
 - `400` invalid domain, team mailbox name, or request body
 - `404` the domain was not found, the team mailbox cannot be found, or the folder does not exist
 
+=== Getting the mail reception status of a Team Mailbox
+
+....
+curl -XGET http://ip:port/domains/domain.tld/team-mailboxes/marketing/mail-reception
+curl -XGET http://ip:port/domains/domain.tld/team-mailboxes/marketing/remote-mail-reception
+....
+
+Returns whether the `marketing@domain.tld` team mailbox receives mails:
+
+- `mail-reception`: from any sender.
+- `remote-mail-reception`: from remote senders, meaning senders not authenticated on the SMTP server.
+
+Mail reception is enabled by default: only disabling it is recorded, as negative `Post` entries in the ACL of the
+team mailbox `INBOX`:
+
+- `-anyone p` disables mail reception. `TmailLocalDelivery` sends the refused mails to the `local-address-error`
+  processor, which bounces them.
+- `-$remote@domain.tld p` disables remote mail reception. The SMTP server (`TMailValidRcptHandler`) rejects such
+  recipients with a `550` upon `RCPT TO` when the session is not authenticated. It rejects them as well when mail
+  reception is disabled.
+
+Note that `-anyone p` removes the `Post` right of the members on the team mailbox `INBOX` (JMAP `maySubmit`). The
+children of `INBOX` do not inherit these entries.
+
+Response body:
+
+....
+{
+  "enabled": true
+}
+....
+
+Return codes:
+
+- `200` the mail reception status was retrieved successfully
+- `400` invalid domain or team mailbox name
+- `404` the team mailbox cannot be found
+
+=== Setting the mail reception status of a Team Mailbox
+
+....
+curl -XPUT http://ip:port/domains/domain.tld/team-mailboxes/marketing/mail-reception \
+  -H "Content-Type: application/json" \
+  -d '{"enabled": false}'
+curl -XPUT http://ip:port/domains/domain.tld/team-mailboxes/marketing/remote-mail-reception \
+  -H "Content-Type: application/json" \
+  -d '{"enabled": false}'
+....
+
+Enables or disables the reception of mails (from any sender, or from remote senders) by the `marketing@domain.tld`
+team mailbox. See above for the semantic. Both settings are independent.
+
+Return codes:
+
+- `204` the mail reception status was updated successfully
+- `400` invalid domain, team mailbox name, or request body
+- `404` the team mailbox, or its `INBOX`, cannot be found
+
 === Repositioning system rights on all Team Mailbox folders
 
 ....

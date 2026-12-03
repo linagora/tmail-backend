@@ -22,6 +22,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import jakarta.inject.Inject;
@@ -51,10 +53,12 @@ import org.apache.james.webadmin.utils.JsonExtractor;
 import org.apache.james.webadmin.utils.JsonTransformer;
 import org.apache.james.webadmin.utils.Responses;
 import org.eclipse.jetty.http.HttpStatus;
+import org.reactivestreams.Publisher;
 
 import com.google.common.base.Preconditions;
 import com.google.common.base.Throwables;
 import com.linagora.tmail.team.TeamMailbox;
+import com.linagora.tmail.team.TeamMailboxMailReception;
 import com.linagora.tmail.team.TeamMailboxMember;
 import com.linagora.tmail.team.TeamMailboxName;
 import com.linagora.tmail.team.TeamMailboxNameConflictException;
@@ -90,6 +94,8 @@ public class TeamMailboxManagementRoutes implements Routes {
     }
 
     public record SubAddressingResponse(boolean enabled) {}
+
+    public record MailReceptionResponse(boolean enabled) {}
 
     static class SubAddressingDTO {
         private Boolean enabled;
@@ -134,22 +140,27 @@ public class TeamMailboxManagementRoutes implements Routes {
     public static final String MAILBOX_BASE_PATH = BASE_PATH + Constants.SEPARATOR + TEAM_MAILBOX_NAME_PARAM + Constants.SEPARATOR + "mailboxes";
     public static final String EXTRA_SENDERS_BASE_PATH = BASE_PATH + Constants.SEPARATOR + TEAM_MAILBOX_NAME_PARAM + "/extraSenders";
     public static final String EXTRA_SENDER_USER_PATH = EXTRA_SENDERS_BASE_PATH + Constants.SEPARATOR + EXTRA_SENDER_USERNAME_PARAM;
+    public static final String MAIL_RECEPTION_PATH = BASE_PATH + Constants.SEPARATOR + TEAM_MAILBOX_NAME_PARAM + "/mail-reception";
+    public static final String REMOTE_MAIL_RECEPTION_PATH = BASE_PATH + Constants.SEPARATOR + TEAM_MAILBOX_NAME_PARAM + "/remote-mail-reception";
 
     private static final JsonExtractor<SubAddressingDTO> SUB_ADDRESSING_JSON_EXTRACTOR = new JsonExtractor<>(SubAddressingDTO.class);
 
     private final TeamMailboxRepository teamMailboxRepository;
     private final DomainList domainList;
     private final MailboxManager mailboxManager;
+    private final TeamMailboxMailReception teamMailboxMailReception;
     private final JsonTransformer jsonTransformer;
 
     @Inject
     public TeamMailboxManagementRoutes(TeamMailboxRepository teamMailboxRepository,
                                        DomainList domainList,
                                        MailboxManager mailboxManager,
+                                       TeamMailboxMailReception teamMailboxMailReception,
                                        JsonTransformer jsonTransformer) {
         this.teamMailboxRepository = teamMailboxRepository;
         this.domainList = domainList;
         this.mailboxManager = mailboxManager;
+        this.teamMailboxMailReception = teamMailboxMailReception;
         this.jsonTransformer = jsonTransformer;
     }
 
@@ -181,6 +192,11 @@ public class TeamMailboxManagementRoutes implements Routes {
         service.get(MEMBER_BASE_PATH, getMembers(), jsonTransformer);
         service.delete(MEMBER_BASE_PATH + Constants.SEPARATOR + MEMBER_USERNAME_PARAM, deleteMember(), jsonTransformer);
         service.put(MEMBER_BASE_PATH + Constants.SEPARATOR + MEMBER_USERNAME_PARAM, addMember(), jsonTransformer);
+
+        service.get(MAIL_RECEPTION_PATH, getMailReception(teamMailboxMailReception::isMailReceptionEnabled), jsonTransformer);
+        service.put(MAIL_RECEPTION_PATH, setMailReception(teamMailboxMailReception::setMailReceptionEnabled), jsonTransformer);
+        service.get(REMOTE_MAIL_RECEPTION_PATH, getMailReception(teamMailboxMailReception::isRemoteMailReceptionEnabled), jsonTransformer);
+        service.put(REMOTE_MAIL_RECEPTION_PATH, setMailReception(teamMailboxMailReception::setRemoteMailReceptionEnabled), jsonTransformer);
 
         service.get(EXTRA_SENDERS_BASE_PATH, getExtraSenders(), jsonTransformer);
         service.put(EXTRA_SENDER_USER_PATH, addExtraSender(), jsonTransformer);
@@ -683,31 +699,13 @@ public class TeamMailboxManagementRoutes implements Routes {
                 throw teamMailboxNotFoundException(teamMailbox, new TeamMailboxNotFoundException(teamMailbox));
             }
 
-            SubAddressingDTO dto;
-            try {
-                dto = SUB_ADDRESSING_JSON_EXTRACTOR.parse(request.body());
-            } catch (JsonExtractException e) {
-                throw ErrorResponder.builder()
-                    .statusCode(HttpStatus.BAD_REQUEST_400)
-                    .type(ErrorResponder.ErrorType.INVALID_ARGUMENT)
-                    .message("Invalid JSON body: " + e.getMessage())
-                    .cause(e)
-                    .haltError();
-            }
-
-            if (dto.getEnabled() == null) {
-                throw ErrorResponder.builder()
-                    .statusCode(HttpStatus.BAD_REQUEST_400)
-                    .type(ErrorResponder.ErrorType.INVALID_ARGUMENT)
-                    .message("'enabled' field is mandatory")
-                    .haltError();
-            }
+            boolean enabled = extractEnabled(request);
 
             String folderName = request.params(FOLDER_NAME_PARAM);
             MailboxSession session = mailboxManager.createSystemSession(teamMailbox.owner());
             try {
                 mailboxManager.getMailbox(teamMailbox.mailboxPath(folderName), session);
-                if (dto.getEnabled()) {
+                if (enabled) {
                     mailboxManager.applyRightsCommand(
                         teamMailbox.mailboxPath(folderName),
                         MailboxACL.command().key(MailboxACL.ANYONE_KEY).rights(MailboxACL.Right.Post).asAddition(),
@@ -726,6 +724,66 @@ public class TeamMailboxManagementRoutes implements Routes {
                     .cause(e)
                     .haltError();
             }
+            return Responses.returnNoContent(response);
+        };
+    }
+
+    private boolean extractEnabled(Request request) {
+        SubAddressingDTO dto;
+        try {
+            dto = SUB_ADDRESSING_JSON_EXTRACTOR.parse(request.body());
+        } catch (JsonExtractException e) {
+            throw ErrorResponder.builder()
+                .statusCode(HttpStatus.BAD_REQUEST_400)
+                .type(ErrorResponder.ErrorType.INVALID_ARGUMENT)
+                .message("Invalid JSON body: " + e.getMessage())
+                .cause(e)
+                .haltError();
+        }
+
+        if (dto.getEnabled() == null) {
+            throw ErrorResponder.builder()
+                .statusCode(HttpStatus.BAD_REQUEST_400)
+                .type(ErrorResponder.ErrorType.INVALID_ARGUMENT)
+                .message("'enabled' field is mandatory")
+                .haltError();
+        }
+        return dto.getEnabled();
+    }
+
+    private TeamMailbox extractExistingTeamMailbox(Request request) {
+        TeamMailbox teamMailbox = new TeamMailbox(extractDomain(request), extractName(request));
+
+        boolean exists = Mono.from(teamMailboxRepository.exists(teamMailbox)).map(Boolean.TRUE::equals).block();
+        if (!exists) {
+            throw teamMailboxNotFoundException(teamMailbox, new TeamMailboxNotFoundException(teamMailbox));
+        }
+        return teamMailbox;
+    }
+
+    public Route getMailReception(Function<TeamMailbox, Publisher<Boolean>> isEnabled) {
+        return (request, response) -> {
+            TeamMailbox teamMailbox = extractExistingTeamMailbox(request);
+
+            return Mono.from(isEnabled.apply(teamMailbox))
+                .map(MailReceptionResponse::new)
+                .block();
+        };
+    }
+
+    public Route setMailReception(BiFunction<TeamMailbox, Boolean, Publisher<Void>> setEnabled) {
+        return (request, response) -> {
+            TeamMailbox teamMailbox = extractExistingTeamMailbox(request);
+            boolean enabled = extractEnabled(request);
+
+            Mono.from(setEnabled.apply(teamMailbox, enabled))
+                .onErrorMap(MailboxNotFoundException.class, e -> ErrorResponder.builder()
+                    .statusCode(HttpStatus.NOT_FOUND_404)
+                    .type(ErrorResponder.ErrorType.NOT_FOUND)
+                    .message("The INBOX of the requested team mailbox does not exist")
+                    .cause(e)
+                    .haltError())
+                .block();
             return Responses.returnNoContent(response);
         };
     }

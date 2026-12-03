@@ -78,6 +78,12 @@
             </mailet>
         </processor>
 
+        <processor state="local-address-error" enableJmx="false">
+            <mailet match="All" class="DSNBounce">
+                <passThrough>false</passThrough>
+            </mailet>
+        </processor>
+
         <processor state="error" enableJmx="false">
             <mailet match="All" class="org.apache.james.transport.mailets.ToRepository">
                 <repositoryPath>cassandra://var/mail/error</repositoryPath>

@@ -31,7 +31,7 @@ import org.apache.james.mailbox.events.MailboxEvents.{MailboxACLUpdated, Mailbox
 import org.apache.james.mailbox.inmemory.InMemoryMailboxManager
 import org.apache.james.mailbox.inmemory.manager.InMemoryIntegrationResources
 import org.apache.james.mailbox.model.MailboxACL.{EntryKey, Right}
-import org.apache.james.mailbox.model.{MailboxACL, MailboxPath}
+import org.apache.james.mailbox.model.{MailboxACL, MailboxConstants, MailboxPath}
 import org.apache.james.mailbox.store.StoreSubscriptionManager
 import org.assertj.core.api.Assertions.{assertThat, assertThatCode}
 import org.junit.jupiter.api.{BeforeEach, Test}
@@ -212,6 +212,52 @@ class TeamMailboxSubscriptionListenerTest {
     // so we just verify the handler doesn't blow up and the grant subscription still stands
     assertThat(SFlux(subscriptionManager.subscriptionsReactive(extraSession)).collectSeq().block().asJava)
       .contains(MARKETING.mailboxPath("custom"))
+  }
+
+  private def inboxChild(teamMailbox: TeamMailbox): MailboxPath =
+    teamMailbox.mailboxPath(s"INBOX${MailboxConstants.FOLDER_DELIMITER}Archive")
+
+  @Test
+  def newInboxChildShouldNotInheritTheMailReceptionEntries(): Unit = {
+    SMono.fromPublisher(teamMailboxRepository.createTeamMailbox(MARKETING)).block()
+    SMono.fromPublisher(teamMailboxRepository.addMember(MARKETING, TeamMailboxMember.asMember(BOB))).block()
+    val mailReception = new TeamMailboxMailReception(mailboxManager)
+    SMono(mailReception.setMailReceptionEnabled(MARKETING, false)).block()
+    SMono(mailReception.setRemoteMailReceptionEnabled(MARKETING, false)).block()
+    val ownerSession = mailboxManager.createSystemSession(MARKETING.owner)
+
+    mailboxManager.createMailbox(inboxChild(MARKETING), ownerSession)
+
+    assertThat(mailboxManager.listRights(inboxChild(MARKETING), ownerSession).getEntries.keySet())
+      .noneMatch(key => key.isNegative)
+  }
+
+  @Test
+  def newInboxChildShouldInheritTheMemberRightsWhenMailReceptionIsDisabled(): Unit = {
+    SMono.fromPublisher(teamMailboxRepository.createTeamMailbox(MARKETING)).block()
+    SMono.fromPublisher(teamMailboxRepository.addMember(MARKETING, TeamMailboxMember.asMember(BOB))).block()
+    val mailReception = new TeamMailboxMailReception(mailboxManager)
+    SMono(mailReception.setMailReceptionEnabled(MARKETING, false)).block()
+    val ownerSession = mailboxManager.createSystemSession(MARKETING.owner)
+
+    mailboxManager.createMailbox(inboxChild(MARKETING), ownerSession)
+
+    assertThat(mailboxManager.myRights(inboxChild(MARKETING), mailboxManager.createSystemSession(BOB)).contains(Right.Post))
+      .isTrue
+  }
+
+  @Test
+  def disablingMailReceptionShouldKeepTheEntriesOnInbox(): Unit = {
+    SMono.fromPublisher(teamMailboxRepository.createTeamMailbox(MARKETING)).block()
+    val mailReception = new TeamMailboxMailReception(mailboxManager)
+    SMono(mailReception.setMailReceptionEnabled(MARKETING, false)).block()
+    SMono(mailReception.setRemoteMailReceptionEnabled(MARKETING, false)).block()
+    val ownerSession = mailboxManager.createSystemSession(MARKETING.owner)
+
+    mailboxManager.createMailbox(inboxChild(MARKETING), ownerSession)
+
+    assertThat(SMono(mailReception.isMailReceptionEnabled(MARKETING)).block()).isFalse
+    assertThat(SMono(mailReception.isRemoteMailReceptionEnabled(MARKETING)).block()).isFalse
   }
 
   @Test
