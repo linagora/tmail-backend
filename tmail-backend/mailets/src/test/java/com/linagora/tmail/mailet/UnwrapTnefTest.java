@@ -32,6 +32,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Properties;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import jakarta.mail.BodyPart;
 import jakarta.mail.MessagingException;
@@ -52,6 +53,7 @@ import org.apache.poi.hmef.HMEFMessage;
 import org.apache.poi.hmef.attribute.MAPIAttribute;
 import org.apache.poi.hmef.attribute.MAPIRtfAttribute;
 import org.apache.poi.hmef.attribute.TNEFAttribute;
+import org.apache.poi.util.RecordFormatException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -87,6 +89,8 @@ class UnwrapTnefTest {
     private ListAppender<ILoggingEvent> logs;
     private int originalCompressedRtfLimit;
     private int originalMapiRtfLimit;
+    private int originalMapiAttributeLimit;
+    private int originalTnefAttributeLimit;
 
     @BeforeAll
     static void loadFixture() throws IOException {
@@ -101,9 +105,11 @@ class UnwrapTnefTest {
 
     @BeforeEach
     void setUp() throws MessagingException {
-        // UnwrapTnef lowers these JVM-wide limits, never raising them back: restore them after each test
+        // UnwrapTnef adjusts these JVM-wide limits, never restoring them: restore them after each test
         originalCompressedRtfLimit = CompressedRTF.getMaxRecordLength();
         originalMapiRtfLimit = MAPIRtfAttribute.getMaxRecordLength();
+        originalMapiAttributeLimit = MAPIAttribute.getMaxRecordLength();
+        originalTnefAttributeLimit = TNEFAttribute.getMaxRecordLength();
         mailet = new UnwrapTnef();
         mailet.init(FakeMailetConfig.builder().build());
 
@@ -121,6 +127,8 @@ class UnwrapTnefTest {
         logger.setLevel(originalLogLevel);
         CompressedRTF.setMaxRecordLength(originalCompressedRtfLimit);
         MAPIRtfAttribute.setMaxRecordLength(originalMapiRtfLimit);
+        MAPIAttribute.setMaxRecordLength(originalMapiAttributeLimit);
+        TNEFAttribute.setMaxRecordLength(originalTnefAttributeLimit);
     }
 
     @Test
@@ -427,6 +435,36 @@ class UnwrapTnefTest {
         mailet.service(mail);
 
         assertThat(asBytes(mail.getMessage())).isEqualTo(before);
+        assertThat(logs.list)
+            .filteredOn(event -> event.getLevel() == Level.WARN)
+            .extracting(ILoggingEvent::getFormattedMessage)
+            .contains("Failed to unwrap TNEF attachment(s) of mail mail, leaving it untouched");
+    }
+
+    @Test
+    void tnefDeclaringAnAttributeOverPoiLimitsShouldBeLeftUntouchedWithAWarning() throws Exception {
+        // Refused by the POI TNEF attribute limit: a corrupted TNEF part, unlike a too big compressed RTF property
+        byte[] corrupted = ByteBuffer.allocate(15).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(0x223E9F78) // TNEF signature
+            .putShort((short) 0x0001) // key
+            .put((byte) 0x01) // message level
+            .putShort((short) 0x9003) // attMsgProps
+            .putShort((short) 0x0006) // byte type
+            .putInt(Integer.MAX_VALUE) // length
+            .array();
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setMultipartWithBodyParts(
+                textPart("Hello"),
+                winmailDatPart().data(corrupted)));
+        byte[] before = asBytes(mail.getMessage());
+
+        mailet.service(mail);
+
+        assertThat(asBytes(mail.getMessage())).isEqualTo(before);
+        assertThat(logs.list)
+            .filteredOn(event -> event.getLevel() == Level.WARN)
+            .extracting(ILoggingEvent::getFormattedMessage)
+            .contains("Failed to unwrap TNEF attachment(s) of mail mail, leaving it untouched");
     }
 
     @Test
@@ -660,7 +698,7 @@ class UnwrapTnefTest {
     @Test
     void initShouldLowerCompressedRtfLimitsByDefault() {
         // setUp initialized the mailet with its default maxRtfSize
-        int expected = 5 * 1024 * 1024;
+        int expected = 16 * 1024 * 1024;
         assertThat(MAPIRtfAttribute.getMaxRecordLength()).isEqualTo(expected);
         assertThat(CompressedRTF.getMaxRecordLength()).isEqualTo(expected);
     }
@@ -680,11 +718,53 @@ class UnwrapTnefTest {
 
         mailet.service(mail);
 
-        // POI refuses to decompress the RTF property
+        // POI refuses to decompress the RTF property: not a corrupted TNEF part, no warning
         assertThat(asBytes(mail.getMessage())).isEqualTo(before);
-        assertThat(logs.list)
-            .extracting(ILoggingEvent::getFormattedMessage)
-            .contains("Failed to unwrap TNEF attachment(s) of mail mail, leaving it untouched");
+        assertCompressedRtfRefusalLoggedWithoutWarning();
+    }
+
+    @Test
+    void rtfBodyOfSeveralMegabytesShouldBeExtractedByDefault() throws Exception {
+        // RTF stores inline pictures hex encoded: a 3 MB picture yields a 6 MB rich text body
+        byte[] rtf = new byte[6 * 1024 * 1024];
+        java.util.Arrays.fill(rtf, (byte) 'a');
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setMultipartWithBodyParts(
+                textPart("Hello"),
+                tnefPart(new TnefBuilder()
+                    .rtfBody(TnefBuilder.CompressedRtf.uncompressed(rtf)))));
+
+        mailet.service(mail);
+
+        assertThat(attachments(reparse(mail.getMessage())))
+            .singleElement()
+            .satisfies(part -> assertThat(part.filename()).isEqualTo("message.rtf"))
+            .satisfies(part -> assertThat(part.content()).hasSize(rtf.length));
+    }
+
+    @Test
+    void poiShouldBoundLzfuOutputToTheDeclaredSize() {
+        // Pins Apache POI 6 behaviour: back-references expanding far beyond the declared size are refused
+        TnefBuilder.CompressedRtf rtf = TnefBuilder.CompressedRtf.expandingLzfu(16);
+
+        assertThatThrownBy(() -> new CompressedRTF().decompress(new ByteArrayInputStream(rtf.bytes())))
+            .isInstanceOf(RecordFormatException.class);
+    }
+
+    @Test
+    void lzfuExpandingBeyondItsDeclaredSizeShouldBeLeftUntouched() throws Exception {
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setMultipartWithBodyParts(
+                textPart("Hello"),
+                tnefPart(new TnefBuilder()
+                    .rtfBody(TnefBuilder.CompressedRtf.expandingLzfu(16))
+                    .attachment(new TnefFile("small.txt", "small".getBytes(StandardCharsets.US_ASCII))))));
+        byte[] before = asBytes(mail.getMessage());
+
+        mailet.service(mail);
+
+        assertThat(asBytes(mail.getMessage())).isEqualTo(before);
+        assertCompressedRtfRefusalLoggedWithoutWarning();
     }
 
     @Test
@@ -700,18 +780,55 @@ class UnwrapTnefTest {
         mailet.service(mail);
 
         assertThat(asBytes(mail.getMessage())).isEqualTo(before);
+        assertCompressedRtfRefusalLoggedWithoutWarning();
+    }
+
+    @Test
+    void mailWhoseNonTnefContentExceedsMaxOutputSizeShouldBeLeftUntouchedWithoutCopyNorParsing() throws Exception {
+        AtomicInteger copies = new AtomicInteger();
+        UnwrapTnef countingMailet = new UnwrapTnef() {
+            @Override
+            MimeMessage copyOf(MimeMessage original) throws MessagingException {
+                copies.incrementAndGet();
+                return super.copyOf(original);
+            }
+        };
+        countingMailet.init(FakeMailetConfig.builder()
+            .setProperty("maxOutputSize", "20K")
+            .build());
+        // Parsing this TNEF part would fail and log a warning
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setMultipartWithBodyParts(
+                textPart("x".repeat(50_000)),
+                MimeMessageBuilder.bodyPartBuilder()
+                    .data("this is not a TNEF stream".getBytes(StandardCharsets.US_ASCII))
+                    .type("application/ms-tnef")
+                    .filename("winmail.dat")
+                    .disposition("attachment")));
+        byte[] before = asBytes(mail.getMessage());
+
+        countingMailet.service(mail);
+
+        assertThat(copies).hasValue(0);
+        assertThat(asBytes(mail.getMessage())).isEqualTo(before);
+        assertThat(logs.list)
+            .extracting(ILoggingEvent::getFormattedMessage)
+            .anyMatch(message -> message.startsWith("Unwrapping TNEF attachment(s) of mail mail would generate a message of at least"));
+        assertThat(logs.list)
+            .extracting(ILoggingEvent::getLevel)
+            .doesNotContain(Level.WARN, Level.ERROR);
     }
 
     @Test
     void compressedRtfPropertiesDeclaringMoreThanMaxRtfSizeInTotalShouldBeLeftUntouchedWithoutParsing() throws Exception {
         // Each property is within the POI per property limit, not their total
-        int threeMegabytes = 3 * 1024 * 1024;
+        int nineMegabytes = 9 * 1024 * 1024;
         Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
             .setMultipartWithBodyParts(
                 textPart("Hello"),
                 tnefPart(new TnefBuilder()
-                    .rtfBody(TnefBuilder.CompressedRtf.lzfu(threeMegabytes))
-                    .rtfBody(TnefBuilder.CompressedRtf.lzfu(threeMegabytes))
+                    .rtfBody(TnefBuilder.CompressedRtf.lzfu(nineMegabytes))
+                    .rtfBody(TnefBuilder.CompressedRtf.lzfu(nineMegabytes))
                     .attachment(new TnefFile("small.txt", "small".getBytes(StandardCharsets.US_ASCII))))));
         byte[] before = asBytes(mail.getMessage());
 
@@ -720,7 +837,7 @@ class UnwrapTnefTest {
         assertThat(asBytes(mail.getMessage())).isEqualTo(before);
         assertThat(logs.list)
             .extracting(ILoggingEvent::getFormattedMessage)
-            .contains("TNEF part of mail mail declares 6291456 bytes of compressed RTF (more than 5242880), leaving it untouched");
+            .contains("TNEF part of mail mail declares 18874368 bytes of compressed RTF (more than 16777216), leaving it untouched");
         assertThat(logs.list)
             .extracting(ILoggingEvent::getLevel)
             .doesNotContain(Level.WARN, Level.ERROR);
@@ -1539,31 +1656,58 @@ class UnwrapTnefTest {
             static CompressedRtf lzfu(int declaredSize) {
                 return new CompressedRtf(COMPRESSED_RTF_SIGNATURE, declaredSize, new byte[16]);
             }
+
+            static CompressedRtf uncompressed(byte[] rtf) {
+                return new CompressedRtf(UNCOMPRESSED_RTF_SIGNATURE, rtf.length, rtf);
+            }
+
+            /**
+             * LZFu content made of back-references (17 bytes each) to the preloaded dictionary: 360 KB expanding to
+             * more than 5 MB.
+             */
+            static CompressedRtf expandingLzfu(int declaredSize) {
+                ByteArrayOutputStream content = new ByteArrayOutputStream();
+                for (int group = 0; group < 40_000; group++) {
+                    content.write(0xFF); // the 8 following tokens are references
+                    for (int reference = 0; reference < 8; reference++) {
+                        content.write(0x00); // offset 0 (12 bits), then length 15 + 2 (4 bits)
+                        content.write(0x0F);
+                    }
+                }
+                return new CompressedRtf(COMPRESSED_RTF_SIGNATURE, declaredSize, content.toByteArray());
+            }
+
+            /**
+             * Compressed RTF header, then content.
+             */
+            byte[] bytes() {
+                return ByteBuffer.allocate(16 + content.length).order(ByteOrder.LITTLE_ENDIAN)
+                    .putInt(content.length + 12) // size of what follows this field
+                    .putInt(declaredSize)
+                    .putInt(signature)
+                    .putInt(0) // CRC, not checked by POI
+                    .put(content)
+                    .array();
+            }
         }
 
         private final ByteArrayOutputStream messageAttributes = new ByteArrayOutputStream();
         private final ByteArrayOutputStream attachmentAttributes = new ByteArrayOutputStream();
 
         TnefBuilder bigUncompressedRtfBody() {
-            return rtfBody(new CompressedRtf(UNCOMPRESSED_RTF_SIGNATURE, BIG_RTF.length, BIG_RTF));
+            return rtfBody(CompressedRtf.uncompressed(BIG_RTF));
         }
 
         TnefBuilder rtfBody(CompressedRtf rtf) {
-            byte[] content = rtf.content();
-            int valueLength = 16 + content.length;
-            int padding = (4 - valueLength % 4) % 4;
-            byte[] mapiProperties = ByteBuffer.allocate(16 + valueLength + padding).order(ByteOrder.LITTLE_ENDIAN)
+            byte[] value = rtf.bytes();
+            int padding = (4 - value.length % 4) % 4;
+            byte[] mapiProperties = ByteBuffer.allocate(16 + value.length + padding).order(ByteOrder.LITTLE_ENDIAN)
                 .putInt(1) // property count
                 .putShort(MAPI_TYPE_BINARY)
                 .putShort(MAPI_ID_RTF_COMPRESSED)
                 .putInt(1) // value count
-                .putInt(valueLength)
-                // Compressed RTF header, then content
-                .putInt(content.length + 12) // size of what follows this field
-                .putInt(rtf.declaredSize())
-                .putInt(rtf.signature())
-                .putInt(0) // CRC, unused for uncompressed content
-                .put(content)
+                .putInt(value.length)
+                .put(value)
                 .array(); // trailing padding bytes are already zeroed
 
             writeAttribute(messageAttributes, MAPI_PROPERTIES, mapiProperties);
@@ -1653,6 +1797,17 @@ class UnwrapTnefTest {
             .name("mail")
             .mimeMessage(new MimeMessage(SESSION, new ByteArrayInputStream(raw.toString().getBytes(StandardCharsets.US_ASCII))))
             .build();
+    }
+
+    private void assertCompressedRtfRefusalLoggedWithoutWarning() {
+        assertThat(logs.list)
+            .filteredOn(event -> event.getFormattedMessage().startsWith("TNEF part of mail mail has a compressed RTF property refused by the Apache POI limits"))
+            .singleElement()
+            .satisfies(event -> assertThat(event.getLevel()).isEqualTo(Level.INFO))
+            .satisfies(event -> assertThat(event.getThrowableProxy()).isNull());
+        assertThat(logs.list)
+            .extracting(ILoggingEvent::getLevel)
+            .doesNotContain(Level.WARN, Level.ERROR);
     }
 
     /**

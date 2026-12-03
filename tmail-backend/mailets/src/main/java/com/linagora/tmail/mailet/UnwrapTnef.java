@@ -26,6 +26,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -58,6 +59,7 @@ import org.apache.poi.hmef.HMEFMessage;
 import org.apache.poi.hmef.attribute.MAPIAttribute;
 import org.apache.poi.hmef.attribute.MAPIRtfAttribute;
 import org.apache.poi.hmef.attribute.TNEFAttribute;
+import org.apache.poi.util.RecordFormatException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -65,6 +67,7 @@ import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Strings;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
 
 /**
  * UnwrapTnef replaces TNEF attachments (<code>winmail.dat</code>, <code>application/ms-tnef</code>) sent by
@@ -113,12 +116,15 @@ import com.google.common.collect.ImmutableMap;
  * no data section), the other files are extracted and the original TNEF part is kept as well, regardless of
  * <code>keepOriginal</code>, so that no data is lost. A warning is logged.</p>
  *
- * <p>Memory: Apache POI decompresses every compressed RTF property (LZFu, up to 8 times the compressed size) as soon
- * as a TNEF part is parsed, whether <code>includeRtfBody</code> is set or not. Before parsing, the TNEF bytes are
- * scanned for compressed RTF headers and the part is skipped when their declared sizes add up to more than
- * <code>maxRtfSize</code>. While planning, the size of the resulting message is estimated (extracted files base64
- * encoded, plus the rest of the message) and processing stops, before parsing any further TNEF part, as soon as it
- * exceeds <code>maxOutputSize</code>. Processing a mail thus holds, at most and roughly: the message and its copy,
+ * <p>Memory: Apache POI decompresses every compressed RTF property (LZFu output being capped by POI at its declared
+ * size + 7 bytes) as soon as a TNEF part is parsed, whether <code>includeRtfBody</code> is set or not, without bounding
+ * their number. Before parsing, the TNEF bytes are scanned for compressed RTF headers and the part is skipped when
+ * their declared sizes add up to more than <code>maxRtfSize</code>. Headers found in embedded files (attached Outlook
+ * messages, forwarded <code>winmail.dat</code>...) are conservatively counted too. While planning, the size of the
+ * resulting message is estimated (extracted files base64 encoded, plus the rest of the message): mails whose content
+ * other than TNEF parts already exceeds <code>maxOutputSize</code> are neither copied nor parsed, and processing stops,
+ * before parsing any further TNEF part, as soon as the estimate exceeds it. Processing a mail thus holds, at most and
+ * roughly: the message and its copy,
  * one TNEF part (<code>maxTnefSize</code>) and its parsed content, three times <code>maxRtfSize</code> (POI keeps
  * the decompressed RTF twice, and its compressed form) and the extracted files (bounded by
  * <code>maxOutputSize</code>), per concurrently processed mail.</p>
@@ -130,8 +136,8 @@ import com.google.common.collect.ImmutableMap;
  *     inline images easily exceeds it) to at least <code>maxTnefSize</code>. They are never lowered: the highest
  *     <code>maxTnefSize</code> of all instances applies.</li>
  *     <li>lowers the compressed RTF limits (50 MB by default) to at most <code>maxRtfSize</code>. They are never
- *     raised: the smallest <code>maxRtfSize</code> of all instances applies, and a compressed RTF property larger
- *     than it makes the TNEF part unparseable.</li>
+ *     raised: the smallest <code>maxRtfSize</code> of all instances applies. POI refuses a compressed RTF property
+ *     declaring more than it: the TNEF part is then left untouched (logged at INFO level).</li>
  * </ul>
  *
  * <p>Configuration parameters:</p>
@@ -145,8 +151,10 @@ import com.google.common.collect.ImmutableMap;
  *     fits the default <code>maxOutputSize</code>. Units: B, K, M, G.</li>
  *     <li><b>maxAttachments</b> (optional, default <code>100</code>): TNEF parts containing more files than this
  *     value are left untouched.</li>
- *     <li><b>maxRtfSize</b> (optional, default <code>5M</code>): TNEF parts whose compressed RTF properties declare
- *     more decompressed bytes than this value, in total, are left untouched. Units: B, K, M, G.</li>
+ *     <li><b>maxRtfSize</b> (optional, default <code>16M</code>): TNEF parts whose compressed RTF properties declare
+ *     more decompressed bytes than this value, in total, are left untouched. RTF stores pictures hex encoded, doubling
+ *     their size: a rich text body with a few megabytes of inline pictures takes about twice as much. Units: B, K, M,
+ *     G.</li>
  *     <li><b>maxOutputSize</b> (optional, default <code>20M</code>): mails which would be larger than this value
  *     once unwrapped are left untouched. Units: B, K, M, G.</li>
  * </ul>
@@ -159,7 +167,7 @@ import com.google.common.collect.ImmutableMap;
  *   &lt;keepOriginal&gt;false&lt;/keepOriginal&gt;
  *   &lt;maxTnefSize&gt;14M&lt;/maxTnefSize&gt;
  *   &lt;maxAttachments&gt;100&lt;/maxAttachments&gt;
- *   &lt;maxRtfSize&gt;5M&lt;/maxRtfSize&gt;
+ *   &lt;maxRtfSize&gt;16M&lt;/maxRtfSize&gt;
  *   &lt;maxOutputSize&gt;20M&lt;/maxOutputSize&gt;
  * &lt;/mailet&gt;
  * &lt;mailet match="All" class="com.linagora.tmail.mailets.TmailLocalDelivery"/&gt;
@@ -178,7 +186,7 @@ public class UnwrapTnef extends GenericMailet {
     static final String RTF_BODY_FILENAME = "message.rtf";
     private static final String DEFAULT_MAX_TNEF_SIZE = "14M";
     private static final int DEFAULT_MAX_ATTACHMENTS = 100;
-    private static final String DEFAULT_MAX_RTF_SIZE = "5M";
+    private static final String DEFAULT_MAX_RTF_SIZE = "16M";
     private static final String DEFAULT_MAX_OUTPUT_SIZE = "20M";
     static final int MAX_MIME_DEPTH = 16;
     private static final String DEFAULT_ATTACHMENT_NAME = "attachment";
@@ -193,6 +201,7 @@ public class UnwrapTnef extends GenericMailet {
     private static final int COMPRESSED_RTF_MELA_SIGNATURE = 0x414C454D;
     private static final int COMPRESSED_RTF_SIGNATURE_OFFSET = 8;
     private static final int COMPRESSED_RTF_HEADER_END_OFFSET = 8;
+    private static final Set<String> COMPRESSED_RTF_CLASSES = ImmutableSet.of(CompressedRTF.class.getName(), MAPIRtfAttribute.class.getName());
     // Generous estimate of the headers and boundary of an attachment part, filename excluded
     private static final long PART_HEADERS_SIZE_ESTIMATE = 512;
     // Base64 encoding as performed by jakarta.mail: 76 characters lines
@@ -409,15 +418,22 @@ public class UnwrapTnef extends GenericMailet {
             }
         }
 
+        /**
+         * @throws OutputSizeExceeded when the estimate, already a lower bound, exceeds the maximum output size
+         */
+        void check() throws OutputSizeExceeded {
+            if (estimatedSize > maxOutputSize) {
+                throw new OutputSizeExceeded(estimatedSize);
+            }
+        }
+
         void account(TnefCandidate candidate, Optional<Extraction> extraction) throws MessagingException, OutputSizeExceeded {
             boolean tnefPartRemoved = extraction.map(value -> !value.keepOriginal()).orElse(false);
             if (!tnefPartRemoved) {
                 estimatedSize += sizeOf(candidate.part());
             }
             estimatedSize += extraction.map(Extraction::encodedSize).orElse(0L);
-            if (estimatedSize > maxOutputSize) {
-                throw new OutputSizeExceeded(estimatedSize);
-            }
+            check();
         }
 
         private static long sizeOf(Part part) throws MessagingException {
@@ -544,7 +560,10 @@ public class UnwrapTnef extends GenericMailet {
     public void service(Mail mail) {
         try {
             // Cheap walk of the original message: mails without TNEF part are neither copied nor modified
-            if (scan(mail, mail.getMessage()).hasCandidates()) {
+            Scan scan = scan(mail, mail.getMessage());
+            if (scan.hasCandidates()) {
+                // Mails whose content other than TNEF parts already exceeds the output size are neither copied nor parsed
+                new OutputBudget(scan, configuration.maxOutputSize()).check();
                 unwrapCopy(mail);
             }
         } catch (OutputSizeExceeded e) {
@@ -560,7 +579,7 @@ public class UnwrapTnef extends GenericMailet {
      * message is never partially modified.
      */
     private void unwrapCopy(Mail mail) throws MessagingException, IOException, OutputSizeExceeded {
-        MimeMessage copy = new UnwrappedMessage(mail.getMessage());
+        MimeMessage copy = copyOf(mail.getMessage());
         Scan scan = scan(mail, copy);
         if (!scan.hasCandidates()) {
             return;
@@ -575,6 +594,18 @@ public class UnwrapTnef extends GenericMailet {
         copy.saveChanges();
         mail.setMessage(copy);
         LOGGER.info("Unwrapped TNEF attachment(s) of mail {}", mail.getName());
+    }
+
+    /**
+     * The copy constructor serializes the original with {@link MimeMessage#writeTo}, which calls
+     * {@link MimeMessage#saveChanges()} on messages never saved. This has no side effect on the messages James hands
+     * to mailets: parsed messages and {@code MimeMessageWrapper} instances are flagged as saved (the latter only
+     * calls saveChanges when not saved either). Only a message built in memory and never saved would get its headers
+     * updated, which any serialization of it requires anyway.
+     */
+    @VisibleForTesting
+    MimeMessage copyOf(MimeMessage original) throws MessagingException {
+        return new UnwrappedMessage(original);
     }
 
     @VisibleForTesting
@@ -647,6 +678,7 @@ public class UnwrapTnef extends GenericMailet {
         // Parts taken out of hiding containers, to be attached next to the outermost one rather than in there
         Map<MimeMultipart, List<BodyPart>> movedParts = new HashMap<>();
         OutputBudget budget = new OutputBudget(scan, configuration.maxOutputSize());
+        budget.check();
         for (TnefCandidate candidate : scan.candidates()) {
             Optional<Extraction> extraction = extract(scan.mail(), candidate.part());
             budget.account(candidate, extraction);
@@ -827,7 +859,11 @@ public class UnwrapTnef extends GenericMailet {
             return Optional.empty();
         }
 
-        HMEFMessage hmefMessage = new HMEFMessage(new ByteArrayInputStream(tnefBytes.get()));
+        Optional<HMEFMessage> maybeHmefMessage = parseWithinRtfLimits(mail, tnefBytes.get());
+        if (maybeHmefMessage.isEmpty()) {
+            return Optional.empty();
+        }
+        HMEFMessage hmefMessage = maybeHmefMessage.get();
         int attachmentCount = hmefMessage.getAttachments().size();
         if (attachmentCount > configuration.maxAttachments()) {
             LOGGER.info("TNEF part of mail {} contains {} attachments (more than {}), leaving it untouched",
@@ -835,6 +871,30 @@ public class UnwrapTnef extends GenericMailet {
             return Optional.empty();
         }
         return Optional.of(hmefMessage);
+    }
+
+    /**
+     * Apache POI refuses compressed RTF properties declaring more than its compressed RTF limits, or whose content
+     * decompresses to more than their declared size: such TNEF parts are left untouched without warning, as any
+     * legit but too big rich text body would be. Other parsing failures (corrupted TNEF) propagate.
+     */
+    private Optional<HMEFMessage> parseWithinRtfLimits(Mail mail, byte[] tnefBytes) throws IOException {
+        try {
+            return Optional.of(new HMEFMessage(new ByteArrayInputStream(tnefBytes)));
+        } catch (RecordFormatException e) {
+            if (!isCompressedRtfRefusal(e)) {
+                throw e;
+            }
+            LOGGER.info("TNEF part of mail {} has a compressed RTF property refused by the Apache POI limits ({}), leaving it untouched",
+                mail.getName(), e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    private static boolean isCompressedRtfRefusal(RecordFormatException e) {
+        return Arrays.stream(e.getStackTrace())
+            .map(StackTraceElement::getClassName)
+            .anyMatch(COMPRESSED_RTF_CLASSES::contains);
     }
 
     /**

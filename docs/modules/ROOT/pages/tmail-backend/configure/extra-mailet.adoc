@@ -382,25 +382,29 @@ user of the JVM and every `UnwrapTnef` instance. Upon initialization the mailet:
   text body with inline images easily exceeds) to at least `maxTnefSize`. They are never lowered:
   the highest `maxTnefSize` of all instances applies.
 * lowers the compressed RTF limits (50 MB by default) to at most `maxRtfSize`. They are never
-  raised: the smallest `maxRtfSize` of all instances applies. A TNEF part carrying a compressed RTF
-  property larger than it can not be parsed, and is left untouched with a warning.
+  raised: the smallest `maxRtfSize` of all instances applies. Apache POI refuses a compressed RTF
+  property declaring more than it: the TNEF part is then left untouched, logged at INFO level.
 
 ==== Memory usage
 
-Apache POI decompresses every compressed RTF property (LZFu, expanding up to 8 times) as soon as a
-TNEF part is parsed, whether `includeRtfBody` is set or not, and does not bound their number. Before
-parsing, the mailet scans the TNEF bytes for compressed RTF headers and leaves the TNEF part
-untouched when their declared sizes add up to more than `maxRtfSize`.
+Apache POI decompresses every compressed RTF property (Apache POI caps the LZFu output at its
+declared size plus 7 bytes) as soon as a TNEF part is parsed, whether `includeRtfBody` is set or
+not, and does not bound their number. Before parsing, the mailet scans the TNEF bytes for
+compressed RTF headers and leaves the TNEF part untouched when their declared sizes add up to more
+than `maxRtfSize`. Headers found inside embedded files (attached Outlook `.msg` messages, forwarded
+`winmail.dat`...) are conservatively counted as well.
 
 While planning the modifications, the mailet estimates the size of the resulting message (the
-extracted files base64 encoded, plus the rest of the message). It stops, before parsing any
-further TNEF part, as soon as this estimate exceeds `maxOutputSize`, and leaves the mail untouched.
-This also bounds the work spent on mails carrying many TNEF parts.
+extracted files base64 encoded, plus the rest of the message). Mails whose content other than TNEF
+parts already exceeds `maxOutputSize` are left untouched before being copied or parsed. Otherwise
+the mailet stops, before parsing any further TNEF part, as soon as this estimate exceeds
+`maxOutputSize`, and leaves the mail untouched. This also bounds the work spent on mails carrying
+many TNEF parts.
 
 Processing a mail thus holds at most, roughly: the message and its copy, one TNEF part
 (`maxTnefSize`) and its parsed content, three times `maxRtfSize` (Apache POI keeps the decompressed
 RTF twice, plus its compressed form) and the extracted files (bounded by `maxOutputSize`). With the
-default values and a 20 MB message, plan for up to about 120 MB of heap per mail processed
+default values and a 20 MB message, plan for up to about 160 MB of heap per mail processed
 concurrently by this mailet, in the worst case.
 
 === Configuration
@@ -432,10 +436,11 @@ M, G.
 |TNEF parts containing more files than this value are left untouched.
 
 |maxRtfSize
-|5M
+|16M
 |TNEF parts whose compressed RTF properties declare more decompressed bytes than this value, in
-total, are left untouched. Rich text bodies with inline images rarely exceed a few megabytes. Also
-caps the JVM-wide Apache POI compressed RTF limits (see above). Units: B, K, M, G.
+total, are left untouched. RTF stores inline pictures hex encoded, doubling their size: the rich
+text body of a mail with a 3 MB inline picture already exceeds 6 MB. Also caps the JVM-wide Apache
+POI compressed RTF limits (see above). Units: B, K, M, G.
 
 |maxOutputSize
 |20M
@@ -455,7 +460,7 @@ of `mailetcontainer.xml`, before `TmailLocalDelivery`:
         <keepOriginal>false</keepOriginal>
         <maxTnefSize>14M</maxTnefSize>
         <maxAttachments>100</maxAttachments>
-        <maxRtfSize>5M</maxRtfSize>
+        <maxRtfSize>16M</maxRtfSize>
         <maxOutputSize>20M</maxOutputSize>
     </mailet>
     <mailet match="All" class="com.linagora.tmail.mailets.TmailLocalDelivery"/>
