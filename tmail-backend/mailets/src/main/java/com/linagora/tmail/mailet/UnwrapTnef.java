@@ -24,10 +24,12 @@ import java.io.InputStream;
 import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 import java.util.regex.Pattern;
@@ -78,11 +80,14 @@ import com.google.common.collect.ImmutableMap;
  *     the processing of maliciously nested mails</li>
  *     <li>a TNEF part can not be parsed (a warning is logged; the mail is never failed nor dropped)</li>
  * </ul>
- * <p>The MIME tree is walked once: mails without TNEF part are left untouched at the cost of that walk only.</p>
+ * <p>The MIME tree is walked once, recording TNEF parts without parsing them: mails without TNEF part are left
+ * untouched at the cost of that walk only, and TNEF parts are only parsed once the walk completed without meeting
+ * a signed or encrypted part nor an excessive depth.</p>
  *
- * <p>Filenames read from the TNEF container are untrusted: control characters (including CR and LF) and Unicode
- * line separators are removed, as well as any leading path, before they are written to MIME headers. A generated
- * name is used when nothing is left.</p>
+ * <p>Filenames are untrusted (they come from the TNEF container or from the original part headers): control
+ * characters (including CR and LF), Unicode format characters (such as bidirectional overrides) and line
+ * separators are removed, as well as any leading path, before they are written to MIME headers. A generated name
+ * is used when nothing is left.</p>
  * <p>A given TNEF part is left untouched when it exceeds <code>maxTnefSize</code>, when it contains more than
  * <code>maxAttachments</code> files, or when there is nothing to extract from it.</p>
  *
@@ -132,8 +137,9 @@ public class UnwrapTnef extends GenericMailet {
     private static final int DEFAULT_MAX_ATTACHMENTS = 100;
     static final int MAX_MIME_DEPTH = 16;
     private static final String DEFAULT_ATTACHMENT_NAME = "attachment";
-    // Control characters (CR, LF, NUL, NEL...) and Unicode line/paragraph separators must never reach MIME headers
-    private static final Pattern HEADER_UNSAFE_CHARACTERS = Pattern.compile("[\\p{Cc}\\p{Zl}\\p{Zp}]");
+    // Control characters (CR, LF, NUL, NEL...), format characters (bidi overrides such as U+202E...) and Unicode
+    // line/paragraph separators must never reach MIME headers
+    private static final Pattern HEADER_UNSAFE_CHARACTERS = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]");
     private static final String WINMAIL_DAT = "winmail.dat";
     private static final String TNEF_CONTENT_TYPE = "application/ms-tnef";
     private static final String OCTET_STREAM = "application/octet-stream";
@@ -208,23 +214,57 @@ public class UnwrapTnef extends GenericMailet {
     }
 
     /**
-     * Modifications to apply to a mail. Aborted plans (signed or encrypted part, excessive depth) are never applied.
+     * A multipart of the MIME tree, with the part owning it and its enclosing container ({@code null} for the root).
      */
-    private static final class Plan {
+    private record Container(Part owner, MimeMultipart multipart, Container parent) {
+    }
+
+    /**
+     * A TNEF part found in the MIME tree. The container is {@code null} when the message itself is the TNEF part.
+     */
+    private record TnefCandidate(Part part, Container container) {
+    }
+
+    /**
+     * Result of the walk of the MIME tree: TNEF candidates and multiparts (children first), recorded without parsing
+     * any TNEF content. Aborted scans (signed or encrypted part, excessive depth) must leave the mail untouched.
+     */
+    private static final class Scan {
         private final Mail mail;
-        private final List<Action> actions = new ArrayList<>();
+        private final List<TnefCandidate> candidates = new ArrayList<>();
+        private final List<Container> containers = new ArrayList<>();
         private boolean aborted = false;
 
-        private Plan(Mail mail) {
+        private Scan(Mail mail) {
             this.mail = mail;
+        }
+
+        Mail mail() {
+            return mail;
+        }
+
+        void add(TnefCandidate candidate) {
+            candidates.add(candidate);
+        }
+
+        void add(Container container) {
+            containers.add(container);
+        }
+
+        List<TnefCandidate> candidates() {
+            return candidates;
+        }
+
+        List<Container> containers() {
+            return containers;
         }
 
         void abort() {
             aborted = true;
         }
 
-        boolean isApplicable() {
-            return !aborted && !actions.isEmpty();
+        boolean isAborted() {
+            return aborted;
         }
     }
 
@@ -295,11 +335,15 @@ public class UnwrapTnef extends GenericMailet {
     public void service(Mail mail) {
         try {
             MimeMessage message = mail.getMessage();
-            Plan plan = plan(mail, message);
-            if (!plan.isApplicable()) {
+            Scan scan = scan(mail, message);
+            if (scan.isAborted() || scan.candidates().isEmpty()) {
                 return;
             }
-            for (Action action : plan.actions) {
+            List<Action> actions = plan(scan);
+            if (actions.isEmpty()) {
+                return;
+            }
+            for (Action action : actions) {
                 action.apply();
             }
             message.saveChanges();
@@ -310,57 +354,88 @@ public class UnwrapTnef extends GenericMailet {
     }
 
     /**
-     * Computes the modifications to apply in a single bounded walk of the MIME tree, without touching the message.
-     * The walk stops as soon as a signed or encrypted part, or a structure deeper than {@link #MAX_MIME_DEPTH},
-     * is met: the plan is then not applicable and the message is left untouched. Parsing failures propagate and
-     * leave the message untouched as well.
+     * Single bounded walk of the MIME tree, recording TNEF candidates without parsing them. The walk stops as soon as
+     * a signed or encrypted part, or a structure deeper than {@link #MAX_MIME_DEPTH}, is met: the scan is then
+     * aborted and the message is left untouched.
      */
-    private Plan plan(Mail mail, MimeMessage message) throws MessagingException, IOException {
-        Plan plan = new Plan(mail);
+    private Scan scan(Mail mail, MimeMessage message) throws MessagingException, IOException {
+        Scan scan = new Scan(mail);
         if (isSignedOrEncrypted(message)) {
-            plan.abort();
+            abortOnSignedOrEncryptedPart(scan);
         } else if (message.isMimeType("multipart/*")) {
-            if (message.getContent() instanceof MimeMultipart multipart) {
-                planMultipart(plan, message, multipart, MimeDepth.ROOT);
-            }
+            scanMultipartPart(scan, message, null, MimeDepth.ROOT);
         } else if (isTnef(message)) {
-            extract(mail, message).ifPresent(extraction -> plan.actions.add(() -> replaceMessageContent(message, extraction)));
+            scan.add(new TnefCandidate(message, null));
         }
-        return plan;
+        return scan;
     }
 
-    private boolean planMultipart(Plan plan, Part owner, MimeMultipart multipart, MimeDepth depth) throws MessagingException, IOException {
+    private void scanMultipartPart(Scan scan, Part part, Container parent, MimeDepth depth) throws MessagingException, IOException {
+        if (part.getContent() instanceof MimeMultipart multipart) {
+            scanMultipart(scan, new Container(part, multipart, parent), depth);
+        }
+    }
+
+    private void scanMultipart(Scan scan, Container container, MimeDepth depth) throws MessagingException, IOException {
         if (depth.exceedsLimit()) {
-            LOGGER.info("Mail {} has a MIME structure deeper than {} levels, leaving it untouched", plan.mail.getName(), MAX_MIME_DEPTH);
-            plan.abort();
-            return false;
+            LOGGER.info("Mail {} has a MIME structure deeper than {} levels, leaving it untouched", scan.mail().getName(), MAX_MIME_DEPTH);
+            scan.abort();
+            return;
         }
-        boolean changed = false;
-        for (int i = 0; i < multipart.getCount() && !plan.aborted; i++) {
-            // Non short-circuiting: every child must be planned
-            changed |= planChild(plan, multipart, multipart.getBodyPart(i), depth);
+        MimeMultipart multipart = container.multipart();
+        for (int i = 0; i < multipart.getCount() && !scan.isAborted(); i++) {
+            scanChild(scan, container, multipart.getBodyPart(i), depth);
         }
-        if (changed) {
-            // Re-attach the modified multipart once all its children were processed
-            plan.actions.add(() -> owner.setContent(multipart));
-        }
-        return changed;
+        // Recorded after its children, so that modified multiparts are re-attached from the innermost one
+        scan.add(container);
     }
 
-    private boolean planChild(Plan plan, MimeMultipart parent, BodyPart child, MimeDepth depth) throws MessagingException, IOException {
+    private void scanChild(Scan scan, Container container, BodyPart child, MimeDepth depth) throws MessagingException, IOException {
         if (isSignedOrEncrypted(child)) {
-            plan.abort();
-            return false;
+            abortOnSignedOrEncryptedPart(scan);
+        } else if (child.isMimeType("multipart/*")) {
+            scanMultipartPart(scan, child, container, depth.deeper());
+        } else if (isTnef(child)) {
+            scan.add(new TnefCandidate(child, container));
         }
-        if (child.isMimeType("multipart/*")) {
-            return child.getContent() instanceof MimeMultipart nested && planMultipart(plan, child, nested, depth.deeper());
+    }
+
+    private static void abortOnSignedOrEncryptedPart(Scan scan) {
+        LOGGER.debug("Mail {} contains a signed or encrypted part, leaving it untouched", scan.mail().getName());
+        scan.abort();
+    }
+
+    /**
+     * Parses the TNEF candidates of a successful scan and computes the modifications to apply, without touching the
+     * message, so that any parsing failure leaves it untouched.
+     */
+    private List<Action> plan(Scan scan) throws MessagingException, IOException {
+        List<Action> actions = new ArrayList<>();
+        Set<MimeMultipart> modifiedMultiparts = new HashSet<>();
+        for (TnefCandidate candidate : scan.candidates()) {
+            extract(scan.mail(), candidate.part()).ifPresent(extraction -> {
+                actions.add(replacement(candidate, extraction));
+                markModified(candidate.container(), modifiedMultiparts);
+            });
         }
-        if (!isTnef(child)) {
-            return false;
+        // Re-attach the modified multiparts once all their children were processed, innermost first
+        scan.containers().stream()
+            .filter(container -> modifiedMultiparts.contains(container.multipart()))
+            .forEach(container -> actions.add(() -> container.owner().setContent(container.multipart())));
+        return actions;
+    }
+
+    private Action replacement(TnefCandidate candidate, Extraction extraction) {
+        if (candidate.container() == null) {
+            return () -> replaceMessageContent((MimeMessage) candidate.part(), extraction);
         }
-        Optional<Extraction> extraction = extract(plan.mail, child);
-        extraction.ifPresent(value -> plan.actions.add(() -> replacePart(parent, child, value)));
-        return extraction.isPresent();
+        return () -> replacePart(candidate.container().multipart(), (BodyPart) candidate.part(), extraction);
+    }
+
+    private static void markModified(Container container, Set<MimeMultipart> modifiedMultiparts) {
+        for (Container current = container; current != null; current = current.parent()) {
+            modifiedMultiparts.add(current.multipart());
+        }
     }
 
     private void replacePart(MimeMultipart multipart, BodyPart tnefPart, Extraction extraction) throws MessagingException {
@@ -494,7 +569,6 @@ public class UnwrapTnef extends GenericMailet {
     private static String attachmentFilename(Attachment attachment, int index) {
         return Optional.ofNullable(Strings.emptyToNull(attachment.getLongFilename()))
             .or(() -> Optional.ofNullable(Strings.emptyToNull(attachment.getFilename())))
-            .map(UnwrapTnef::removeHeaderUnsafeCharacters)
             .map(UnwrapTnef::stripPath)
             .map(String::trim)
             .filter(name -> !name.isEmpty())
@@ -526,7 +600,8 @@ public class UnwrapTnef extends GenericMailet {
 
     @VisibleForTesting
     static MimeBodyPart attachmentPart(String filename, String contentType, byte[] contents) throws MessagingException {
-        // Filenames come from the (untrusted) TNEF container: defend against header injection
+        // Single sanitization point for every attachment: filenames come from the (untrusted) TNEF container or
+        // from the decoded MIME headers of the original part. Defend against header injection.
         String safeFilename = Optional.of(removeHeaderUnsafeCharacters(filename).trim())
             .filter(name -> !name.isEmpty())
             .orElse(DEFAULT_ATTACHMENT_NAME);

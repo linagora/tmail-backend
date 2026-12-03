@@ -52,6 +52,7 @@ import org.apache.poi.hmef.HMEFMessage;
 import org.apache.poi.hmef.attribute.MAPIAttribute;
 import org.apache.poi.hmef.attribute.MAPIRtfAttribute;
 import org.apache.poi.hmef.attribute.TNEFAttribute;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
@@ -81,6 +82,9 @@ class UnwrapTnefTest {
     private static List<String> expectedFilenames;
 
     private UnwrapTnef mailet;
+    private Logger logger;
+    private Level originalLogLevel;
+    private ListAppender<ILoggingEvent> logs;
 
     @BeforeAll
     static void loadFixture() throws IOException {
@@ -97,6 +101,19 @@ class UnwrapTnefTest {
     void setUp() throws MessagingException {
         mailet = new UnwrapTnef();
         mailet.init(FakeMailetConfig.builder().build());
+
+        logger = (Logger) LoggerFactory.getLogger(UnwrapTnef.class);
+        originalLogLevel = logger.getLevel();
+        logs = new ListAppender<>();
+        logs.start();
+        logger.addAppender(logs);
+        logger.setLevel(Level.DEBUG);
+    }
+
+    @AfterEach
+    void tearDown() {
+        logger.detachAppender(logs);
+        logger.setLevel(originalLogLevel);
     }
 
     @Test
@@ -788,25 +805,118 @@ class UnwrapTnefTest {
     void veryDeeplyNestedMailShouldBeLeftUntouchedWithoutWalkingItEntirely() throws Exception {
         Mail mail = nestedTnefMail(10_000);
         byte[] before = asBytes(mail.getMessage());
+
+        mailet.service(mail);
+
         // Without depth limit, jakarta.mail ends up wrapping a StackOverflowError (after several seconds) into an
         // exception the mailet catches: the mail is untouched in both cases, hence the assertion on the logs.
-        Logger logger = (Logger) LoggerFactory.getLogger(UnwrapTnef.class);
-        Level originalLevel = logger.getLevel();
-        ListAppender<ILoggingEvent> appender = new ListAppender<>();
-        appender.start();
-        logger.addAppender(appender);
-        logger.setLevel(Level.INFO);
-        try {
-            mailet.service(mail);
-        } finally {
-            logger.detachAppender(appender);
-            logger.setLevel(originalLevel);
-        }
+        assertThat(asBytes(mail.getMessage())).isEqualTo(before);
+        assertThat(logs.list)
+            .extracting(ILoggingEvent::getFormattedMessage)
+            .contains("Mail mail has a MIME structure deeper than 16 levels, leaving it untouched");
+        assertThat(logs.list)
+            .extracting(ILoggingEvent::getLevel)
+            .doesNotContain(Level.WARN, Level.ERROR);
+    }
+
+    @Test
+    void tnefPartShouldNotBeParsedWhenASignedPartFollows() throws Exception {
+        MimeMultipart signed = MimeMessageBuilder.multipartBuilder()
+            .subType("signed")
+            .addBody(textPart("Signed content"))
+            .addBody(MimeMessageBuilder.bodyPartBuilder()
+                .data("signature".getBytes(StandardCharsets.US_ASCII))
+                .type("application/pkcs7-signature")
+                .filename("smime.p7s"))
+            .build();
+        // Parsing this TNEF part would fail and log a warning
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setMultipartWithBodyParts(
+                textPart("Hello"),
+                MimeMessageBuilder.bodyPartBuilder()
+                    .data("this is not a TNEF stream".getBytes(StandardCharsets.US_ASCII))
+                    .type("application/ms-tnef")
+                    .filename("winmail.dat")
+                    .disposition("attachment"),
+                MimeMessageBuilder.bodyPartBuilder().data(signed)));
+        byte[] before = asBytes(mail.getMessage());
+
+        mailet.service(mail);
 
         assertThat(asBytes(mail.getMessage())).isEqualTo(before);
-        assertThat(appender.list)
+        assertThat(logs.list)
             .extracting(ILoggingEvent::getFormattedMessage)
-            .containsExactly("Mail mail has a MIME structure deeper than 16 levels, leaving it untouched");
+            .contains("Mail mail contains a signed or encrypted part, leaving it untouched");
+        assertThat(logs.list)
+            .extracting(ILoggingEvent::getLevel)
+            .doesNotContain(Level.WARN, Level.ERROR);
+    }
+
+    @Test
+    void tooDeepSiblingBranchShouldLeaveTheWholeMailUntouched() throws Exception {
+        MimeMultipart deepBranch = MimeMessageBuilder.multipartBuilder()
+            .addBody(textPart("Deep"))
+            .build();
+        for (int level = 1; level < UnwrapTnef.MAX_MIME_DEPTH + 1; level++) {
+            deepBranch = MimeMessageBuilder.multipartBuilder()
+                .addBody(MimeMessageBuilder.bodyPartBuilder().data(deepBranch))
+                .build();
+        }
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setMultipartWithBodyParts(
+                textPart("Hello"),
+                tnefPart(),
+                MimeMessageBuilder.bodyPartBuilder().data(deepBranch)));
+        byte[] before = asBytes(mail.getMessage());
+
+        mailet.service(mail);
+
+        assertThat(asBytes(mail.getMessage())).isEqualTo(before);
+        assertThat(logs.list)
+            .extracting(ILoggingEvent::getFormattedMessage)
+            .contains("Mail mail has a MIME structure deeper than 16 levels, leaving it untouched");
+    }
+
+    @Test
+    void injectionInTheDecodedFilenameOfAKeptSinglePartTnefMessageShouldBeNeutralized() throws Exception {
+        mailet.init(FakeMailetConfig.builder()
+            .setProperty("keepOriginal", "true")
+            .build());
+        String raw = "MIME-Version: 1.0\r\n"
+            + "Subject: single part\r\n"
+            + "Content-Type: application/ms-tnef\r\n"
+            + "Content-Disposition: attachment; filename*=utf-8''evil.txt%0D%0ABcc%3A%20x%40y.com\r\n"
+            + "Content-Transfer-Encoding: base64\r\n\r\n"
+            + Base64.getMimeEncoder().encodeToString(tnefBytes) + "\r\n";
+        Mail mail = mailOf(new MimeMessage(SESSION, new ByteArrayInputStream(raw.getBytes(StandardCharsets.US_ASCII))));
+
+        mailet.service(mail);
+
+        MimeMessage message = reparse(mail.getMessage());
+        MimeBodyPart original = (MimeBodyPart) ((MimeMultipart) message.getContent()).getBodyPart(0);
+        assertThat(original.getFileName()).isEqualTo("evil.txtBcc: x@y.com");
+        assertThat(original.getHeader("Content-Disposition")).hasSize(1);
+        assertThat(original.getHeader("Bcc")).isNull();
+        assertThat(message.getHeader("Bcc")).isNull();
+        assertThat(new String(asBytes(message), StandardCharsets.US_ASCII).lines())
+            .noneMatch(line -> line.startsWith("Bcc:"));
+    }
+
+    @Test
+    void nonAsciiFilenameWithLineBreaksAndBidiOverrideShouldBeSanitizedAndRfc2231Encoded() throws Exception {
+        MimeBodyPart part = UnwrapTnef.attachmentPart("été\r\nBcc: x@y.com‮xcod.exe", "text/plain",
+            "content".getBytes(StandardCharsets.US_ASCII));
+        MimeMessage message = reparse(MimeMessageBuilder.mimeMessageBuilder()
+            .setMultipartWithBodyParts(part)
+            .build());
+
+        MimeBodyPart reparsed = (MimeBodyPart) ((MimeMultipart) message.getContent()).getBodyPart(0);
+        assertThat(reparsed.getFileName()).isEqualTo("étéBcc: x@y.comxcod.exe");
+        assertThat(reparsed.getHeader("Content-Disposition")).hasSize(1);
+        assertThat(reparsed.getHeader("Bcc")).isNull();
+        assertThat(new String(asBytes(message), StandardCharsets.ISO_8859_1).lines())
+            .noneMatch(line -> line.startsWith("Bcc:"))
+            .anyMatch(line -> line.contains("filename*=") && line.contains("UTF-8''"));
     }
 
     @Nested
