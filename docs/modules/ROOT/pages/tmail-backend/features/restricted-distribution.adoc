@@ -1,0 +1,182 @@
+= Restricted distribution
+:navtitle: Restricted distribution
+
+A sender can mark an email as *restricted distribution* ("diffusion restreinte"): its recipients can
+read it and answer it, but their client does not let them forward it, print it or add other
+recipients to the conversation, and TMail never delivers it outside the platform.
+
+TMail does this with configuration only: a read-only label, a storage directive at local
+delivery and a check before remote delivery. The clients (Twake Mail web, Twake Mail mobile, the
+Twake Mail extension for Thunderbird) do the rest.
+
+== The contract
+
+[cols="1,2"]
+|===
+| What | Value
+
+| The label that turns the feature on
+| a label of the account whose keyword is `dr`, read-only
+
+| The keyword of a restricted email
+| `dr` (JMAP returns keywords in lowercase; IMAP clients compare them case-insensitively)
+
+| The header of a restricted email
+| `X-Restricted-Distribution: true`
+|===
+
+- A client shows the feature to a user only when the labels of the account (JMAP `Label/get`,
+  or the IMAP METADATA the Thunderbird extension reads) hold one whose keyword is `dr`. Without
+  that label, nothing changes for the user.
+- A client sending a restricted email puts the `X-Restricted-Distribution` header on it and the
+  `dr` keyword on the copy of the sender (draft, then `Sent`).
+- At delivery, TMail turns the header into the `dr` keyword of the copy of each local recipient.
+  Clients read the keyword to tell that an email is restricted.
+- Before relaying, TMail refuses the email for every recipient outside the platform and bounces
+  it to the sender.
+
+The three steps below set it up. All of them are needed: without the label, clients do not offer
+the feature; without the storage directive, recipients do not see that an email is restricted;
+without the relay check, a restricted email can go outside.
+
+== 1. Provision the `dr` label
+
+=== New accounts
+
+Use the xref:tmail-backend/configure/extra-listener.adoc#_label_provisioner_listener[Label
+Provisioner listener] in `listeners.xml`, with the `dr` keyword and `readOnly` set to `true`, so
+that users cannot rename nor delete it. It creates the label for every user when their `INBOX` is
+created, that is when the account is created.
+
+[source,xml]
+----
+<listeners>
+  <listener>
+    <class>com.linagora.tmail.james.jmap.event.LabelProvisionner</class>
+    <configuration>
+      <labels>
+        <label>
+          <keyword>dr</keyword>
+          <displayName>Diffusion restreinte</displayName>
+          <readOnly>true</readOnly>
+          <color>#e53935</color>
+          <description>Restricted distribution: no forward, no print, no recipient outside the conversation</description>
+        </label>
+      </labels>
+    </configuration>
+  </listener>
+</listeners>
+----
+
+The display name and the colour are what users see: choose them for your users' language.
+
+=== Existing accounts
+
+The listener does not provision accounts that already exist. Create the label with the
+xref:tmail-backend/webadmin.adoc#_jmap_labels[WebAdmin label routes], then make it read-only
+(the creation does not take `readOnly`):
+
+[source,bash]
+----
+WEBADMIN=http://ip:port
+ACCOUNT=alice@domain.tld
+LABEL='{"displayName": "Diffusion restreinte", "color": "#e53935", "description": "Restricted distribution"}'
+
+# Skip the user when the label already exists
+curl -s "$WEBADMIN/users/$ACCOUNT/labels" | grep -q '"keyword":"dr"' || {
+  curl -s -XPOST "$WEBADMIN/users/$ACCOUNT/labels" -H "Content-Type: application/json" \
+    -d "$(echo "$LABEL" | sed 's/}$/, "keyword": "dr"}/')"
+  curl -s -XPATCH "$WEBADMIN/users/$ACCOUNT/labels/dr" -H "Content-Type: application/json" \
+    -d "$(echo "$LABEL" | sed 's/}$/, "readOnly": true}/')"
+}
+----
+
+The id of a label created with an explicit keyword is that keyword: `dr`. To provision every
+account, run it for each user of `GET /users`.
+
+To turn the feature off for a user, delete the label (`DELETE /users/{user}/labels/dr`): clients
+stop offering it. Emails already received keep their `dr` keyword.
+
+== 2. Put the `dr` keyword at delivery
+
+In the `local-delivery` processor of `mailetcontainer.xml`, add a
+`WithStorageDirective` mailet matched by the header, *right before* `TmailLocalDelivery`:
+
+[source,xml]
+----
+<processor state="local-delivery" enableJmx="true">
+    <!-- ... VacationMailet, Sieve, AddDeliveredToHeader, JMAPFiltering ... -->
+    <mailet match="HasHeader=X-Restricted-Distribution" class="WithStorageDirective">
+        <keywords>dr</keywords>
+    </mailet>
+    <mailet match="All" class="com.linagora.tmail.mailets.TmailLocalDelivery"/>
+</processor>
+----
+
+`HasHeader` matches the header whatever its value. The storage directive applies to every local
+recipient of the email.
+
+NOTE: A storage directive replaces the keywords set by an earlier one. Placed after `Sieve` and
+`JMAPFiltering`, this mailet makes sure the `dr` keyword is always there, at the cost of the
+keywords a user's filter would have added to a restricted email (its target folder is kept).
+Placed before them, a filter adding a label would drop `dr`.
+
+== 3. Never relay a restricted email outside
+
+In the `relay` processor, which holds the recipients outside the platform only, send an email
+with the header to a processor that bounces it, *before* `RemoteDelivery`:
+
+[source,xml]
+----
+<processor state="relay" enableJmx="true">
+    <mailet match="HasHeader=X-Restricted-Distribution" class="ToProcessor">
+        <processor>restricted-distribution-denied</processor>
+    </mailet>
+    <mailet match="All" class="RemoteDelivery">
+        <!-- ... -->
+    </mailet>
+</processor>
+
+<processor state="restricted-distribution-denied" enableJmx="true">
+    <mailet match="All" class="MetricsMailet">
+        <metricName>mailetContainerRestrictedDistributionDenied</metricName>
+    </mailet>
+    <mailet match="All" class="Bounce">
+        <attachment>none</attachment>
+        <message>This email is in restricted distribution: it cannot be sent outside the platform.</message>
+    </mailet>
+    <mailet match="All" class="ToRepository">
+        <repositoryPath>cassandra://var/mail/restricted-distribution-denied/</repositoryPath>
+    </mailet>
+</processor>
+----
+
+Use the repository URL of your mail repository (`cassandra://`, `postgres://`, `memory://`).
+
+When a restricted email has recipients inside and outside the platform, the ones inside get it
+(the `transport` processor has already sent them to `local-delivery`) and the sender gets a
+bounce for the others. The same check stops the ways an email leaves the platform again
+without its sender: forwards set up by users (JMAP `Forward`, which goes through the recipient
+rewrite table), Sieve `redirect`, and SMTP submission from an IMAP client, as long as the
+header is still on the message.
+
+The `restricted-distribution-denied` repository keeps the refused emails, for audit; it can be
+browsed with the WebAdmin mail repository routes.
+
+== Checking the setup
+
+. `GET /users/{user}/labels` lists a label with `"keyword": "dr"` and `"readOnly": true`.
+. Send, from that user, an email with the `X-Restricted-Distribution: true` header to a local
+  user and to an address outside: the local copy has the `dr` keyword (JMAP `Email/get`,
+  `keywords`), and the sender receives a bounce for the address outside.
+. The `restricted-distribution-denied` repository holds the refused email.
+
+== What this does not protect against
+
+- The restriction of forwarding, printing and adding recipients is enforced by the clients. An
+  email client that does not know the `dr` label (a plain IMAP client) lets its user forward
+  the email; if it drops the header while doing so, TMail treats the new email as an ordinary
+  one, and can relay it outside.
+- A recipient can still copy the text or take a screenshot.
+- An email from outside the platform that carries the header is delivered with the `dr`
+  keyword: this only makes it more restricted.
