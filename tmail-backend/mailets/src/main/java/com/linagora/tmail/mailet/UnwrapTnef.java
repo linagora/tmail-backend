@@ -28,6 +28,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.IntConsumer;
+import java.util.function.IntSupplier;
 
 import jakarta.activation.DataHandler;
 import jakarta.mail.BodyPart;
@@ -42,7 +44,11 @@ import org.apache.james.util.Size;
 import org.apache.mailet.Mail;
 import org.apache.mailet.base.GenericMailet;
 import org.apache.poi.hmef.Attachment;
+import org.apache.poi.hmef.CompressedRTF;
 import org.apache.poi.hmef.HMEFMessage;
+import org.apache.poi.hmef.attribute.MAPIAttribute;
+import org.apache.poi.hmef.attribute.MAPIRtfAttribute;
+import org.apache.poi.hmef.attribute.TNEFAttribute;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -64,12 +70,22 @@ import com.google.common.collect.ImmutableMap;
  *
  * <p>The mail is left untouched when:</p>
  * <ul>
- *     <li>it is signed or encrypted (<code>multipart/signed</code>, <code>application/pkcs7-mime</code>) -
- *     signed sub-trees of a message are not modified either</li>
+ *     <li>it contains, at any depth, a signed or encrypted part (<code>multipart/signed</code>,
+ *     <code>multipart/encrypted</code>, <code>application/pkcs7-mime</code>): re-serializing the MIME tree
+ *     could invalidate the signature, so even TNEF parts outside of the signed part are left alone</li>
  *     <li>a TNEF part can not be parsed (a warning is logged; the mail is never failed nor dropped)</li>
  * </ul>
  * <p>A given TNEF part is left untouched when it exceeds <code>maxTnefSize</code>, when it contains more than
  * <code>maxAttachments</code> files, or when there is nothing to extract from it.</p>
+ *
+ * <p>When some files of a TNEF part can not be extracted (for instance embedded Outlook messages, which carry
+ * no data section), the other files are extracted and the original TNEF part is kept as well, regardless of
+ * <code>keepOriginal</code>, so that no data is lost. A warning is logged.</p>
+ *
+ * <p>Apache POI bounds the size of each TNEF record it parses (1 MB for MAPI properties by default: a rich text
+ * body with inline images easily exceeds it). Upon initialization this mailet raises these limits to at least
+ * <code>maxTnefSize</code>. These limits are JVM-wide static settings of Apache POI: they are never lowered,
+ * and the highest <code>maxTnefSize</code> of all UnwrapTnef instances applies to every POI user of the JVM.</p>
  *
  * <p>Configuration parameters:</p>
  * <ul>
@@ -110,7 +126,8 @@ public class UnwrapTnef extends GenericMailet {
     private static final String TNEF_CONTENT_TYPE = "application/ms-tnef";
     private static final String OCTET_STREAM = "application/octet-stream";
     private static final List<String> TNEF_MIME_TYPES = ImmutableList.of(TNEF_CONTENT_TYPE, "application/vnd.ms-tnef");
-    private static final List<String> SIGNED_OR_ENCRYPTED_MIME_TYPES = ImmutableList.of("multipart/signed", "application/pkcs7-mime", "application/x-pkcs7-mime");
+    private static final List<String> SIGNED_OR_ENCRYPTED_MIME_TYPES = ImmutableList.of("multipart/signed", "multipart/encrypted",
+        "application/pkcs7-mime", "application/x-pkcs7-mime");
     private static final Map<String, String> EXTRA_CONTENT_TYPES = ImmutableMap.<String, String>builder()
         .put("doc", "application/msword")
         .put("dot", "application/msword")
@@ -160,6 +177,9 @@ public class UnwrapTnef extends GenericMailet {
         void apply() throws MessagingException;
     }
 
+    private record Extraction(List<MimeBodyPart> parts, boolean keepOriginal) {
+    }
+
     private boolean includeRtfBody;
     private boolean keepOriginal;
     private long maxTnefSize;
@@ -171,6 +191,23 @@ public class UnwrapTnef extends GenericMailet {
         keepOriginal = getInitParameter(KEEP_ORIGINAL, false);
         maxTnefSize = parseMaxTnefSize(getInitParameter(MAX_TNEF_SIZE, DEFAULT_MAX_TNEF_SIZE));
         maxAttachments = parseMaxAttachments(getInitParameter(MAX_ATTACHMENTS, String.valueOf(DEFAULT_MAX_ATTACHMENTS)));
+        raisePoiRecordLimits(Math.toIntExact(maxTnefSize));
+    }
+
+    /**
+     * Apache POI record limits are JVM-wide static settings: only ever raise them.
+     */
+    private static synchronized void raisePoiRecordLimits(int minimum) {
+        raiseLimit(MAPIAttribute::getMaxRecordLength, MAPIAttribute::setMaxRecordLength, minimum);
+        raiseLimit(TNEFAttribute::getMaxRecordLength, TNEFAttribute::setMaxRecordLength, minimum);
+        raiseLimit(MAPIRtfAttribute::getMaxRecordLength, MAPIRtfAttribute::setMaxRecordLength, minimum);
+        raiseLimit(CompressedRTF::getMaxRecordLength, CompressedRTF::setMaxRecordLength, minimum);
+    }
+
+    private static void raiseLimit(IntSupplier getter, IntConsumer setter, int minimum) {
+        if (getter.getAsInt() < minimum) {
+            setter.accept(minimum);
+        }
     }
 
     private static long parseMaxTnefSize(String value) throws MessagingException {
@@ -208,10 +245,10 @@ public class UnwrapTnef extends GenericMailet {
     public void service(Mail mail) {
         try {
             MimeMessage message = mail.getMessage();
-            if (isSignedOrEncrypted(message)) {
+            if (containsSignedOrEncryptedPart(message)) {
                 return;
             }
-            List<Action> actions = plan(message);
+            List<Action> actions = plan(mail.getName(), message);
             if (actions.isEmpty()) {
                 return;
             }
@@ -229,34 +266,31 @@ public class UnwrapTnef extends GenericMailet {
      * Computes the modifications to apply without touching the message, so that any parsing failure leaves
      * the message untouched.
      */
-    private List<Action> plan(MimeMessage message) throws MessagingException, IOException {
+    private List<Action> plan(String mailName, MimeMessage message) throws MessagingException, IOException {
         List<Action> actions = new ArrayList<>();
         if (message.isMimeType("multipart/*")) {
             Object content = message.getContent();
             if (content instanceof MimeMultipart multipart) {
-                planMultipart(message, multipart, actions);
+                planMultipart(mailName, message, multipart, actions);
             }
         } else if (isTnef(message)) {
-            extract(message).ifPresent(extracted -> actions.add(() -> replaceMessageContent(message, extracted)));
+            extract(mailName, message).ifPresent(extraction -> actions.add(() -> replaceMessageContent(message, extraction)));
         }
         return actions;
     }
 
-    private boolean planMultipart(Part owner, MimeMultipart multipart, List<Action> actions) throws MessagingException, IOException {
+    private boolean planMultipart(String mailName, Part owner, MimeMultipart multipart, List<Action> actions) throws MessagingException, IOException {
         boolean changed = false;
         for (int i = 0; i < multipart.getCount(); i++) {
             BodyPart child = multipart.getBodyPart(i);
-            if (isSignedOrEncrypted(child)) {
-                continue;
-            }
             if (child.isMimeType("multipart/*")) {
-                if (child.getContent() instanceof MimeMultipart nested && planMultipart(child, nested, actions)) {
+                if (child.getContent() instanceof MimeMultipart nested && planMultipart(mailName, child, nested, actions)) {
                     changed = true;
                 }
             } else if (isTnef(child)) {
-                Optional<List<MimeBodyPart>> extracted = extract(child);
-                if (extracted.isPresent()) {
-                    actions.add(() -> replacePart(multipart, child, extracted.get()));
+                Optional<Extraction> extraction = extract(mailName, child);
+                if (extraction.isPresent()) {
+                    actions.add(() -> replacePart(multipart, child, extraction.get()));
                     changed = true;
                 }
             }
@@ -268,15 +302,15 @@ public class UnwrapTnef extends GenericMailet {
         return changed;
     }
 
-    private void replacePart(MimeMultipart multipart, BodyPart tnefPart, List<MimeBodyPart> extracted) throws MessagingException {
+    private void replacePart(MimeMultipart multipart, BodyPart tnefPart, Extraction extraction) throws MessagingException {
         int index = indexOf(multipart, tnefPart);
         int insertAt = index;
-        if (keepOriginal) {
+        if (extraction.keepOriginal()) {
             insertAt++;
         } else {
             multipart.removeBodyPart(index);
         }
-        for (MimeBodyPart part : extracted) {
+        for (MimeBodyPart part : extraction.parts()) {
             multipart.addBodyPart(part, insertAt++);
         }
     }
@@ -290,12 +324,12 @@ public class UnwrapTnef extends GenericMailet {
         throw new MessagingException("TNEF part no longer found in its multipart");
     }
 
-    private void replaceMessageContent(MimeMessage message, List<MimeBodyPart> extracted) throws MessagingException {
+    private void replaceMessageContent(MimeMessage message, Extraction extraction) throws MessagingException {
         MimeMultipart multipart = new MimeMultipart("mixed");
-        if (keepOriginal) {
+        if (extraction.keepOriginal()) {
             multipart.addBodyPart(copyOfTnefMessageContent(message));
         }
-        for (MimeBodyPart part : extracted) {
+        for (MimeBodyPart part : extraction.parts()) {
             multipart.addBodyPart(part);
         }
         message.setContent(multipart);
@@ -312,17 +346,18 @@ public class UnwrapTnef extends GenericMailet {
         }
     }
 
-    private Optional<List<MimeBodyPart>> extract(Part tnefPart) throws MessagingException, IOException {
+    private Optional<Extraction> extract(String mailName, Part tnefPart) throws MessagingException, IOException {
         Optional<byte[]> tnefBytes = readBounded(tnefPart);
         if (tnefBytes.isEmpty()) {
-            LOGGER.info("TNEF part exceeds {} bytes, leaving it untouched", maxTnefSize);
+            LOGGER.info("TNEF part of mail {} exceeds {} bytes, leaving it untouched", mailName, maxTnefSize);
             return Optional.empty();
         }
 
         HMEFMessage hmefMessage = new HMEFMessage(new ByteArrayInputStream(tnefBytes.get()));
         List<Attachment> attachments = hmefMessage.getAttachments();
         if (attachments.size() > maxAttachments) {
-            LOGGER.info("TNEF part contains {} attachments (more than {}), leaving it untouched", attachments.size(), maxAttachments);
+            LOGGER.info("TNEF part of mail {} contains {} attachments (more than {}), leaving it untouched",
+                mailName, attachments.size(), maxAttachments);
             return Optional.empty();
         }
 
@@ -334,13 +369,20 @@ public class UnwrapTnef extends GenericMailet {
                 parts.add(attachmentPart(RTF_BODY_FILENAME, "application/rtf", rtfBody.getBytes(StandardCharsets.ISO_8859_1)));
             }
         }
+        int failures = 0;
         for (int i = 0; i < attachments.size(); i++) {
             Attachment attachment = attachments.get(i);
-            byte[] contents = attachment.getContents();
-            if (contents == null) {
+            byte[] contents;
+            String filename;
+            try {
+                // Throws IllegalArgumentException when the attachment has no data section (eg embedded messages)
+                contents = attachment.getContents();
+                filename = attachmentFilename(attachment, i);
+            } catch (RuntimeException e) {
+                failures++;
+                LOGGER.warn("Could not extract attachment {} of the TNEF part of mail {}", i + 1, mailName, e);
                 continue;
             }
-            String filename = attachmentFilename(attachment, i);
             parts.add(attachmentPart(filename, guessContentType(filename), contents));
         }
 
@@ -348,7 +390,11 @@ public class UnwrapTnef extends GenericMailet {
         if (result.isEmpty()) {
             return Optional.empty();
         }
-        return Optional.of(result);
+        if (failures > 0) {
+            LOGGER.warn("{} attachment(s) of the TNEF part of mail {} could not be extracted, keeping the original TNEF part",
+                failures, mailName);
+        }
+        return Optional.of(new Extraction(result, keepOriginal || failures > 0));
     }
 
     private Optional<byte[]> readBounded(Part part) throws MessagingException, IOException {
@@ -416,6 +462,20 @@ public class UnwrapTnef extends GenericMailet {
         } catch (MessagingException e) {
             return null;
         }
+    }
+
+    private static boolean containsSignedOrEncryptedPart(Part part) throws MessagingException, IOException {
+        if (isSignedOrEncrypted(part)) {
+            return true;
+        }
+        if (part.isMimeType("multipart/*") && part.getContent() instanceof MimeMultipart multipart) {
+            for (int i = 0; i < multipart.getCount(); i++) {
+                if (containsSignedOrEncryptedPart(multipart.getBodyPart(i))) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static boolean isSignedOrEncrypted(Part part) throws MessagingException {
