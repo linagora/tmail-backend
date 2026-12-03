@@ -406,6 +406,53 @@ public class IdentityProvisionListenerTest {
         });
     }
 
+    private List<Identity> teamMailboxIdentities(Username user, TeamMailbox teamMailbox) {
+        return Flux.from(identityRepository.list(user))
+            .filter(identity -> identity.email().equals(teamMailbox.asMailAddress()))
+            .collectList()
+            .block();
+    }
+
+    private void addMember(TeamMailbox teamMailbox, TeamMailboxMember member) {
+        Mono.from(teamMailboxRepository.addMember(teamMailbox, member))
+            .subscribeOn(Schedulers.boundedElastic())
+            .block();
+    }
+
+    @Test
+    void shouldNotProvisionTeamMailboxIdentityWhenReaderAdded() throws AddressException {
+        TeamMailbox teamMailbox = TeamMailbox.asTeamMailbox(new MailAddress("marketing@james.org")).get();
+        Mono.from(teamMailboxRepository.createTeamMailbox(teamMailbox)).block();
+
+        addMember(teamMailbox, TeamMailboxMember.asReader(USER1));
+
+        assertThat(teamMailboxIdentities(USER1, teamMailbox)).isEmpty();
+    }
+
+    @Test
+    void shouldRemoveTeamMailboxIdentityWhenMemberDemotedToReader() throws AddressException {
+        TeamMailbox teamMailbox = TeamMailbox.asTeamMailbox(new MailAddress("marketing@james.org")).get();
+        Mono.from(teamMailboxRepository.createTeamMailbox(teamMailbox)).block();
+        addMember(teamMailbox, TeamMailboxMember.asMember(USER1));
+
+        addMember(teamMailbox, TeamMailboxMember.asReader(USER1));
+
+        assertThat(teamMailboxIdentities(USER1, teamMailbox)).isEmpty();
+    }
+
+    @Test
+    void shouldProvisionTeamMailboxIdentityWhenReaderPromotedToMember() throws AddressException {
+        TeamMailbox teamMailbox = TeamMailbox.asTeamMailbox(new MailAddress("marketing@james.org")).get();
+        Mono.from(teamMailboxRepository.createTeamMailbox(teamMailbox)).block();
+        addMember(teamMailbox, TeamMailboxMember.asReader(USER1));
+
+        addMember(teamMailbox, TeamMailboxMember.asMember(USER1));
+
+        assertThat(teamMailboxIdentities(USER1, teamMailbox))
+            .filteredOn(Identity::mayDelete)
+            .hasSize(1);
+    }
+
     @Test
     void shouldRemoveTeamMailboxIdentityWhenMemberRemoved() throws AddressException {
         TeamMailbox teamMailbox = TeamMailbox.asTeamMailbox(new MailAddress("marketing@james.org")).get();
