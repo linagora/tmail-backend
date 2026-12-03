@@ -345,6 +345,14 @@ alone - or when a TNEF part can not be parsed (a warning is logged; the mail is 
 dropped). A given TNEF part is left untouched when it exceeds `maxTnefSize`, contains more than
 `maxAttachments` files, or contains nothing to extract.
 
+The mail is also left untouched when its MIME structure nests more than 16 multiparts: the mailet
+never walks deeper, protecting the server against maliciously nested mails. The MIME tree is walked
+once, so mails without TNEF part, by far the most common, only pay for that walk.
+
+Filenames read from the TNEF container are not trusted: control characters (including CR and LF,
+which could otherwise inject MIME headers) and Unicode line separators are removed, as well as any
+leading path. A generated name is used when nothing is left.
+
 When some files of a TNEF part can not be extracted (for instance embedded Outlook messages),
 the other files are extracted and the original `winmail.dat` part is kept as well, whatever the
 value of `keepOriginal`, so that no data is lost. A warning is logged.
