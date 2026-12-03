@@ -335,8 +335,15 @@ The `UnwrapTnef` mailet replaces these TNEF attachments by the regular attachmen
    `application/vnd.ms-tnef`, or when its filename is `winmail.dat` (case-insensitive)
 3. Replaces each TNEF part by one `attachment` part per embedded file, base64 encoded, with the
    original filename and a content type guessed from the file extension (defaulting to
-   `application/octet-stream`)
+   `application/octet-stream`; `message/*` types such as `.eml` files, which can not be base64
+   encoded, become `application/octet-stream` too)
 4. Optionally adds the rich text body carried by the TNEF container as a `message.rtf` attachment
+
+When the TNEF part is one of the alternatives of a `multipart/alternative`, the extracted files
+(and the original TNEF part when kept) are not added as alternatives, which mail clients would hide:
+the TNEF part is removed from the alternative and the files are attached next to it, in its
+enclosing `multipart/mixed`, or in a new `multipart/mixed` wrapping the alternative. An alternative
+left empty is dropped.
 
 The mail is left untouched when it contains, at any depth, a signed or encrypted part
 (`multipart/signed`, `multipart/encrypted`, `application/pkcs7-mime`) - rewriting the MIME tree

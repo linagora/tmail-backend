@@ -24,6 +24,7 @@ import java.io.InputStream;
 import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -69,7 +70,14 @@ import com.google.common.collect.ImmutableMap;
  * Content-Type is <code>application/ms-tnef</code> or <code>application/vnd.ms-tnef</code>, or when its
  * filename is <code>winmail.dat</code> (case-insensitive). Each such part is replaced by one
  * <code>attachment</code> part per file embedded in the TNEF container (base64 encoded, Content-Type guessed
- * from the file extension, defaulting to <code>application/octet-stream</code>).</p>
+ * from the file extension, defaulting to <code>application/octet-stream</code>; <code>message/*</code> types, which
+ * can not be base64 encoded, become <code>application/octet-stream</code> too).</p>
+ *
+ * <p>When the TNEF part is an alternative of a <code>multipart/alternative</code>, the extracted files (and the
+ * original TNEF part when kept) are not added as alternatives, which mail clients would hide: the TNEF part is
+ * removed from the alternative and the files are attached next to it, in its enclosing
+ * <code>multipart/mixed</code> or in a new <code>multipart/mixed</code> wrapping the alternative. An alternative
+ * left empty is dropped.</p>
  *
  * <p>The mail is left untouched when:</p>
  * <ul>
@@ -216,7 +224,15 @@ public class UnwrapTnef extends GenericMailet {
     /**
      * A multipart of the MIME tree, with the part owning it and its enclosing container ({@code null} for the root).
      */
-    private record Container(Part owner, MimeMultipart multipart, Container parent) {
+    private record Container(Part owner, MimeMultipart multipart, Container parent, boolean alternative, boolean mixed) {
+        static Container of(Part owner, MimeMultipart multipart, Container parent) throws MessagingException {
+            return new Container(owner, multipart, parent,
+                owner.isMimeType("multipart/alternative"), owner.isMimeType("multipart/mixed"));
+        }
+
+        boolean hasMixedParent() {
+            return parent != null && parent.mixed();
+        }
     }
 
     /**
@@ -372,7 +388,7 @@ public class UnwrapTnef extends GenericMailet {
 
     private void scanMultipartPart(Scan scan, Part part, Container parent, MimeDepth depth) throws MessagingException, IOException {
         if (part.getContent() instanceof MimeMultipart multipart) {
-            scanMultipart(scan, new Container(part, multipart, parent), depth);
+            scanMultipart(scan, Container.of(part, multipart, parent), depth);
         }
     }
 
@@ -412,24 +428,89 @@ public class UnwrapTnef extends GenericMailet {
     private List<Action> plan(Scan scan) throws MessagingException, IOException {
         List<Action> actions = new ArrayList<>();
         Set<MimeMultipart> modifiedMultiparts = new HashSet<>();
+        // Parts taken out of a multipart/alternative, to be attached next to it rather than as alternatives
+        Map<MimeMultipart, List<BodyPart>> movedOutOfAlternatives = new HashMap<>();
         for (TnefCandidate candidate : scan.candidates()) {
             extract(scan.mail(), candidate.part()).ifPresent(extraction -> {
-                actions.add(replacement(candidate, extraction));
+                actions.add(replacement(candidate, extraction, movedOutOfAlternatives));
                 markModified(candidate.container(), modifiedMultiparts);
             });
         }
         // Re-attach the modified multiparts once all their children were processed, innermost first
         scan.containers().stream()
             .filter(container -> modifiedMultiparts.contains(container.multipart()))
-            .forEach(container -> actions.add(() -> container.owner().setContent(container.multipart())));
+            .forEach(container -> actions.add(reattachment(container,
+                movedOutOfAlternatives.getOrDefault(container.multipart(), ImmutableList.of()))));
         return actions;
     }
 
-    private Action replacement(TnefCandidate candidate, Extraction extraction) {
-        if (candidate.container() == null) {
+    private Action replacement(TnefCandidate candidate, Extraction extraction, Map<MimeMultipart, List<BodyPart>> movedOutOfAlternatives) {
+        Container container = candidate.container();
+        if (container == null) {
             return () -> replaceMessageContent((MimeMessage) candidate.part(), extraction);
         }
-        return () -> replacePart(candidate.container().multipart(), (BodyPart) candidate.part(), extraction);
+        BodyPart tnefPart = (BodyPart) candidate.part();
+        if (!container.alternative()) {
+            return () -> replacePart(container.multipart(), tnefPart, extraction);
+        }
+        // Extracted files are not alternative representations of the message: move them next to the alternative
+        movedOutOfAlternatives.computeIfAbsent(container.multipart(), key -> new ArrayList<>())
+            .addAll(partsMovedOutOfAlternative(tnefPart, extraction));
+        return () -> container.multipart().removeBodyPart(tnefPart);
+    }
+
+    private static List<BodyPart> partsMovedOutOfAlternative(BodyPart tnefPart, Extraction extraction) {
+        ImmutableList.Builder<BodyPart> parts = ImmutableList.builder();
+        if (extraction.keepOriginal()) {
+            parts.add(tnefPart);
+        }
+        return parts.addAll(extraction.parts()).build();
+    }
+
+    private static Action reattachment(Container container, List<BodyPart> movedOutOfAlternative) {
+        if (movedOutOfAlternative.isEmpty()) {
+            return () -> container.owner().setContent(container.multipart());
+        }
+        if (container.hasMixedParent()) {
+            return () -> attachNextToAlternative(container, movedOutOfAlternative);
+        }
+        return () -> wrapAlternative(container, movedOutOfAlternative);
+    }
+
+    /**
+     * The alternative already lives in a multipart/mixed: add the moved parts right after it in there, dropping the
+     * alternative if nothing is left in it.
+     */
+    private static void attachNextToAlternative(Container alternative, List<BodyPart> movedParts) throws MessagingException {
+        MimeMultipart mixed = alternative.parent().multipart();
+        BodyPart alternativePart = (BodyPart) alternative.owner();
+        int insertAt = indexOf(mixed, alternativePart);
+        if (alternative.multipart().getCount() == 0) {
+            mixed.removeBodyPart(insertAt);
+        } else {
+            alternativePart.setContent(alternative.multipart());
+            insertAt++;
+        }
+        for (BodyPart part : movedParts) {
+            mixed.addBodyPart(part, insertAt++);
+        }
+    }
+
+    /**
+     * Replaces the alternative, in its owner, by a new multipart/mixed holding the alternative (unless nothing is
+     * left in it) followed by the moved parts.
+     */
+    private static void wrapAlternative(Container alternative, List<BodyPart> movedParts) throws MessagingException {
+        MimeMultipart mixed = new MimeMultipart("mixed");
+        if (alternative.multipart().getCount() > 0) {
+            MimeBodyPart alternativePart = new MimeBodyPart();
+            alternativePart.setContent(alternative.multipart());
+            mixed.addBodyPart(alternativePart);
+        }
+        for (BodyPart part : movedParts) {
+            mixed.addBodyPart(part);
+        }
+        alternative.owner().setContent(mixed);
     }
 
     private static void markModified(Container container, Set<MimeMultipart> modifiedMultiparts) {
@@ -594,6 +675,17 @@ public class UnwrapTnef extends GenericMailet {
             .orElse(OCTET_STREAM);
     }
 
+    /**
+     * Attachments are base64 encoded, which RFC 2046 forbids for message/* (eg message/rfc822 for .eml files): such
+     * types, as well as types carrying header unsafe characters, fall back to application/octet-stream.
+     */
+    private static String base64CompatibleContentType(String contentType) {
+        if (HEADER_UNSAFE_CHARACTERS.matcher(contentType).find() || contentType.toLowerCase(Locale.US).startsWith("message/")) {
+            return OCTET_STREAM;
+        }
+        return contentType;
+    }
+
     private static String removeHeaderUnsafeCharacters(String value) {
         return HEADER_UNSAFE_CHARACTERS.matcher(value).replaceAll("");
     }
@@ -605,7 +697,7 @@ public class UnwrapTnef extends GenericMailet {
         String safeFilename = Optional.of(removeHeaderUnsafeCharacters(filename).trim())
             .filter(name -> !name.isEmpty())
             .orElse(DEFAULT_ATTACHMENT_NAME);
-        String safeContentType = HEADER_UNSAFE_CHARACTERS.matcher(contentType).find() ? OCTET_STREAM : contentType;
+        String safeContentType = base64CompatibleContentType(contentType);
         MimeBodyPart part = new MimeBodyPart();
         part.setDataHandler(new DataHandler(new ByteArrayDataSource(contents, safeContentType)));
         part.setHeader("Content-Type", safeContentType);

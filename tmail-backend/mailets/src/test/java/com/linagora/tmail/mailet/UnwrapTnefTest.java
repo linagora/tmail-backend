@@ -919,6 +919,146 @@ class UnwrapTnefTest {
             .anyMatch(line -> line.contains("filename*=") && line.contains("UTF-8''"));
     }
 
+    @Test
+    void tnefInRootAlternativeShouldBeAttachedNextToTheAlternative() throws Exception {
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setContent(textAndHtmlAlternatives()
+                .addBody(tnefPart())
+                .build()));
+
+        mailet.service(mail);
+
+        MimeMessage message = reparse(mail.getMessage());
+        assertThat(message.isMimeType("multipart/mixed")).isTrue();
+        MimeMultipart root = (MimeMultipart) message.getContent();
+        assertThat(root.getCount()).isEqualTo(7);
+        assertThat(root.getBodyPart(0).isMimeType("multipart/alternative")).isTrue();
+        assertThat(((MimeMultipart) root.getBodyPart(0).getContent()).getCount()).isEqualTo(2);
+        assertThat(attachments(message))
+            .extracting(ExtractedPart::filename)
+            .containsExactly("message.rtf", "quick.doc", "quick.html", "quick.pdf", "quick.txt", "quick.xml");
+    }
+
+    @Test
+    void tnefInAlternativeNestedInMixedShouldBeAttachedInTheEnclosingMixed() throws Exception {
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setMultipartWithBodyParts(
+                MimeMessageBuilder.bodyPartBuilder().data(textAndHtmlAlternatives()
+                    .addBody(tnefPart())
+                    .build()),
+                MimeMessageBuilder.bodyPartBuilder()
+                    .data("%PDF-1.4".getBytes(StandardCharsets.US_ASCII))
+                    .type("application/pdf")
+                    .filename("report.pdf")
+                    .disposition("attachment")));
+
+        mailet.service(mail);
+
+        MimeMessage message = reparse(mail.getMessage());
+        MimeMultipart root = (MimeMultipart) message.getContent();
+        assertThat(root.getCount()).isEqualTo(8);
+        assertThat(root.getBodyPart(0).isMimeType("multipart/alternative")).isTrue();
+        assertThat(((MimeMultipart) root.getBodyPart(0).getContent()).getCount()).isEqualTo(2);
+        for (int i = 1; i < root.getCount(); i++) {
+            assertThat(root.getBodyPart(i).isMimeType("multipart/*")).isFalse();
+        }
+        assertThat(attachments(message))
+            .extracting(ExtractedPart::filename)
+            .containsExactly("message.rtf", "quick.doc", "quick.html", "quick.pdf", "quick.txt", "quick.xml", "report.pdf");
+    }
+
+    @Test
+    void originalTnefPartKeptFromAnAlternativeShouldBeAttachedNextToTheAlternative() throws Exception {
+        mailet.init(FakeMailetConfig.builder()
+            .setProperty("keepOriginal", "true")
+            .build());
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setContent(textAndHtmlAlternatives()
+                .addBody(tnefPart())
+                .build()));
+
+        mailet.service(mail);
+
+        MimeMessage message = reparse(mail.getMessage());
+        MimeMultipart root = (MimeMultipart) message.getContent();
+        assertThat(root.getBodyPart(0).isMimeType("multipart/alternative")).isTrue();
+        assertThat(((MimeMultipart) root.getBodyPart(0).getContent()).getCount()).isEqualTo(2);
+        assertThat(attachments(message))
+            .extracting(ExtractedPart::filename)
+            .containsExactly("winmail.dat", "message.rtf", "quick.doc", "quick.html", "quick.pdf", "quick.txt", "quick.xml");
+    }
+
+    @Test
+    void rootAlternativeLeftEmptyShouldBeDropped() throws Exception {
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setContent(MimeMessageBuilder.multipartBuilder()
+                .subType("alternative")
+                .addBody(tnefPart())
+                .build()));
+
+        mailet.service(mail);
+
+        MimeMessage message = reparse(mail.getMessage());
+        assertThat(message.isMimeType("multipart/mixed")).isTrue();
+        MimeMultipart root = (MimeMultipart) message.getContent();
+        assertThat(root.getCount()).isEqualTo(6);
+        assertThat(attachments(message))
+            .extracting(ExtractedPart::filename)
+            .containsExactly("message.rtf", "quick.doc", "quick.html", "quick.pdf", "quick.txt", "quick.xml");
+    }
+
+    @Test
+    void nestedAlternativeLeftEmptyShouldBeDropped() throws Exception {
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setMultipartWithBodyParts(
+                textPart("Hello"),
+                MimeMessageBuilder.bodyPartBuilder().data(MimeMessageBuilder.multipartBuilder()
+                    .subType("alternative")
+                    .addBody(tnefPart())
+                    .build())));
+
+        mailet.service(mail);
+
+        MimeMessage message = reparse(mail.getMessage());
+        MimeMultipart root = (MimeMultipart) message.getContent();
+        assertThat(root.getCount()).isEqualTo(7);
+        for (int i = 0; i < root.getCount(); i++) {
+            assertThat(root.getBodyPart(i).isMimeType("multipart/*")).isFalse();
+        }
+        assertThat(textContents(message)).containsExactly("Hello");
+        assertThat(attachments(message))
+            .extracting(ExtractedPart::filename)
+            .containsExactly("message.rtf", "quick.doc", "quick.html", "quick.pdf", "quick.txt", "quick.xml");
+    }
+
+    @Test
+    void extractedEmlFileShouldNotBeABase64EncodedMessageRfc822() throws Exception {
+        TnefBuilder tnef = new TnefBuilder()
+            .attachment(new TnefFile("forwarded.eml", "Subject: hi\r\n\r\nbody\r\n".getBytes(StandardCharsets.US_ASCII)));
+        Mail mail = mailOf(MimeMessageBuilder.mimeMessageBuilder()
+            .setMultipartWithBodyParts(
+                textPart("Hello"),
+                tnefPart(tnef)));
+
+        mailet.service(mail);
+
+        MimeBodyPart extracted = (MimeBodyPart) ((MimeMultipart) reparse(mail.getMessage()).getContent()).getBodyPart(1);
+        assertThat(extracted.getFileName()).isEqualTo("forwarded.eml");
+        assertThat(new ContentType(extracted.getContentType()).getBaseType()).isEqualTo("application/octet-stream");
+        assertThat(extracted.getEncoding()).isEqualTo("base64");
+        try (InputStream inputStream = extracted.getInputStream()) {
+            assertThat(new String(inputStream.readAllBytes(), StandardCharsets.US_ASCII)).isEqualTo("Subject: hi\r\n\r\nbody\r\n");
+        }
+    }
+
+    @Test
+    void attachmentPartShouldNotUseMessageContentTypes() throws Exception {
+        MimeBodyPart part = UnwrapTnef.attachmentPart("mail.eml", UnwrapTnef.guessContentType("mail.eml"),
+            "Subject: hi\r\n\r\nbody\r\n".getBytes(StandardCharsets.US_ASCII));
+
+        assertThat(new ContentType(part.getContentType()).getBaseType()).isEqualTo("application/octet-stream");
+    }
+
     @Nested
     class ContentTypeGuessing {
         @Test
@@ -971,6 +1111,13 @@ class UnwrapTnefTest {
                     .build()))
                 .isInstanceOf(MessagingException.class);
         }
+    }
+
+    private static MimeMessageBuilder.MultipartBuilder textAndHtmlAlternatives() throws MessagingException, IOException {
+        return MimeMessageBuilder.multipartBuilder()
+            .subType("alternative")
+            .addBody(textPart("Plain"))
+            .addBody(MimeMessageBuilder.bodyPartBuilder().data("<p>Html</p>").type("text/html; charset=UTF-8"));
     }
 
     private static MimeMessageBuilder.BodyPartBuilder textPart(String text) {
