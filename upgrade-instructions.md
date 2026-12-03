@@ -16,6 +16,31 @@ You can also find more detailed instructions for releases under the respective s
 
 Note: this section is in progress. It will be updated during all the development process until the release.
 
+### Per domain DKIM signing
+
+Concerned product: Distributed TMail, Postgres TMail
+
+Add `dkim_selector`, `dkim_private_key` and `dkim_public_key` columns to the `domains` table, storing the DKIM material of each domain,
+used by the `DomainDKIMSign` mailet and managed through the `/domains/{domain}/dkim` WebAdmin routes.
+
+**IMPORTANT: These commands must be executed BEFORE deploying the new version.**
+
+#### Cassandra
+
+```cql
+ALTER TABLE domains ADD dkim_selector text;
+ALTER TABLE domains ADD dkim_private_key text;
+ALTER TABLE domains ADD dkim_public_key text;
+```
+
+#### Postgres
+
+```sql
+ALTER TABLE domains ADD COLUMN IF NOT EXISTS dkim_selector VARCHAR;
+ALTER TABLE domains ADD COLUMN IF NOT EXISTS dkim_private_key VARCHAR;
+ALTER TABLE domains ADD COLUMN IF NOT EXISTS dkim_public_key VARCHAR;
+```
+
 ### Calendar: invitation sender warnings and imports
 
 Concerned products: deployments using the OpenPaaS / esn-sabre calendar integration (`openpaas.properties`).

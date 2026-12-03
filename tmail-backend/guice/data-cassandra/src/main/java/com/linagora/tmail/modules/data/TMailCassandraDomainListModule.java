@@ -29,6 +29,8 @@ import com.google.inject.AbstractModule;
 import com.google.inject.Scopes;
 import com.google.inject.multibindings.Multibinder;
 import com.google.inject.multibindings.ProvidesIntoSet;
+import com.linagora.tmail.dkim.DomainDkimRepository;
+import com.linagora.tmail.domainlist.cassandra.CassandraDomainDkimRepository;
 import com.linagora.tmail.domainlist.cassandra.TMailCassandraDomainListDataDefinition;
 import com.linagora.tmail.domainlist.cassandra.TmailCassandraDomainList;
 
@@ -40,6 +42,9 @@ public class TMailCassandraDomainListModule extends AbstractModule {
 
         bind(TmailCassandraDomainList.class).in(Scopes.SINGLETON);
         bind(DomainList.class).to(TmailCassandraDomainList.class);
+
+        bind(CassandraDomainDkimRepository.class).in(Scopes.SINGLETON);
+        bind(DomainDkimRepository.class).to(CassandraDomainDkimRepository.class);
         Multibinder.newSetBinder(binder(), CassandraDataDefinition.class).addBinding().toInstance(TMailCassandraDomainListDataDefinition.MODULE);
     }
 

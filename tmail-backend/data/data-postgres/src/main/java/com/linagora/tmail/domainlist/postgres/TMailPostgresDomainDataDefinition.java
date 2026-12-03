@@ -57,6 +57,9 @@ public interface TMailPostgresDomainDataDefinition {
         Field<Boolean> CAN_UPGRADE = DSL.field("can_upgrade", SQLDataType.BOOLEAN);
         Field<Boolean> IS_PAYING = DSL.field("is_paying", SQLDataType.BOOLEAN);
         Field<JSONB> SIGNATURE_TEMPLATES = DSL.field("signature_templates", SQLDataType.JSONB);
+        Field<String> DKIM_SELECTOR = DSL.field("dkim_selector", SQLDataType.VARCHAR);
+        Field<String> DKIM_PRIVATE_KEY = DSL.field("dkim_private_key", SQLDataType.VARCHAR);
+        Field<String> DKIM_PUBLIC_KEY = DSL.field("dkim_public_key", SQLDataType.VARCHAR);
 
         PostgresTable TABLE = PostgresTable.name(TABLE_NAME.getName())
             .createTableStep(((dsl, tableName) -> dsl.createTableIfNotExists(tableName)
@@ -75,6 +78,9 @@ public interface TMailPostgresDomainDataDefinition {
                 .column(CAN_UPGRADE)
                 .column(IS_PAYING)
                 .column(SIGNATURE_TEMPLATES)
+                .column(DKIM_SELECTOR)
+                .column(DKIM_PRIVATE_KEY)
+                .column(DKIM_PUBLIC_KEY)
                 .primaryKey(DOMAIN)))
             .disableRowLevelSecurity()
             .build();
