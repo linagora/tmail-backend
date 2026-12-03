@@ -71,34 +71,65 @@ public final class ICalendarAttachExtractor {
     @VisibleForTesting
     static void extract(Reader calendar, Consumer<CalendarAttach> consumer) throws IOException {
         BufferedReader reader = new BufferedReader(calendar);
-        ContentLines contentLines = new ContentLines(consumer);
-        LogicalLine line = new LogicalLine();
-        boolean afterLineBreak = false;
+        Unfolder unfolder = new Unfolder(new ContentLines(consumer));
         int read;
         while ((read = reader.read()) != -1) {
-            char c = (char) read;
-            if (c == '\r') {
-                continue;
-            }
-            if (c == '\n') {
-                if (afterLineBreak) {
-                    // Empty line
-                    contentLines.accept(line.complete());
-                }
-                afterLineBreak = true;
-                continue;
-            }
-            if (afterLineBreak) {
-                afterLineBreak = false;
-                if (c == ' ' || c == '\t') {
-                    // Folding: the logical line goes on
-                    continue;
-                }
-                contentLines.accept(line.complete());
-            }
-            line.append(c);
+            unfolder.accept((char) read);
         }
-        contentLines.accept(line.complete());
+        unfolder.end();
+    }
+
+    private enum UnfoldingState {
+        IN_LINE,
+        // A line break was read: the next character tells whether the content line goes on (folding) or ends
+        AFTER_LINE_BREAK
+    }
+
+    /**
+     * Unfolds the content lines on the fly: CR are dropped, and a line break followed by a space or a tab is removed.
+     */
+    private static final class Unfolder {
+        private final ContentLines contentLines;
+        private final LogicalLine line = new LogicalLine();
+        private UnfoldingState state = UnfoldingState.IN_LINE;
+
+        Unfolder(ContentLines contentLines) {
+            this.contentLines = contentLines;
+        }
+
+        void accept(char c) {
+            switch (c) {
+                case '\r' -> {
+                }
+                case '\n' -> onLineBreak();
+                default -> onCharacter(c);
+            }
+        }
+
+        void end() {
+            contentLines.accept(line.complete());
+        }
+
+        private void onLineBreak() {
+            if (state == UnfoldingState.AFTER_LINE_BREAK) {
+                // Empty line
+                end();
+            }
+            state = UnfoldingState.AFTER_LINE_BREAK;
+        }
+
+        private void onCharacter(char c) {
+            if (state == UnfoldingState.IN_LINE) {
+                line.append(c);
+                return;
+            }
+            state = UnfoldingState.IN_LINE;
+            if (c != ' ' && c != '\t') {
+                // Not folded: a new content line starts
+                end();
+                line.append(c);
+            }
+        }
     }
 
     /**
@@ -190,19 +221,85 @@ public final class ICalendarAttachExtractor {
      * States of the RFC 5545 content line automaton: <code>name *(";" param-name "=" param-value *("," param-value))
      * ":" value</code>, a param-value being either a quoted string (which may contain ':', ';' and ',') or a sequence
      * of safe characters. Only the first value of multi-valued parameters is kept: the parameters used here are
-     * single-valued.
+     * single-valued. Each state tells whether a ':' read in it starts the value, and its transition for any other
+     * character.
      */
     private enum State {
-        NAME,
-        PARAMETER_NAME,
-        PARAMETER_VALUE_START,
-        UNQUOTED_PARAMETER_VALUE,
-        QUOTED_PARAMETER_VALUE,
-        QUOTED_PARAMETER_VALUE_END,
-        NEXT_PARAMETER_VALUE_START,
-        NEXT_UNQUOTED_PARAMETER_VALUE,
-        NEXT_QUOTED_PARAMETER_VALUE,
-        INVALID
+        NAME(true) {
+            @Override
+            State next(ContentLineParser parser, char c) {
+                return c == ';' ? PARAMETER_NAME : NAME;
+            }
+        },
+        PARAMETER_NAME(false) {
+            @Override
+            State next(ContentLineParser parser, char c) {
+                return parser.onParameterName(c);
+            }
+        },
+        PARAMETER_VALUE_START(true) {
+            @Override
+            State next(ContentLineParser parser, char c) {
+                return c == '"' ? QUOTED_PARAMETER_VALUE : parser.onUnquotedParameterValue(c);
+            }
+        },
+        UNQUOTED_PARAMETER_VALUE(true) {
+            @Override
+            State next(ContentLineParser parser, char c) {
+                return parser.onUnquotedParameterValue(c);
+            }
+        },
+        QUOTED_PARAMETER_VALUE(false) {
+            @Override
+            State next(ContentLineParser parser, char c) {
+                return parser.onQuotedParameterValue(c);
+            }
+        },
+        QUOTED_PARAMETER_VALUE_END(true) {
+            @Override
+            State next(ContentLineParser parser, char c) {
+                return parser.onParameterValueEnd(c);
+            }
+        },
+        NEXT_PARAMETER_VALUE_START(true) {
+            @Override
+            State next(ContentLineParser parser, char c) {
+                return c == '"' ? NEXT_QUOTED_PARAMETER_VALUE : parser.onNextUnquotedParameterValue(c);
+            }
+        },
+        NEXT_UNQUOTED_PARAMETER_VALUE(true) {
+            @Override
+            State next(ContentLineParser parser, char c) {
+                return parser.onNextUnquotedParameterValue(c);
+            }
+        },
+        NEXT_QUOTED_PARAMETER_VALUE(false) {
+            @Override
+            State next(ContentLineParser parser, char c) {
+                return c == '"' ? QUOTED_PARAMETER_VALUE_END : NEXT_QUOTED_PARAMETER_VALUE;
+            }
+        },
+        INVALID(false) {
+            @Override
+            State next(ContentLineParser parser, char c) {
+                return INVALID;
+            }
+        };
+
+        private final boolean parameterListEnd;
+
+        State(boolean parameterListEnd) {
+            this.parameterListEnd = parameterListEnd;
+        }
+
+        /**
+         * Whether a ':' read in this state ends the parameter list, the value starting after it.
+         */
+        boolean isParameterListEnd() {
+            return parameterListEnd;
+        }
+
+        abstract State next(ContentLineParser parser, char c);
     }
 
     private static final class ContentLineParser {
@@ -214,39 +311,16 @@ public final class ICalendarAttachExtractor {
         Optional<CalendarAttach> parse(String line) {
             for (int i = 0; i < line.length(); i++) {
                 char c = line.charAt(i);
-                if (c == ':' && isParameterListEnd()) {
+                if (c == ':' && state.isParameterListEnd()) {
                     endParameter();
                     return toAttach(line.substring(i + 1));
                 }
-                state = next(c);
+                state = state.next(this, c);
                 if (state == State.INVALID) {
                     return Optional.empty();
                 }
             }
             return Optional.empty();
-        }
-
-        private boolean isParameterListEnd() {
-            return switch (state) {
-                case NAME, PARAMETER_VALUE_START, UNQUOTED_PARAMETER_VALUE, QUOTED_PARAMETER_VALUE_END,
-                     NEXT_PARAMETER_VALUE_START, NEXT_UNQUOTED_PARAMETER_VALUE -> true;
-                case PARAMETER_NAME, QUOTED_PARAMETER_VALUE, NEXT_QUOTED_PARAMETER_VALUE, INVALID -> false;
-            };
-        }
-
-        private State next(char c) {
-            return switch (state) {
-                case NAME -> c == ';' ? State.PARAMETER_NAME : State.NAME;
-                case PARAMETER_NAME -> onParameterName(c);
-                case PARAMETER_VALUE_START -> c == '"' ? State.QUOTED_PARAMETER_VALUE : onUnquotedParameterValue(c);
-                case UNQUOTED_PARAMETER_VALUE -> onUnquotedParameterValue(c);
-                case QUOTED_PARAMETER_VALUE -> onQuotedParameterValue(c);
-                case QUOTED_PARAMETER_VALUE_END -> onParameterValueEnd(c);
-                case NEXT_PARAMETER_VALUE_START -> c == '"' ? State.NEXT_QUOTED_PARAMETER_VALUE : onNextUnquotedParameterValue(c);
-                case NEXT_UNQUOTED_PARAMETER_VALUE -> onNextUnquotedParameterValue(c);
-                case NEXT_QUOTED_PARAMETER_VALUE -> c == '"' ? State.QUOTED_PARAMETER_VALUE_END : State.NEXT_QUOTED_PARAMETER_VALUE;
-                case INVALID -> State.INVALID;
-            };
         }
 
         private State onParameterName(char c) {

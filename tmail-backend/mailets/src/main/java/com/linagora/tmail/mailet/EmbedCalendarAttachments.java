@@ -35,6 +35,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 import jakarta.activation.DataHandler;
@@ -161,8 +162,8 @@ public class EmbedCalendarAttachments extends GenericMailet {
     static final String TOTAL_TIMEOUT = "totalTimeout";
 
     private static final String DEFAULT_MAX_ATTACHMENT_SIZE = "20M";
-    private static final int DEFAULT_MAX_CONCURRENT_DOWNLOADS = 2;
-    private static final int DEFAULT_MAX_ATTACHMENTS = 10;
+    private static final String DEFAULT_MAX_CONCURRENT_DOWNLOADS = "2";
+    private static final String DEFAULT_MAX_ATTACHMENTS = "10";
     private static final String DEFAULT_CONNECT_TIMEOUT = "10s";
     private static final String DEFAULT_DOWNLOAD_TIMEOUT = "60s";
     private static final String DEFAULT_TOTAL_TIMEOUT = "120s";
@@ -277,13 +278,13 @@ public class EmbedCalendarAttachments extends GenericMailet {
     public void init() throws MessagingException {
         configuration = new Configuration(
             parseAllowedUrls(),
-            parseSize(MAX_MESSAGE_SIZE, Optional.empty()),
-            parseSize(MAX_ATTACHMENT_SIZE, Optional.of(DEFAULT_MAX_ATTACHMENT_SIZE)),
-            parseStrictlyPositiveInt(MAX_CONCURRENT_DOWNLOADS, DEFAULT_MAX_CONCURRENT_DOWNLOADS),
-            parseStrictlyPositiveInt(MAX_ATTACHMENTS, DEFAULT_MAX_ATTACHMENTS),
-            parseDuration(CONNECT_TIMEOUT, DEFAULT_CONNECT_TIMEOUT),
-            parseDuration(DOWNLOAD_TIMEOUT, DEFAULT_DOWNLOAD_TIMEOUT),
-            parseDuration(TOTAL_TIMEOUT, DEFAULT_TOTAL_TIMEOUT));
+            read(MAX_MESSAGE_SIZE_PARAMETER),
+            read(MAX_ATTACHMENT_SIZE_PARAMETER),
+            read(MAX_CONCURRENT_DOWNLOADS_PARAMETER),
+            read(MAX_ATTACHMENTS_PARAMETER),
+            read(CONNECT_TIMEOUT_PARAMETER),
+            read(DOWNLOAD_TIMEOUT_PARAMETER),
+            read(TOTAL_TIMEOUT_PARAMETER));
         if (downloader == null) {
             downloader = new HttpCalendarAttachmentDownloader(configuration.connectTimeout(), configuration.downloadTimeout());
         }
@@ -309,34 +310,50 @@ public class EmbedCalendarAttachments extends GenericMailet {
         T parse(String value) throws Exception;
     }
 
-    private static <T> T parse(String parameter, String value, Parser<T> parser) throws MessagingException {
+    /**
+     * An init parameter: its name, its default value (none when required), how to parse it and its constraint.
+     */
+    private record InitParameter<T>(String name, Optional<String> defaultValue, Parser<T> parser, Predicate<T> isValid,
+                                    String expectation) {
+    }
+
+    private static final Parser<Long> SIZE = raw -> Size.parse(raw).asBytes();
+    private static final Predicate<Long> IS_VALID_SIZE = bytes -> bytes > 0 && bytes < Integer.MAX_VALUE;
+    private static final String VALID_SIZE = "strictly positive and lower than 2G";
+    private static final Parser<Integer> INTEGER = raw -> Integer.parseInt(raw.trim());
+    private static final Parser<Duration> DURATION = raw -> DurationParser.parse(raw, ChronoUnit.SECONDS);
+    private static final Predicate<Duration> IS_POSITIVE_DURATION = duration -> !duration.isZero() && !duration.isNegative();
+    private static final String STRICTLY_POSITIVE = "strictly positive";
+
+    private static final InitParameter<Long> MAX_MESSAGE_SIZE_PARAMETER = new InitParameter<>(MAX_MESSAGE_SIZE,
+        Optional.empty(), SIZE, IS_VALID_SIZE, VALID_SIZE);
+    private static final InitParameter<Long> MAX_ATTACHMENT_SIZE_PARAMETER = new InitParameter<>(MAX_ATTACHMENT_SIZE,
+        Optional.of(DEFAULT_MAX_ATTACHMENT_SIZE), SIZE, IS_VALID_SIZE, VALID_SIZE);
+    private static final InitParameter<Integer> MAX_CONCURRENT_DOWNLOADS_PARAMETER = new InitParameter<>(MAX_CONCURRENT_DOWNLOADS,
+        Optional.of(DEFAULT_MAX_CONCURRENT_DOWNLOADS), INTEGER, count -> count > 0, STRICTLY_POSITIVE);
+    private static final InitParameter<Integer> MAX_ATTACHMENTS_PARAMETER = new InitParameter<>(MAX_ATTACHMENTS,
+        Optional.of(DEFAULT_MAX_ATTACHMENTS), INTEGER, count -> count > 0, STRICTLY_POSITIVE);
+    private static final InitParameter<Duration> CONNECT_TIMEOUT_PARAMETER = new InitParameter<>(CONNECT_TIMEOUT,
+        Optional.of(DEFAULT_CONNECT_TIMEOUT), DURATION, IS_POSITIVE_DURATION, STRICTLY_POSITIVE);
+    private static final InitParameter<Duration> DOWNLOAD_TIMEOUT_PARAMETER = new InitParameter<>(DOWNLOAD_TIMEOUT,
+        Optional.of(DEFAULT_DOWNLOAD_TIMEOUT), DURATION, IS_POSITIVE_DURATION, STRICTLY_POSITIVE);
+    private static final InitParameter<Duration> TOTAL_TIMEOUT_PARAMETER = new InitParameter<>(TOTAL_TIMEOUT,
+        Optional.of(DEFAULT_TOTAL_TIMEOUT), DURATION, IS_POSITIVE_DURATION, STRICTLY_POSITIVE);
+
+    private <T> T read(InitParameter<T> parameter) throws MessagingException {
+        String value = Optional.ofNullable(getInitParameter(parameter.name())).or(parameter::defaultValue)
+            .orElseThrow(() -> new MessagingException(parameter.name() + " is required"));
+        return Optional.of(parse(parameter, value))
+            .filter(parameter.isValid())
+            .orElseThrow(() -> new MessagingException(parameter.name() + " must be " + parameter.expectation() + ", got " + value));
+    }
+
+    private static <T> T parse(InitParameter<T> parameter, String value) throws MessagingException {
         try {
-            return parser.parse(value);
+            return parameter.parser().parse(value);
         } catch (Exception e) {
-            throw new MessagingException("Invalid " + parameter + ": " + value, e);
+            throw new MessagingException("Invalid " + parameter.name() + ": " + value, e);
         }
-    }
-
-    private long parseSize(String parameter, Optional<String> defaultValue) throws MessagingException {
-        String value = Optional.ofNullable(getInitParameter(parameter)).or(() -> defaultValue)
-            .orElseThrow(() -> new MessagingException(parameter + " is required"));
-        return Optional.of(parse(parameter, value, raw -> Size.parse(raw).asBytes()))
-            .filter(bytes -> bytes > 0 && bytes < Integer.MAX_VALUE)
-            .orElseThrow(() -> new MessagingException(parameter + " must be strictly positive and lower than 2G, got " + value));
-    }
-
-    private int parseStrictlyPositiveInt(String parameter, int defaultValue) throws MessagingException {
-        String value = getInitParameter(parameter, String.valueOf(defaultValue));
-        return Optional.of(parse(parameter, value, raw -> Integer.parseInt(raw.trim())))
-            .filter(parsed -> parsed > 0)
-            .orElseThrow(() -> new MessagingException(parameter + " must be strictly positive, got " + value));
-    }
-
-    private Duration parseDuration(String parameter, String defaultValue) throws MessagingException {
-        String value = getInitParameter(parameter, defaultValue);
-        return Optional.of(parse(parameter, value, raw -> DurationParser.parse(raw, ChronoUnit.SECONDS)))
-            .filter(duration -> !duration.isZero() && !duration.isNegative())
-            .orElseThrow(() -> new MessagingException(parameter + " must be strictly positive, got " + value));
     }
 
     @Override
@@ -408,33 +425,54 @@ public class EmbedCalendarAttachments extends GenericMailet {
 
     private Scan scan(Mail mail, MimeMessage message) throws MessagingException, IOException {
         Scan scan = new Scan(mail);
-        scan(scan, message, 0);
+        scan(scan, message, MimeDepth.ROOT);
         return scan;
     }
 
-    private void scan(Scan scan, Part part, int depth) throws MessagingException, IOException {
+    /**
+     * Number of multiparts enclosing a part.
+     */
+    private record MimeDepth(int value) {
+        static final MimeDepth ROOT = new MimeDepth(0);
+
+        MimeDepth child() {
+            return new MimeDepth(value + 1);
+        }
+
+        boolean exceedsLimit() {
+            return value >= MAX_MIME_DEPTH;
+        }
+    }
+
+    private void scan(Scan scan, Part part, MimeDepth depth) throws MessagingException, IOException {
         if (scan.signedOrEncryptedPart) {
             return;
         }
         if (isAnyMimeType(part, SIGNED_OR_ENCRYPTED_MIME_TYPES)) {
             // Saving the modified message could alter the signed content (header folding, transfer encodings...)
             scan.signedOrEncryptedPart = true;
+        } else if (part.isMimeType("multipart/*")) {
+            scanMultipart(scan, part, depth);
+        } else if (isCalendar(part)) {
+            scanCalendar(scan, part);
+        }
+    }
+
+    private void scanMultipart(Scan scan, Part part, MimeDepth depth) throws MessagingException, IOException {
+        if (depth.exceedsLimit()) {
+            LOGGER.info("Mail {} has a MIME structure deeper than {} levels, ignoring its deepest parts", scan.mail.getName(), MAX_MIME_DEPTH);
             return;
         }
-        if (part.isMimeType("multipart/*")) {
-            if (depth >= MAX_MIME_DEPTH) {
-                LOGGER.info("Mail {} has a MIME structure deeper than {} levels, ignoring its deepest parts", scan.mail.getName(), MAX_MIME_DEPTH);
-                return;
+        if (part.getContent() instanceof MimeMultipart multipart) {
+            for (int i = 0; i < multipart.getCount(); i++) {
+                scan(scan, multipart.getBodyPart(i), depth.child());
             }
-            if (part.getContent() instanceof MimeMultipart multipart) {
-                for (int i = 0; i < multipart.getCount(); i++) {
-                    scan(scan, multipart.getBodyPart(i), depth + 1);
-                }
-            }
-        } else if (isCalendar(part)) {
-            try (InputStream calendar = part.getInputStream()) {
-                ICalendarAttachExtractor.extract(calendar, scan::add);
-            }
+        }
+    }
+
+    private static void scanCalendar(Scan scan, Part part) throws MessagingException, IOException {
+        try (InputStream calendar = part.getInputStream()) {
+            ICalendarAttachExtractor.extract(calendar, scan::add);
         }
     }
 
