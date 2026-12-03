@@ -120,6 +120,18 @@ The labels can be composed within email filtering rules for even better automati
 
 xref:tmail-backend/jmap-extensions/jmapLabels.adoc[Read more]...
 
+== Restricted distribution
+
+Keep an email among its recipients!
+
+A sender marks an email as restricted distribution ("diffusion restreinte"):
+
+- Its recipients see it with a read-only label, and their client does not let them forward it, print it or add recipients.
+- An answer to it is restricted as well.
+- TMail never delivers it outside the platform, and bounces it to its sender instead.
+
+xref:tmail-backend/features/restricted-distribution.adoc[Read more]...
+
 == Settings
 
 TMail allows a client to store per-user settings on the backend side.

@@ -32,6 +32,7 @@
 *** xref:tmail-backend/features/tmailRateLimiting.adoc[]
 *** xref:tmail-backend/features/ldapMailingLists.adoc[]
 *** xref:tmail-backend/features/openpaas-integration.adoc[]
+*** xref:tmail-backend/features/restricted-distribution.adoc[]
 ** xref:tmail-backend/imap-extensions/index.adoc[]
 *** xref:tmail-backend/imap-extensions/imapAuthDelegationExtension.adoc[]
 ** xref:tmail-backend/jmap-extensions/index.adoc[]
