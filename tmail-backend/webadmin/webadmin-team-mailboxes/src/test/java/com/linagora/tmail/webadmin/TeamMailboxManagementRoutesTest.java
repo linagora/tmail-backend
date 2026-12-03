@@ -78,6 +78,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import com.linagora.tmail.james.jmap.contact.InMemoryEmailAddressContactSearchEngine;
 import com.linagora.tmail.james.jmap.team.mailboxes.TeamMailboxAutocompleteCallback;
+import com.linagora.tmail.team.TeamMailboxMailReception;
 import com.linagora.tmail.team.TeamMailboxMember;
 import com.linagora.tmail.team.TeamMailboxRepositoryImpl;
 import com.linagora.tmail.team.TeamMailboxUserEntityValidator;
@@ -155,7 +156,7 @@ public class TeamMailboxManagementRoutesTest {
         teamMailboxRepository.setValidator(validator);
 
         TeamMailboxManagementRoutes teamMailboxManagementRoutes = new TeamMailboxManagementRoutes(teamMailboxRepository,
-            domainList, mailboxManager, new JsonTransformer());
+            domainList, mailboxManager, new TeamMailboxMailReception(mailboxManager), new JsonTransformer());
         webAdminServer = WebAdminUtils.createWebAdminServer(teamMailboxManagementRoutes).start();
 
         RestAssured.requestSpecification = WebAdminUtils.buildRequestSpecification(webAdminServer)
@@ -2845,6 +2846,149 @@ public class TeamMailboxManagementRoutesTest {
                 .extract().body().jsonPath().getBoolean("enabled");
 
             assertThat(enabled).isFalse();
+        }
+    }
+
+    @Nested
+    class MailReceptionTest {
+        @BeforeEach
+        void setUp() {
+            RestAssured.requestSpecification = WebAdminUtils.buildRequestSpecification(webAdminServer)
+                .setBasePath(String.format(BASE_PATH, TEAM_MAILBOX_DOMAIN.asString()) + "/" + TEAM_MAILBOX.mailboxName().asString())
+                .build();
+        }
+
+        private boolean getEnabled(String endpoint) {
+            return given()
+                .get(endpoint)
+            .then()
+                .statusCode(OK_200)
+                .contentType(JSON)
+                .extract().body().jsonPath().getBoolean("enabled");
+        }
+
+        private void putEnabled(String endpoint, boolean enabled) {
+            given()
+                .contentType(JSON)
+                .body("{\"enabled\": " + enabled + "}")
+                .put(endpoint)
+            .then()
+                .statusCode(NO_CONTENT_204);
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/mail-reception", "/remote-mail-reception"})
+        void getShouldReturn404WhenTeamMailboxDoesNotExist(String endpoint) {
+            Map<String, Object> errors = given()
+                .get(endpoint)
+            .then()
+                .statusCode(NOT_FOUND_404)
+                .contentType(JSON)
+                .extract().body().jsonPath().getMap(".");
+
+            assertThat(errors)
+                .containsEntry("statusCode", NOT_FOUND_404)
+                .containsEntry("type", "notFound")
+                .containsEntry("message", "The requested team mailbox does not exists");
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/mail-reception", "/remote-mail-reception"})
+        void putShouldReturn404WhenTeamMailboxDoesNotExist(String endpoint) {
+            given()
+                .contentType(JSON)
+                .body("{\"enabled\": false}")
+                .put(endpoint)
+            .then()
+                .statusCode(NOT_FOUND_404);
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/mail-reception", "/remote-mail-reception"})
+        void getShouldReturnTrueByDefault(String endpoint) {
+            Mono.from(teamMailboxRepository.createTeamMailbox(TEAM_MAILBOX)).block();
+
+            assertThat(getEnabled(endpoint)).isTrue();
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/mail-reception", "/remote-mail-reception"})
+        void getShouldReturnFalseWhenDisabled(String endpoint) {
+            Mono.from(teamMailboxRepository.createTeamMailbox(TEAM_MAILBOX)).block();
+
+            putEnabled(endpoint, false);
+
+            assertThat(getEnabled(endpoint)).isFalse();
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/mail-reception", "/remote-mail-reception"})
+        void getShouldReturnTrueWhenEnabledAgain(String endpoint) {
+            Mono.from(teamMailboxRepository.createTeamMailbox(TEAM_MAILBOX)).block();
+
+            putEnabled(endpoint, false);
+            putEnabled(endpoint, true);
+
+            assertThat(getEnabled(endpoint)).isTrue();
+        }
+
+        @Test
+        void disablingMailReceptionShouldNotDisableRemoteMailReception() {
+            Mono.from(teamMailboxRepository.createTeamMailbox(TEAM_MAILBOX)).block();
+
+            putEnabled("/mail-reception", false);
+
+            assertThat(getEnabled("/remote-mail-reception")).isTrue();
+        }
+
+        @Test
+        void disablingRemoteMailReceptionShouldNotDisableMailReception() {
+            Mono.from(teamMailboxRepository.createTeamMailbox(TEAM_MAILBOX)).block();
+
+            putEnabled("/remote-mail-reception", false);
+
+            assertThat(getEnabled("/mail-reception")).isTrue();
+        }
+
+        @Test
+        void disablingRemoteMailReceptionShouldNotBeListedAsExtraAcl() {
+            Mono.from(teamMailboxRepository.createTeamMailbox(TEAM_MAILBOX)).block();
+
+            putEnabled("/remote-mail-reception", false);
+            putEnabled("/mail-reception", false);
+
+            Map<String, Object> extraAcl = given()
+                .get("/mailboxes/INBOX/extraAcl")
+            .then()
+                .statusCode(OK_200)
+                .extract().body().jsonPath().getMap(".");
+            assertThat(extraAcl).isEmpty();
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/mail-reception", "/remote-mail-reception"})
+        void putShouldReturn400WhenEnabledIsMissing(String endpoint) {
+            Mono.from(teamMailboxRepository.createTeamMailbox(TEAM_MAILBOX)).block();
+
+            given()
+                .contentType(JSON)
+                .body("{}")
+                .put(endpoint)
+            .then()
+                .statusCode(BAD_REQUEST_400);
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"/mail-reception", "/remote-mail-reception"})
+        void putShouldReturn400WhenBodyIsInvalid(String endpoint) {
+            Mono.from(teamMailboxRepository.createTeamMailbox(TEAM_MAILBOX)).block();
+
+            given()
+                .contentType(JSON)
+                .body("not-json")
+                .put(endpoint)
+            .then()
+                .statusCode(BAD_REQUEST_400);
         }
     }
 }

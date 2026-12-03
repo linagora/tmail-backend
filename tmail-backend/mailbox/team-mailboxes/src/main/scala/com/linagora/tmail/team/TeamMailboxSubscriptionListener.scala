@@ -110,7 +110,8 @@ class TeamMailboxSubscriptionListener @Inject()(teamMailboxRepository: TeamMailb
               .filter(e => !oldEntries.contains(e.getKey))
               .map(e => e.getKey -> e.getValue)
 
-            stripInheritedExtraSenderEntries(teamMailbox, event, addedEntries)
+            stripInheritedMailReceptionEntries(teamMailbox, event)
+              .`then`(stripInheritedExtraSenderEntries(teamMailbox, event, addedEntries))
               .flatMapMany(stripped => SFlux.fromIterable(addedEntries)
                 .filter(entry => !stripped.contains(entry._1))
                 .map(entry => Username.of(entry._1.getName))
@@ -118,6 +119,25 @@ class TeamMailboxSubscriptionListener @Inject()(teamMailboxRepository: TeamMailb
           })
           .thenMany(SMono.empty)
       case None => SMono.empty
+    }
+
+  // The mail reception entries (see TeamMailboxMailReception) belong to the team mailbox INBOX only. Upon creation, a
+  // child of INBOX inherits them: they are removed, as they would deny Post to the members, even once mail reception is
+  // enabled again.
+  private def stripInheritedMailReceptionEntries(teamMailbox: TeamMailbox, event: MailboxACLUpdated): SMono[Unit] =
+    if (!event.getAclDiff.getOldACL.getEntries.isEmpty || event.getMailboxPath.equals(teamMailbox.inboxPath)) {
+      SMono.empty
+    } else {
+      val ownerSession = mailboxManager.createSystemSession(teamMailbox.owner)
+      SFlux.fromIterable(event.getAclDiff.getNewACL.getEntries.asScala)
+        .filter(entry => TeamMailboxMailReception.receptionKeys(teamMailbox).contains(entry._1))
+        .concatMap(entry => SMono(mailboxManager.applyRightsCommandReactive(event.getMailboxPath,
+          MailboxACL.command().key(entry._1).rights(entry._2).asRemoval(), ownerSession)))
+        .onErrorResume {
+          case _: MailboxNotFoundException => SFlux.empty
+          case e => SFlux.error(e)
+        }
+        .`then`()
     }
 
   // Extra senders are granted rights (Post) on the team mailbox root folder only. Upon creation, a folder inherits
