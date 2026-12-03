@@ -57,7 +57,6 @@ class AllowedDriveUrlTest {
         "https://alice-drive.example.com:8443/file.pdf",
         "https://user@alice-drive.example.com/file.pdf",
         "https://alice-drive.example.com@evil.com/file.pdf",
-        "https://alice-drive.example.com/file.pdf#fragment",
         "https://alice-driveXexample.com/file.pdf",
         "https://alice_x-drive.example.com/file.pdf",
         "https://10.0.0.1/file.pdf",
@@ -105,6 +104,12 @@ class AllowedDriveUrlTest {
     void matchShouldNormalizeUrls() {
         assertThat(USER_DRIVES.match(URI.create("HTTPS://ALICE-Drive.example.com.:443/Files/A%20b.pdf?x=Y")))
             .contains(URI.create("https://alice-drive.example.com/Files/A%20b.pdf?x=Y"));
+    }
+
+    @Test
+    void matchShouldDropFragments() {
+        assertThat(USER_DRIVES.match(URI.create("https://alice-drive.example.com/public?sharecode=yXeRHXAWS4PW#/")))
+            .contains(URI.create("https://alice-drive.example.com/public?sharecode=yXeRHXAWS4PW"));
     }
 
     @Test

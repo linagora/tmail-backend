@@ -22,6 +22,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -98,6 +100,31 @@ class HttpCalendarAttachmentDownloaderTest {
             .withHeader("Accept-Encoding", equalTo("identity"))
             .withoutHeader("Authorization")
             .withoutHeader("Cookie"));
+    }
+
+    @Test
+    void shouldSendBearerTokens() throws Exception {
+        server.stubFor(get("/file.pdf").willReturn(aResponse().withStatus(200).withBody(CONTENT)));
+
+        testee.download(CalendarAttachmentDownloader.Request.get(uri("/file.pdf")).withBearerToken("Hf1RZvUBDDH8"), MAX_SIZE).block();
+
+        server.verify(getRequestedFor(urlEqualTo("/file.pdf"))
+            .withHeader("Authorization", equalTo("Bearer Hf1RZvUBDDH8")));
+    }
+
+    @Test
+    void shouldPostJsonBodies() throws Exception {
+        server.stubFor(post("/files/archive").willReturn(aResponse().withStatus(200).withBody("{}")));
+
+        DownloadedFile file = testee.download(CalendarAttachmentDownloader.Request.get(uri("/files/archive"))
+            .withBearerToken("Hf1RZvUBDDH8")
+            .withJsonBody("{\"a\":\"é\"}"), MAX_SIZE).block();
+
+        assertThat(file.content()).isEqualTo("{}".getBytes(StandardCharsets.UTF_8));
+        server.verify(postRequestedFor(urlEqualTo("/files/archive"))
+            .withHeader("Authorization", equalTo("Bearer Hf1RZvUBDDH8"))
+            .withHeader("Content-Type", equalTo("application/vnd.api+json"))
+            .withRequestBody(equalTo("{\"a\":\"é\"}")));
     }
 
     @Test

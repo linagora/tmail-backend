@@ -44,8 +44,29 @@ public interface CalendarAttachmentDownloader {
     }
 
     /**
-     * Downloads the file, failing with a {@link FileTooLargeException} as soon as it exceeds maxSize bytes, without
-     * buffering more. Cancelling the subscription aborts the download.
+     * An HTTP request: a GET, or a POST of a JSON body, optionally authenticated with a bearer token.
      */
-    Mono<DownloadedFile> download(URI uri, long maxSize);
+    record Request(URI uri, Optional<String> bearerToken, Optional<String> jsonBody) {
+        public static Request get(URI uri) {
+            return new Request(uri, Optional.empty(), Optional.empty());
+        }
+
+        public Request withBearerToken(String token) {
+            return new Request(uri, Optional.of(token), jsonBody);
+        }
+
+        public Request withJsonBody(String body) {
+            return new Request(uri, bearerToken, Optional.of(body));
+        }
+    }
+
+    /**
+     * Downloads the response body, failing with a {@link FileTooLargeException} as soon as it exceeds maxSize bytes,
+     * without buffering more. Cancelling the subscription aborts the download.
+     */
+    Mono<DownloadedFile> download(Request request, long maxSize);
+
+    default Mono<DownloadedFile> download(URI uri, long maxSize) {
+        return download(Request.get(uri), maxSize);
+    }
 }

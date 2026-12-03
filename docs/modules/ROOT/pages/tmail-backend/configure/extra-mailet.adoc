@@ -591,8 +591,10 @@ below.
 2. iCalendar parts are scanned line by line, without being fully parsed, for URI valued `ATTACH` properties. Inline
 (`VALUE=BINARY`) attachments and alarm (`VALARM`) attachments are ignored.
 3. Only URLs matching one of the `allowedUrls` origins are downloaded: this protects against Server Side Request
-Forgery (SSRF). A given file, referenced by several calendar parts, is downloaded and attached once.
-4. Downloads are performed with redirects disabled and without any credential nor cookie. Only `200` identity encoded
+Forgery (SSRF). URL fragments are dropped. A given file, referenced by several calendar parts, is downloaded and
+attached once.
+4. Downloads are performed with redirects disabled and without any cookie. No credential is sent, but the share code of
+Twake Drive public links with the `tdrivePublicLink` engine (see below). Only `200` identity encoded
 responses are accepted. An HTML response is rejected unless the `ATTACH` property declares an HTML file: it is the
 drive landing page of a link, not the file.
 5. Files are attached, base64 encoded, to the top level `multipart/mixed` of the mail, or to a new one wrapping the
@@ -664,7 +666,27 @@ paths, user information and non HTTPS schemes are rejected.
 |totalTimeout
 |120s
 |Timeout of the downloads of a mail as a whole. Downloads still running are then cancelled.
+
+|extractorEngine
+|plain
+|How URLs turn into files: `plain` or `tdrivePublicLink`, see below.
 |===
+
+==== Twake Drive public links
+
+The public links of Twake Drive, such as `https://alice-drive.example.com/public?sharecode=Hf1RZvUBDDH8`, serve the
+HTML page of the drive application, not the shared file. With `extractorEngine` set to `tdrivePublicLink`, the mailet
+resolves them through the API of the cozy-stack hosting the drive, served on the drive host without its `-drive`
+suffix (`alice.example.com`, flat subdomains), the share code being used as a bearer token. That origin must be
+allowed as well, e.g. `allowedUrls` set to `https://%-drive.example.com, https://%.example.com`: share links are
+otherwise ignored.
+
+1. `GET /permissions/self` gives the shared file, which must be a single file or directory;
+2. `GET /files/{id}` gives its type, name and size: a file larger than the remaining budget is not downloaded;
+3. a file is downloaded with `GET /files/download/{id}`; a directory is downloaded as a zip archive, created with
+`POST /files/archive` and downloaded from the temporary link it returns, on the same host.
+
+`downloadTimeout` bounds these requests as a whole. Revoked, expired or password protected shares are skipped. Other URLs of the allowed origins are downloaded as is.
 
 ==== Sample configuration
 
