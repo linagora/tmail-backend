@@ -2078,7 +2078,7 @@ The private key is write-only: it is never returned by WebAdmin. The matching pu
 configuration is stored: read routes expose it, together with the DNS record to publish.
 
 With the Cassandra and PostgreSQL backends, removing a domain also removes its DKIM configuration. A SaaS subscription
-cancellation removes it with every backend. With the memory backend, delete the DKIM configuration before removing the domain.
+cancellation disabling the domain removes it with every backend; a cancellation keeping the domain enabled keeps it. With the memory backend, delete the DKIM configuration before removing the domain.
 
 The DKIM DNS record name (`<selector>._domainkey.<domain>`) must not exceed 253 characters.
 
