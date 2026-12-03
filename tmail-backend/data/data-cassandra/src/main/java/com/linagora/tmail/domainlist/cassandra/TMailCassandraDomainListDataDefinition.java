@@ -45,6 +45,9 @@ public interface TMailCassandraDomainListDataDefinition {
     CqlIdentifier IS_PAYING = CqlIdentifier.fromCql("is_paying");
     CqlIdentifier SIGNATURE_TEXT_PER_LANGUAGE = CqlIdentifier.fromCql("signature_text_per_language");
     CqlIdentifier SIGNATURE_HTML_PER_LANGUAGE = CqlIdentifier.fromCql("signature_html_per_language");
+    CqlIdentifier DKIM_SELECTOR = CqlIdentifier.fromCql("dkim_selector");
+    CqlIdentifier DKIM_PRIVATE_KEY = CqlIdentifier.fromCql("dkim_private_key");
+    CqlIdentifier DKIM_PUBLIC_KEY = CqlIdentifier.fromCql("dkim_public_key");
 
     CassandraDataDefinition MODULE = CassandraDataDefinition.table(TABLE_NAME)
         .comment("Holds domains this TMail server is operating on.")
@@ -66,6 +69,9 @@ public interface TMailCassandraDomainListDataDefinition {
             .withColumn(CAN_UPGRADE, DataTypes.BOOLEAN)
             .withColumn(IS_PAYING, DataTypes.BOOLEAN)
             .withColumn(SIGNATURE_TEXT_PER_LANGUAGE, DataTypes.frozenMapOf(DataTypes.TEXT, DataTypes.TEXT))
-            .withColumn(SIGNATURE_HTML_PER_LANGUAGE, DataTypes.frozenMapOf(DataTypes.TEXT, DataTypes.TEXT)))
+            .withColumn(SIGNATURE_HTML_PER_LANGUAGE, DataTypes.frozenMapOf(DataTypes.TEXT, DataTypes.TEXT))
+            .withColumn(DKIM_SELECTOR, DataTypes.TEXT)
+            .withColumn(DKIM_PRIVATE_KEY, DataTypes.TEXT)
+            .withColumn(DKIM_PUBLIC_KEY, DataTypes.TEXT))
         .build();
 }

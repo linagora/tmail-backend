@@ -36,6 +36,8 @@ import com.google.inject.AbstractModule;
 import com.google.inject.Scopes;
 import com.google.inject.multibindings.Multibinder;
 import com.google.inject.multibindings.ProvidesIntoSet;
+import com.linagora.tmail.dkim.DomainDkimRepository;
+import com.linagora.tmail.domainlist.postgres.PostgresDomainDkimRepository;
 import com.linagora.tmail.domainlist.postgres.TMailPostgresDomainDataDefinition;
 import com.linagora.tmail.domainlist.postgres.TmailPostgresDomainList;
 
@@ -44,6 +46,9 @@ public class TMailPostgresDomainListModule extends AbstractModule {
     public void configure() {
         bind(TmailPostgresDomainList.class).in(Scopes.SINGLETON);
         bind(DomainList.class).to(TmailPostgresDomainList.class);
+
+        bind(PostgresDomainDkimRepository.class).in(Scopes.SINGLETON);
+        bind(DomainDkimRepository.class).to(PostgresDomainDkimRepository.class);
         Multibinder.newSetBinder(binder(), PostgresDataDefinition.class).addBinding().toInstance(TMailPostgresDomainDataDefinition.MODULE);
     }
 
