@@ -41,10 +41,15 @@ import org.apache.james.modules.protocols.ImapGuiceProbe;
 import org.apache.james.utils.DataProbeImpl;
 import org.apache.james.utils.GuiceProbe;
 import org.apache.james.utils.TestIMAPClient;
+import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
+import com.github.fge.lambdas.Throwing;
+import com.google.common.collect.ImmutableList;
 import com.google.inject.multibindings.Multibinder;
 import com.linagora.tmail.encrypted.MailboxManagerClassProbe;
 import com.linagora.tmail.james.app.MemoryConfiguration;
@@ -58,11 +63,13 @@ class IMAPTeamMailboxMigrationIntegrationTest {
     static final Username MINISTER = Username.of("minister@" + DOMAIN);
     static final Username OTHER = Username.of("other@" + DOMAIN);
     static final Username MANAGER = Username.of("manager@" + DOMAIN);
+    static final Username READER = Username.of("reader@" + DOMAIN);
     static final Username ADMIN = Username.of("admin@" + DOMAIN);
     static final Username IMAP_ADMIN = Username.of("imapadmin@" + DOMAIN);
     static final String MINISTER_PASSWORD = "secret";
     static final String OTHER_PASSWORD = "secret";
     static final String MANAGER_PASSWORD = "secret";
+    static final String READER_PASSWORD = "secret";
     static final String ADMIN_PASSWORD = "secret";
     static final String IMAP_ADMIN_PASSWORD = "secret";
     static final String IMAP_HOST = "127.0.0.1";
@@ -95,6 +102,7 @@ class IMAPTeamMailboxMigrationIntegrationTest {
             .addUser(MINISTER.asString(), MINISTER_PASSWORD)
             .addUser(OTHER.asString(), OTHER_PASSWORD)
             .addUser(MANAGER.asString(), MANAGER_PASSWORD)
+            .addUser(READER.asString(), READER_PASSWORD)
             .addUser(ADMIN.asString(), ADMIN_PASSWORD)
             .addUser(IMAP_ADMIN.asString(), IMAP_ADMIN_PASSWORD);
 
@@ -104,7 +112,8 @@ class IMAPTeamMailboxMigrationIntegrationTest {
         server.getProbe(TeamMailboxProbe.class)
             .create(MARKETING_TEAM_MAILBOX)
             .addMember(MARKETING_TEAM_MAILBOX, MINISTER)
-            .addManager(MARKETING_TEAM_MAILBOX, MANAGER);
+            .addManager(MARKETING_TEAM_MAILBOX, MANAGER)
+            .addReader(MARKETING_TEAM_MAILBOX, READER);
 
         mailboxProbe.appendMessage(MINISTER.asString(), MARKETING_TEAM_MAILBOX.mailboxPath("INBOX"),
             MessageManager.AppendCommand.from(Message.Builder.of()
@@ -322,6 +331,189 @@ class IMAPTeamMailboxMigrationIntegrationTest {
         assertThatThrownBy(() -> imapClient.sendCommand("SETACL \"INBOX\" \"" + OTHER.asString() + "\" lr"))
             .isInstanceOf(MalformedServerReplyException.class)
             .hasMessageContaining("NO SETACL You need the Administer right to perform command SETACL on mailbox INBOX.");
+    }
+
+    /**
+     * The two ways a reader opens a session scoped to the team mailbox: both must apply the rights of the reader.
+     */
+    enum LoginMethod {
+        LOGIN {
+            @Override
+            TestIMAPClient login(TestIMAPClient client, Username username, String password) throws Exception {
+                return client.login(username, password);
+            }
+        },
+        AUTHENTICATE_PLAIN {
+            @Override
+            TestIMAPClient login(TestIMAPClient client, Username username, String password) throws Exception {
+                return client.authenticatePlain(username.asString(), password);
+            }
+        };
+
+        abstract TestIMAPClient login(TestIMAPClient client, Username username, String password) throws Exception;
+    }
+
+    private TestIMAPClient readerSession(LoginMethod loginMethod) throws Exception {
+        return loginMethod.login(testIMAPClient.connect(IMAP_HOST, imapPort), scopedLogin(READER), READER_PASSWORD);
+    }
+
+    /**
+     * The reply to a command, a tagged NO included: the client throws upon it.
+     */
+    private String reply(TestIMAPClient imapClient, String command) {
+        try {
+            return imapClient.sendCommand(command);
+        } catch (IOException e) {
+            return e.getMessage();
+        }
+    }
+
+    private String messageCount(TestIMAPClient imapClient, String mailbox) throws IOException {
+        return imapClient.sendCommand("STATUS \"" + mailbox + "\" (MESSAGES)");
+    }
+
+    @ParameterizedTest
+    @EnumSource(LoginMethod.class)
+    void readerSessionShouldOnlyHoldTheReaderRights(LoginMethod loginMethod) throws Exception {
+        TestIMAPClient imapClient = readerSession(loginMethod);
+
+        SoftAssertions.assertSoftly(softly -> {
+            for (String mailbox : ImmutableList.of("INBOX", "Sent", "Drafts", "Trash", "Outbox", "Templates")) {
+                softly.assertThat(Throwing.supplier(() -> myRights(imapClient, mailbox)).get())
+                    .as(mailbox)
+                    .isEqualTo("lr");
+            }
+        });
+    }
+
+    @ParameterizedTest
+    @EnumSource(LoginMethod.class)
+    void readerShouldOnlyHoldTheReaderRightsOnFoldersCreatedByMembers(LoginMethod loginMethod) throws Exception {
+        TestIMAPClient memberClient = new TestIMAPClient();
+        memberClient.connect(IMAP_HOST, imapPort)
+            .login(scopedLogin(MINISTER), MINISTER_PASSWORD)
+            .sendCommand("CREATE custom");
+
+        TestIMAPClient imapClient = readerSession(loginMethod);
+
+        assertThat(myRights(imapClient, "custom")).isEqualTo("lr");
+        assertThat(reply(imapClient, "DELETE custom")).contains("NO DELETE");
+        assertThat(imapClient.sendCommand("LIST \"\" \"custom\"")).contains("\"custom\"");
+        memberClient.close();
+    }
+
+    @ParameterizedTest
+    @EnumSource(LoginMethod.class)
+    void readerShouldReadTeamMailboxMessages(LoginMethod loginMethod) throws Exception {
+        TestIMAPClient imapClient = readerSession(loginMethod);
+        imapClient.sendCommand("SELECT INBOX");
+
+        assertThat(imapClient.sendCommand("FETCH 1 BODY.PEEK[TEXT]"))
+            .contains("This is content of the team mailbox");
+    }
+
+    @ParameterizedTest
+    @EnumSource(LoginMethod.class)
+    void readerReadingAMessageShouldNotMarkItAsSeen(LoginMethod loginMethod) throws Exception {
+        TestIMAPClient imapClient = readerSession(loginMethod);
+        imapClient.sendCommand("SELECT INBOX");
+        imapClient.sendCommand("FETCH 1 BODY[TEXT]");
+
+        assertThat(imapClient.sendCommand("FETCH 1 FLAGS"))
+            .doesNotContain("\\Seen");
+    }
+
+    @ParameterizedTest
+    @EnumSource(LoginMethod.class)
+    void readerShouldNotChangeTeamMailboxMessageFlags(LoginMethod loginMethod) throws Exception {
+        TestIMAPClient imapClient = readerSession(loginMethod);
+        imapClient.sendCommand("SELECT INBOX");
+
+        assertThat(reply(imapClient, "STORE 1 +FLAGS (\\Flagged \\Seen)")).contains("NO STORE");
+        assertThat(imapClient.sendCommand("FETCH 1 FLAGS"))
+            .doesNotContain("\\Flagged")
+            .doesNotContain("\\Seen");
+    }
+
+    @ParameterizedTest
+    @EnumSource(LoginMethod.class)
+    void readerShouldNotExpungeTeamMailboxMessages(LoginMethod loginMethod) throws Exception {
+        TestIMAPClient imapClient = readerSession(loginMethod);
+        imapClient.sendCommand("SELECT INBOX");
+
+        assertThat(reply(imapClient, "STORE 1 +FLAGS (\\Deleted)")).contains("NO STORE");
+        reply(imapClient, "EXPUNGE");
+        assertThat(messageCount(imapClient, "INBOX")).contains("(MESSAGES 1)");
+    }
+
+    @ParameterizedTest
+    @EnumSource(LoginMethod.class)
+    void readerShouldNotCopyIntoTeamMailboxFolders(LoginMethod loginMethod) throws Exception {
+        TestIMAPClient imapClient = readerSession(loginMethod);
+        imapClient.sendCommand("SELECT INBOX");
+
+        assertThat(reply(imapClient, "COPY 1 Sent")).contains("NO COPY");
+        assertThat(messageCount(imapClient, "Sent")).contains("(MESSAGES 0)");
+    }
+
+    @ParameterizedTest
+    @EnumSource(LoginMethod.class)
+    void readerShouldNotMoveTeamMailboxMessages(LoginMethod loginMethod) throws Exception {
+        TestIMAPClient imapClient = readerSession(loginMethod);
+        imapClient.sendCommand("SELECT INBOX");
+
+        assertThat(reply(imapClient, "MOVE 1 Sent")).contains("NO MOVE");
+        assertThat(messageCount(imapClient, "INBOX")).contains("(MESSAGES 1)");
+        assertThat(messageCount(imapClient, "Sent")).contains("(MESSAGES 0)");
+    }
+
+    @ParameterizedTest
+    @EnumSource(LoginMethod.class)
+    void readerShouldNotAppendToTeamMailbox(LoginMethod loginMethod) throws Exception {
+        TestIMAPClient imapClient = readerSession(loginMethod);
+
+        assertThatThrownBy(() -> imapClient.append("INBOX", "Subject: injected\r\n\r\nbody\r\n"))
+            .hasMessageContaining("NO APPEND");
+        assertThat(messageCount(imapClient, "INBOX")).contains("(MESSAGES 1)");
+    }
+
+    @ParameterizedTest
+    @EnumSource(LoginMethod.class)
+    void readerShouldNotCreateTeamMailboxFolders(LoginMethod loginMethod) throws Exception {
+        TestIMAPClient imapClient = readerSession(loginMethod);
+
+        assertThat(reply(imapClient, "CREATE INBOX.custom")).contains("NO CREATE");
+        assertThat(reply(imapClient, "CREATE custom")).contains("NO CREATE");
+        assertThat(imapClient.sendCommand("LIST \"\" \"*\"")).doesNotContain("custom");
+    }
+
+    @ParameterizedTest
+    @EnumSource(LoginMethod.class)
+    void readerShouldNotDeleteTeamMailboxFolders(LoginMethod loginMethod) throws Exception {
+        TestIMAPClient imapClient = readerSession(loginMethod);
+
+        assertThat(reply(imapClient, "DELETE Sent")).contains("NO DELETE");
+        assertThat(imapClient.sendCommand("LIST \"\" \"Sent\"")).contains("\"Sent\"");
+    }
+
+    @ParameterizedTest
+    @EnumSource(LoginMethod.class)
+    void readerShouldNotRenameTeamMailboxFolders(LoginMethod loginMethod) throws Exception {
+        TestIMAPClient imapClient = readerSession(loginMethod);
+
+        assertThat(reply(imapClient, "RENAME Sent Renamed")).contains("NO RENAME");
+        assertThat(imapClient.sendCommand("LIST \"\" \"*\""))
+            .contains("\"Sent\"")
+            .doesNotContain("Renamed");
+    }
+
+    @ParameterizedTest
+    @EnumSource(LoginMethod.class)
+    void readerShouldNotSetAclOnTeamMailbox(LoginMethod loginMethod) throws Exception {
+        TestIMAPClient imapClient = readerSession(loginMethod);
+
+        assertThat(reply(imapClient, "SETACL \"INBOX\" \"" + OTHER.asString() + "\" lrswipkxte")).contains("NO SETACL");
+        assertThat(myRights(imapClient, "INBOX")).isEqualTo("lr");
     }
 
     @Test

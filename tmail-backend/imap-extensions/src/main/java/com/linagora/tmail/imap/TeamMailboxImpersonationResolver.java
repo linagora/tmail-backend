@@ -45,6 +45,9 @@ import scala.jdk.javaapi.OptionConverters;
  * of its members (or managers). This gives members and managers the right to impersonate a team
  * mailbox, as discussed in <a href="https://github.com/linagora/tmail-backend/issues/2405">#2405</a>.
  *
+ * A member's session runs as the member himself, not as the team mailbox: the rights of the logged in member apply,
+ * so a reader keeps a read only access.
+ *
  * A configured server administrator may impersonate any existing team mailbox, regardless of membership. Both
  * a users repository administrator ({@code administratorId} in {@code usersrepository.xml}) and an
  * IMAP administrator ({@code auth.adminUsers.adminUser} in {@code imapserver.xml}) are honored. As

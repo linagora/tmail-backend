@@ -43,6 +43,11 @@ class TeamMailboxProbe @Inject()(teamMailboxRepository: TeamMailboxRepository,
     this
   }
 
+  def addReader(teamMailbox: TeamMailbox, username: Username): TeamMailboxProbe = {
+    SMono(teamMailboxRepository.addMember(teamMailbox, TeamMailboxMember.asReader(username))).block()
+    this
+  }
+
   def removeMember(teamMailbox: TeamMailbox, username: Username): TeamMailboxProbe = {
     SMono(teamMailboxRepository.removeMember(teamMailbox, username)).block()
     this

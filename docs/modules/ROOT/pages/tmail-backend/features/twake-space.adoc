@@ -42,7 +42,7 @@ default folders it lacks (`Sent`, `Drafts`, `Trash`...) are created again, for i
 TMail, is removed. The `provisioned` event is published again.
 
 | `twake.space.member.added`, `twake.space.member.role.changed`
-| The named members are added, or get their new role. A member who becomes viewer loses access.
+| The named members are added, or get their new role. A member who becomes viewer keeps a read only access.
 
 | `twake.space.member.removed`
 | The named members are removed.
@@ -129,7 +129,7 @@ the message and its subject, and points to the root mailbox announced at provisi
 link that opens it in Twake Mail.
 
 Only team mailboxes bound to a live space report: the mail of a closed space, or of a team mailbox no space owns, is not
-reported. The events carry no sender and no preview, since space viewers have no access to the mailbox.
+reported. The events carry no sender and no preview.
 
 === Deletion
 
