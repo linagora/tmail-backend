@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
+import java.util.regex.Pattern;
 
 import jakarta.activation.DataHandler;
 import jakarta.mail.BodyPart;
@@ -73,8 +74,15 @@ import com.google.common.collect.ImmutableMap;
  *     <li>it contains, at any depth, a signed or encrypted part (<code>multipart/signed</code>,
  *     <code>multipart/encrypted</code>, <code>application/pkcs7-mime</code>): re-serializing the MIME tree
  *     could invalidate the signature, so even TNEF parts outside of the signed part are left alone</li>
+ *     <li>its MIME structure nests more than 16 multiparts: the MIME tree is never walked deeper, which bounds
+ *     the processing of maliciously nested mails</li>
  *     <li>a TNEF part can not be parsed (a warning is logged; the mail is never failed nor dropped)</li>
  * </ul>
+ * <p>The MIME tree is walked once: mails without TNEF part are left untouched at the cost of that walk only.</p>
+ *
+ * <p>Filenames read from the TNEF container are untrusted: control characters (including CR and LF) and Unicode
+ * line separators are removed, as well as any leading path, before they are written to MIME headers. A generated
+ * name is used when nothing is left.</p>
  * <p>A given TNEF part is left untouched when it exceeds <code>maxTnefSize</code>, when it contains more than
  * <code>maxAttachments</code> files, or when there is nothing to extract from it.</p>
  *
@@ -122,6 +130,10 @@ public class UnwrapTnef extends GenericMailet {
     static final String RTF_BODY_FILENAME = "message.rtf";
     private static final String DEFAULT_MAX_TNEF_SIZE = "20M";
     private static final int DEFAULT_MAX_ATTACHMENTS = 100;
+    static final int MAX_MIME_DEPTH = 16;
+    private static final String DEFAULT_ATTACHMENT_NAME = "attachment";
+    // Control characters (CR, LF, NUL, NEL...) and Unicode line/paragraph separators must never reach MIME headers
+    private static final Pattern HEADER_UNSAFE_CHARACTERS = Pattern.compile("[\\p{Cc}\\p{Zl}\\p{Zp}]");
     private static final String WINMAIL_DAT = "winmail.dat";
     private static final String TNEF_CONTENT_TYPE = "application/ms-tnef";
     private static final String OCTET_STREAM = "application/octet-stream";
@@ -178,6 +190,42 @@ public class UnwrapTnef extends GenericMailet {
     }
 
     private record Extraction(List<MimeBodyPart> parts, boolean keepOriginal) {
+    }
+
+    /**
+     * Nesting level of a multipart: the root multipart of a message is at depth 1.
+     */
+    private record MimeDepth(int value) {
+        static final MimeDepth ROOT = new MimeDepth(1);
+
+        MimeDepth deeper() {
+            return new MimeDepth(value + 1);
+        }
+
+        boolean exceedsLimit() {
+            return value > MAX_MIME_DEPTH;
+        }
+    }
+
+    /**
+     * Modifications to apply to a mail. Aborted plans (signed or encrypted part, excessive depth) are never applied.
+     */
+    private static final class Plan {
+        private final Mail mail;
+        private final List<Action> actions = new ArrayList<>();
+        private boolean aborted = false;
+
+        private Plan(Mail mail) {
+            this.mail = mail;
+        }
+
+        void abort() {
+            aborted = true;
+        }
+
+        boolean isApplicable() {
+            return !aborted && !actions.isEmpty();
+        }
     }
 
     private record Configuration(boolean includeRtfBody, boolean keepOriginal, long maxTnefSize, int maxAttachments) {
@@ -247,14 +295,11 @@ public class UnwrapTnef extends GenericMailet {
     public void service(Mail mail) {
         try {
             MimeMessage message = mail.getMessage();
-            if (containsSignedOrEncryptedPart(message)) {
+            Plan plan = plan(mail, message);
+            if (!plan.isApplicable()) {
                 return;
             }
-            List<Action> actions = plan(mail, message);
-            if (actions.isEmpty()) {
-                return;
-            }
-            for (Action action : actions) {
+            for (Action action : plan.actions) {
                 action.apply();
             }
             message.saveChanges();
@@ -265,44 +310,56 @@ public class UnwrapTnef extends GenericMailet {
     }
 
     /**
-     * Computes the modifications to apply without touching the message, so that any parsing failure leaves
-     * the message untouched.
+     * Computes the modifications to apply in a single bounded walk of the MIME tree, without touching the message.
+     * The walk stops as soon as a signed or encrypted part, or a structure deeper than {@link #MAX_MIME_DEPTH},
+     * is met: the plan is then not applicable and the message is left untouched. Parsing failures propagate and
+     * leave the message untouched as well.
      */
-    private List<Action> plan(Mail mail, MimeMessage message) throws MessagingException, IOException {
-        List<Action> actions = new ArrayList<>();
-        if (message.isMimeType("multipart/*")) {
-            Object content = message.getContent();
-            if (content instanceof MimeMultipart multipart) {
-                planMultipart(mail, message, multipart, actions);
+    private Plan plan(Mail mail, MimeMessage message) throws MessagingException, IOException {
+        Plan plan = new Plan(mail);
+        if (isSignedOrEncrypted(message)) {
+            plan.abort();
+        } else if (message.isMimeType("multipart/*")) {
+            if (message.getContent() instanceof MimeMultipart multipart) {
+                planMultipart(plan, message, multipart, MimeDepth.ROOT);
             }
         } else if (isTnef(message)) {
-            extract(mail, message).ifPresent(extraction -> actions.add(() -> replaceMessageContent(message, extraction)));
+            extract(mail, message).ifPresent(extraction -> plan.actions.add(() -> replaceMessageContent(message, extraction)));
         }
-        return actions;
+        return plan;
     }
 
-    private boolean planMultipart(Mail mail, Part owner, MimeMultipart multipart, List<Action> actions) throws MessagingException, IOException {
+    private boolean planMultipart(Plan plan, Part owner, MimeMultipart multipart, MimeDepth depth) throws MessagingException, IOException {
+        if (depth.exceedsLimit()) {
+            LOGGER.info("Mail {} has a MIME structure deeper than {} levels, leaving it untouched", plan.mail.getName(), MAX_MIME_DEPTH);
+            plan.abort();
+            return false;
+        }
         boolean changed = false;
-        for (int i = 0; i < multipart.getCount(); i++) {
+        for (int i = 0; i < multipart.getCount() && !plan.aborted; i++) {
             // Non short-circuiting: every child must be planned
-            changed |= planChild(mail, multipart, multipart.getBodyPart(i), actions);
+            changed |= planChild(plan, multipart, multipart.getBodyPart(i), depth);
         }
         if (changed) {
             // Re-attach the modified multipart once all its children were processed
-            actions.add(() -> owner.setContent(multipart));
+            plan.actions.add(() -> owner.setContent(multipart));
         }
         return changed;
     }
 
-    private boolean planChild(Mail mail, MimeMultipart parent, BodyPart child, List<Action> actions) throws MessagingException, IOException {
+    private boolean planChild(Plan plan, MimeMultipart parent, BodyPart child, MimeDepth depth) throws MessagingException, IOException {
+        if (isSignedOrEncrypted(child)) {
+            plan.abort();
+            return false;
+        }
         if (child.isMimeType("multipart/*")) {
-            return child.getContent() instanceof MimeMultipart nested && planMultipart(mail, child, nested, actions);
+            return child.getContent() instanceof MimeMultipart nested && planMultipart(plan, child, nested, depth.deeper());
         }
         if (!isTnef(child)) {
             return false;
         }
-        Optional<Extraction> extraction = extract(mail, child);
-        extraction.ifPresent(value -> actions.add(() -> replacePart(parent, child, value)));
+        Optional<Extraction> extraction = extract(plan.mail, child);
+        extraction.ifPresent(value -> plan.actions.add(() -> replacePart(parent, child, value)));
         return extraction.isPresent();
     }
 
@@ -437,6 +494,7 @@ public class UnwrapTnef extends GenericMailet {
     private static String attachmentFilename(Attachment attachment, int index) {
         return Optional.ofNullable(Strings.emptyToNull(attachment.getLongFilename()))
             .or(() -> Optional.ofNullable(Strings.emptyToNull(attachment.getFilename())))
+            .map(UnwrapTnef::removeHeaderUnsafeCharacters)
             .map(UnwrapTnef::stripPath)
             .map(String::trim)
             .filter(name -> !name.isEmpty())
@@ -462,14 +520,23 @@ public class UnwrapTnef extends GenericMailet {
             .orElse(OCTET_STREAM);
     }
 
+    private static String removeHeaderUnsafeCharacters(String value) {
+        return HEADER_UNSAFE_CHARACTERS.matcher(value).replaceAll("");
+    }
+
     @VisibleForTesting
     static MimeBodyPart attachmentPart(String filename, String contentType, byte[] contents) throws MessagingException {
+        // Filenames come from the (untrusted) TNEF container: defend against header injection
+        String safeFilename = Optional.of(removeHeaderUnsafeCharacters(filename).trim())
+            .filter(name -> !name.isEmpty())
+            .orElse(DEFAULT_ATTACHMENT_NAME);
+        String safeContentType = HEADER_UNSAFE_CHARACTERS.matcher(contentType).find() ? OCTET_STREAM : contentType;
         MimeBodyPart part = new MimeBodyPart();
-        part.setDataHandler(new DataHandler(new ByteArrayDataSource(contents, contentType)));
-        part.setHeader("Content-Type", contentType);
+        part.setDataHandler(new DataHandler(new ByteArrayDataSource(contents, safeContentType)));
+        part.setHeader("Content-Type", safeContentType);
         part.setDisposition(Part.ATTACHMENT);
         // Non-ASCII filenames are encoded following RFC 2231 (mail.mime.encodeparameters defaults to true)
-        part.setFileName(filename);
+        part.setFileName(safeFilename);
         part.setHeader("Content-Transfer-Encoding", "base64");
         return part;
     }
@@ -489,20 +556,6 @@ public class UnwrapTnef extends GenericMailet {
         } catch (MessagingException e) {
             return null;
         }
-    }
-
-    private static boolean containsSignedOrEncryptedPart(Part part) throws MessagingException, IOException {
-        if (isSignedOrEncrypted(part)) {
-            return true;
-        }
-        if (part.isMimeType("multipart/*") && part.getContent() instanceof MimeMultipart multipart) {
-            for (int i = 0; i < multipart.getCount(); i++) {
-                if (containsSignedOrEncryptedPart(multipart.getBodyPart(i))) {
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 
     private static boolean isSignedOrEncrypted(Part part) throws MessagingException {
