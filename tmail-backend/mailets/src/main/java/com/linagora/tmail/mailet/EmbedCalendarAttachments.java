@@ -24,6 +24,9 @@ import java.io.OutputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
@@ -84,8 +87,7 @@ import reactor.util.function.Tuples;
  * <code>DKIMSign</code>: adding attachments to a signed mail would invalidate its DKIM signature.
  *
  * <p>Only iCalendar parts (<code>text/calendar</code>, <code>application/ics</code> or a <code>.ics</code>
- * filename) are read, at any depth of the MIME tree (up to {@value #MAX_MIME_DEPTH} nested multiparts, never inside
- * attached messages nor encrypted parts). They are scanned line by line for URI valued <code>ATTACH</code> properties,
+ * filename) are read, at any depth of the MIME tree (never inside attached messages nor encrypted parts). They are scanned line by line for URI valued <code>ATTACH</code> properties,
  * without being parsed as a whole: see {@link ICalendarAttachExtractor}. Mails without such property are left
  * untouched without any copy nor network access.</p>
  *
@@ -110,10 +112,13 @@ import reactor.util.function.Tuples;
  * <code>multipart/mixed</code> wrapping the original content. Filename: the FILENAME (or X-FILENAME...) parameter of
  * the <code>ATTACH</code> property, else the one of the <code>Content-Disposition</code> response header, else the
  * last segment of the URL path. Content type: the FMTTYPE parameter, else the response <code>Content-Type</code>, else
- * <code>application/octet-stream</code>. The calendar parts are left untouched.</p>
+ * <code>application/octet-stream</code>. Text files keep the declared or served charset; without any, the charset is
+ * detected (US-ASCII or UTF-8), files in another charset being attached as <code>application/octet-stream</code>. The
+ * calendar parts are left untouched.</p>
  *
  * <p>The mail is left untouched when it contains, at any depth, a signed or encrypted part (saving the modified
- * message could alter the signed content), when nothing could be downloaded,
+ * message could alter the signed content), when its MIME structure nests more than {@value #MAX_MIME_DEPTH} multiparts
+ * (signed parts may hide deeper), when nothing could be downloaded,
  * or upon any failure (logged, the mail is never failed nor dropped). A failed download only skips that file.</p>
  *
  * <p>Embedding the attachments is best effort: the mail must be delivered anyway. Failures are already caught and
@@ -192,8 +197,10 @@ public class EmbedCalendarAttachments extends GenericMailet {
     // Base64 lines of 76 characters, CRLF terminated
     private static final int BASE64_LINE_LENGTH = 76;
     private static final int BASE64_ENCODED_LINE_LENGTH = BASE64_LINE_LENGTH + 2;
-    // Upper bound of the headers and boundary of an attached part (filename possibly RFC 2231 encoded)
+    // Upper bound of the headers and boundary of an attached part, its filename excepted
     private static final int PART_OVERHEAD = 2048;
+    // RFC 2231 percent encoding (3 characters per byte), continuation parameters and folding (less than 1 more)
+    private static final int FILENAME_ENCODING_FACTOR = 4;
 
     record Configuration(List<AllowedDriveUrl> allowedUrls, long maxMessageSize, long maxAttachmentSize,
                          int maxConcurrentDownloads, int maxAttachments, Duration connectTimeout, Duration downloadTimeout, Duration totalTimeout) {
@@ -365,7 +372,7 @@ public class EmbedCalendarAttachments extends GenericMailet {
     public void service(Mail mail) {
         try {
             Scan scan = scan(mail, mail.getMessage());
-            if (scan.hasSignedOrEncryptedPart()) {
+            if (scan.isUnsafeToModify()) {
                 return;
             }
             List<Candidate> candidates = scan.candidates();
@@ -391,14 +398,14 @@ public class EmbedCalendarAttachments extends GenericMailet {
 
     /**
      * Result of the walk of the MIME tree: the distinct allowed URLs of the ATTACH properties of the calendar parts,
-     * in order of appearance, unless a signed or encrypted part was met.
+     * in order of appearance, unless the mail is unsafe to modify (signed or encrypted part, too deep MIME structure).
      */
     private final class Scan {
         private final Mail mail;
         // Keyed by normalized URI: a file referenced by several calendar parts, or spelled differently, is embedded once
         // Linked: the first maxAttachments files in order of appearance are kept, and attached in that order
         private final Map<URI, Candidate> candidates = new LinkedHashMap<>();
-        private boolean signedOrEncryptedPart = false;
+        private boolean unsafeToModify = false;
 
         Scan(Mail mail) {
             this.mail = mail;
@@ -408,8 +415,8 @@ public class EmbedCalendarAttachments extends GenericMailet {
             allowedUri(attach).ifPresent(uri -> candidates.putIfAbsent(uri, new Candidate(uri, attach)));
         }
 
-        boolean hasSignedOrEncryptedPart() {
-            return signedOrEncryptedPart;
+        boolean isUnsafeToModify() {
+            return unsafeToModify;
         }
 
         List<Candidate> candidates() {
@@ -445,12 +452,12 @@ public class EmbedCalendarAttachments extends GenericMailet {
     }
 
     private void scan(Scan scan, Part part, MimeDepth depth) throws MessagingException, IOException {
-        if (scan.signedOrEncryptedPart) {
+        if (scan.unsafeToModify) {
             return;
         }
         if (isAnyMimeType(part, SIGNED_OR_ENCRYPTED_MIME_TYPES)) {
             // Saving the modified message could alter the signed content (header folding, transfer encodings...)
-            scan.signedOrEncryptedPart = true;
+            scan.unsafeToModify = true;
         } else if (part.isMimeType("multipart/*")) {
             scanMultipart(scan, part, depth);
         } else if (isCalendar(part)) {
@@ -460,7 +467,9 @@ public class EmbedCalendarAttachments extends GenericMailet {
 
     private void scanMultipart(Scan scan, Part part, MimeDepth depth) throws MessagingException, IOException {
         if (depth.exceedsLimit()) {
-            LOGGER.info("Mail {} has a MIME structure deeper than {} levels, ignoring its deepest parts", scan.mail.getName(), MAX_MIME_DEPTH);
+            // Its deepest parts, which are not walked, may be signed
+            LOGGER.info("Mail {} has a MIME structure deeper than {} levels, leaving it untouched", scan.mail.getName(), MAX_MIME_DEPTH);
+            scan.unsafeToModify = true;
             return;
         }
         if (part.getContent() instanceof MimeMultipart multipart) {
@@ -556,7 +565,7 @@ public class EmbedCalendarAttachments extends GenericMailet {
     }
 
     private boolean reserve(Mail mail, Candidate candidate, EmbeddedFile file, AtomicLong budget) {
-        long encodedSize = encodedPartSize(file.content().length);
+        long encodedSize = encodedPartSize(file.content().length) + filenameOverhead(file.filename());
         long previous = budget.getAndUpdate(remaining -> remaining >= encodedSize ? remaining - encodedSize : remaining);
         if (previous < encodedSize) {
             LOGGER.info("No room left in mail {} for the calendar attachment from {} ({} bytes)",
@@ -574,6 +583,16 @@ public class EmbedCalendarAttachments extends GenericMailet {
         long base64Size = 4 * ((decodedSize + 2) / 3);
         long lines = (base64Size + BASE64_LINE_LENGTH - 1) / BASE64_LINE_LENGTH;
         return base64Size + 2 * lines + PART_OVERHEAD;
+    }
+
+    /**
+     * Upper bound of the size the filename adds to the headers of its part: it is set as both the Content-Type name
+     * and the Content-Disposition filename parameters, which RFC 2231 encodes with up to 3 characters per UTF-8 byte,
+     * plus the continuation parameters and folding of long values.
+     */
+    @VisibleForTesting
+    static long filenameOverhead(String filename) {
+        return 2L * FILENAME_ENCODING_FACTOR * filename.getBytes(StandardCharsets.UTF_8).length;
     }
 
     /**
@@ -601,7 +620,7 @@ public class EmbedCalendarAttachments extends GenericMailet {
         }
         String contentType = declaredType.or(() -> responseType)
             .filter(type -> !type.match("multipart/*") && !type.match("message/*"))
-            .map(type -> withCharset(type, declaredType, responseType))
+            .flatMap(type -> withCharset(type, declaredType, responseType, file.content()))
             .orElse(OCTET_STREAM);
         return Optional.of(new EmbeddedFile(filename(candidate, file), contentType, file.content()));
     }
@@ -615,24 +634,46 @@ public class EmbedCalendarAttachments extends GenericMailet {
     }
 
     /**
-     * The base type, with the charset of text types (declared, else served) as only parameter.
+     * The base type, with the charset of text types as only parameter: the declared one, else the served one, else
+     * the one detected from the content (US-ASCII or UTF-8). Empty for text types in an unknown charset: labelling
+     * them would let jakarta.mail add the JVM default charset, that nobody declared.
      */
-    private static String withCharset(ContentType type, Optional<ContentType> declaredType, Optional<ContentType> responseType) {
-        String baseType = type.getBaseType().toLowerCase(Locale.US);
+    private static Optional<String> withCharset(ContentType type, Optional<ContentType> declaredType,
+                                                Optional<ContentType> responseType, byte[] content) {
         if (!type.match("text/*")) {
-            return baseType;
+            return Optional.of(type.getBaseType().toLowerCase(Locale.US));
         }
-        return declaredType.or(() -> responseType)
-            .flatMap(declared -> Optional.ofNullable(declared.getParameter("charset")))
-            .or(() -> responseType.filter(served -> served.match(baseType)).flatMap(served -> Optional.ofNullable(served.getParameter("charset"))))
-            .map(EmbedCalendarAttachments::sanitizeCharset)
-            .filter(charset -> !charset.isEmpty())
+        return knownCharset(type, declaredType, responseType)
+            .or(() -> detectCharset(content))
             .map(charset -> {
                 ParameterList parameters = new ParameterList();
                 parameters.set("charset", charset);
                 return new ContentType(type.getPrimaryType().toLowerCase(Locale.US), type.getSubType().toLowerCase(Locale.US), parameters).toString();
-            })
-            .orElse(baseType);
+            });
+    }
+
+    private static Optional<String> knownCharset(ContentType type, Optional<ContentType> declaredType, Optional<ContentType> responseType) {
+        return declaredType.or(() -> responseType)
+            .flatMap(declared -> Optional.ofNullable(declared.getParameter("charset")))
+            .or(() -> responseType.filter(served -> served.match(type.getBaseType())).flatMap(served -> Optional.ofNullable(served.getParameter("charset"))))
+            .map(EmbedCalendarAttachments::sanitizeCharset)
+            .filter(charset -> !charset.isEmpty());
+    }
+
+    @VisibleForTesting
+    static Optional<String> detectCharset(byte[] content) {
+        if (StandardCharsets.US_ASCII.newEncoder().canEncode(new String(content, StandardCharsets.ISO_8859_1))) {
+            return Optional.of("us-ascii");
+        }
+        try {
+            StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(content));
+            return Optional.of("utf-8");
+        } catch (CharacterCodingException e) {
+            return Optional.empty();
+        }
     }
 
     private static String sanitizeCharset(String charset) {
