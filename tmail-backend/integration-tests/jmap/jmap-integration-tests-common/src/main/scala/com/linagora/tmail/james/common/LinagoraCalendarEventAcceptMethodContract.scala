@@ -686,6 +686,70 @@ abstract class LinagoraCalendarEventAcceptMethodContract {
   }
 
   @Test
+  def replyShouldDiscloseTheDelegateeWhenRestrictedToSendingOnBehalf(server: GuiceJamesServer): Unit = {
+    val senderInboxId = server.getProbe(classOf[MailboxProbeImpl])
+      .createMailbox(MailboxPath.inbox(senderOne.username))
+    val blobId: String =
+      sendDynamicInvitationEmailAndGetIcsBlobIds(
+        server, "template/emailWithAliceInviteBobIcsAttachment.eml.mustache", senderOne, receiver, icsPartId = "3")
+
+    `given`
+      .body(
+        s"""{
+           |  "using": ["urn:ietf:params:jmap:core", "urn:apache:james:params:jmap:delegation"],
+           |  "methodCalls": [["Delegate/set", {
+           |    "accountId": "${receiver.accountId}",
+           |    "create": {"d1": {"username": "${extraUser.username.asString}", "sendAs": false}}
+           |  }, "c1"]]
+           |}""".stripMargin)
+    .when
+      .post
+    .`then`
+      .statusCode(SC_OK)
+      .body("methodResponses[0][1].created.d1", Matchers.notNullValue())
+
+    `given`(buildRequestSpecification(server, extraUser))
+      .body(
+        s"""{
+           |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:calendar:event"],
+           |  "methodCalls": [["CalendarEvent/accept", {
+           |    "accountId": "${receiver.accountId}",
+           |    "blobIds": [ "$blobId" ]
+           |  }, "c1"]]
+           |}""".stripMargin)
+    .when
+      .post
+    .`then`
+      .statusCode(SC_OK)
+      .body("methodResponses[0][1].accepted", Matchers.contains(blobId))
+
+    awaitAtMostTenSeconds.untilAsserted { () =>
+      val response: String =
+        `given`(buildRequestSpecification(server, senderOne))
+          .body(
+            s"""{
+               |  "using": [ "urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail" ],
+               |  "methodCalls": [
+               |    ["Email/query", {"accountId": "${senderOne.accountId}", "filter": {"inMailbox": "${senderInboxId.serialize}"}}, "c1"],
+               |    ["Email/get", {"accountId": "${senderOne.accountId}", "properties": ["from", "sender"],
+               |      "#ids": {"resultOf": "c1", "name": "Email/query", "path": "ids/*"}}, "c2"]]
+               |}""".stripMargin)
+        .when
+          .post
+        .`then`
+          .statusCode(SC_OK)
+          .contentType(JSON)
+          .extract
+          .body
+          .asString
+
+      assertThatJson(response)
+        .inPath("methodResponses[1][1].list[0].sender")
+        .isEqualTo(s"""[{"name": null, "email": "${extraUser.username.asString}"}]""")
+    }
+  }
+
+  @Test
   def shouldFailWhenNumberOfBlobIdsTooLarge(server: GuiceJamesServer): Unit = {
     val blobIds: Array[String] = Range.inclusive(1, 999)
       .map(_ + "")
