@@ -107,10 +107,16 @@ public class SpaceReconciler {
             .flatMap(spaceMailbox -> members.remove(spaceMailbox.teamMailbox(), removed));
     }
 
-    /** A deleted space: its team mailbox loses its members, and is deleted after the retention. Its mail stays until then. */
-    public Mono<Void> close(Optional<Domain> domain, String spaceId) {
+    /**
+     * A deleted space: its team mailbox loses its members, and is deleted after the retention. Its mail stays until then.
+     * Without the domain every domain is looked at: the organization, when given, keeps the spaces of other
+     * organizations sharing that space id open.
+     */
+    public Mono<Void> close(Optional<String> organizationId, Optional<Domain> domain, String spaceId) {
         return domain.map(Flux::just).orElseGet(index::domains)
             .concatMap(candidate -> liveMailbox(candidate, spaceId))
+            .filter(spaceMailbox -> organizationId.isEmpty()
+                || spaceMailbox.binding().map(SpaceBinding::organizationId).equals(organizationId))
             .concatMap(this::close)
             .then();
     }

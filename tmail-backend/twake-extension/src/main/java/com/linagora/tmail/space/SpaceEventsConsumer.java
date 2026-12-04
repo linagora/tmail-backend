@@ -110,7 +110,7 @@ public class SpaceEventsConsumer {
         this.handlers = ImmutableMap.<String, Function<JsonNode, Mono<Void>>>builder()
             .put("twake.space.created", json -> reconciler.apply(snapshot(json)))
             .put("twake.space.synced", json -> reconciler.apply(snapshot(json)))
-            .put("twake.space.deleted", json -> reconciler.close(optionalDomain(json), text(json, "id")))
+            .put("twake.space.deleted", json -> reconciler.close(optionalOrganizationId(json), optionalDomain(json), text(json, "id")))
             .put("twake.space.sync.completed", json -> reconciler.closeUnlisted(text(json, "organizationId"), optionalDomain(json), spaceIds(json)))
             .put("twake.space.member.added", json -> reconciler.changeMembers(domain(json), text(json, "id"), members(json)))
             .put("twake.space.member.role.changed", json -> reconciler.changeMembers(domain(json), text(json, "id"), members(json)))
@@ -234,10 +234,23 @@ public class SpaceEventsConsumer {
     }
 
     private static String text(JsonNode json, String field) {
+        return optionalText(json, field)
+            .orElseThrow(() -> new MalformedEventException("'" + field + "' must be a non-blank string"));
+    }
+
+    /** An absent organizationId closes the space in any organization: a malformed one must not do the same. */
+    private static Optional<String> optionalOrganizationId(JsonNode json) {
+        JsonNode organizationId = json.get("organizationId");
+        if (organizationId == null || organizationId.isNull()) {
+            return Optional.empty();
+        }
+        return Optional.of(text(json, "organizationId"));
+    }
+
+    private static Optional<String> optionalText(JsonNode json, String field) {
         return Optional.ofNullable(json.get(field))
             .filter(JsonNode::isTextual)
             .map(JsonNode::asText)
-            .filter(value -> !value.isBlank())
-            .orElseThrow(() -> new MalformedEventException("'" + field + "' must be a non-blank string"));
+            .filter(value -> !value.isBlank());
     }
 }

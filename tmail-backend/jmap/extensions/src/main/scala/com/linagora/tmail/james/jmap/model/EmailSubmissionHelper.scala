@@ -23,12 +23,12 @@ import java.util.Locale
 import cats.implicits.toTraverseOps
 import jakarta.mail.Address
 import jakarta.mail.Message.RecipientType
-import jakarta.mail.internet.{AddressException, InternetAddress, MimeMessage, MimeUtility}
+import jakarta.mail.internet.{AddressException, InternetAddress, MimeMessage}
 import org.apache.james.core.MailAddress
 import org.apache.james.jmap.mail.{EmailSubmissionAddress, Envelope}
 import org.apache.james.mime4j.field.address.LenientAddressParser
 import org.apache.james.mime4j.stream.ParserCursor
-import org.apache.james.mime4j.util.ContentUtil
+import org.apache.james.mime4j.util.{ContentUtil, MimeUtil}
 
 import scala.jdk.CollectionConverters._
 import scala.util.{Failure, Success, Try}
@@ -88,7 +88,8 @@ object EmailSubmissionHelper {
    */
   @throws[AddressException]
   def addresses(field: String): List[String] = {
-    val unfolded: String = MimeUtility.unfold(field)
+    // Unfolds as mime4j does: jakarta MimeUtility.unfold reads a backslash before a fold as an escape
+    val unfolded: String = MimeUtil.unfold(field)
     val jakartaAddresses: List[InternetAddress] = InternetAddress.parseHeader(unfolded, true).toList
     val jakartaMailboxes: Set[String] = jakartaAddresses
       .flatMap(flatten)
