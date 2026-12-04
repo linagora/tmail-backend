@@ -189,7 +189,7 @@ class EmbedCalendarAttachmentsCozyStackTest {
                     return bytes;
                 }))
             .map(EmbedCalendarAttachmentsCozyStackTest::json)
-            .block();
+            .block(Duration.ofSeconds(30));
     }
 
     private static JsonNode json(byte[] bytes) {
@@ -228,7 +228,13 @@ class EmbedCalendarAttachmentsCozyStackTest {
     }
 
     private static String shortcode(JsonNode share) {
-        return share.path("attributes").path("shortcodes").path("email").asText();
+        return nonBlank(share.path("attributes").path("shortcodes").path("email").asText());
+    }
+
+    // A missing code would make the link unrecognized, and the tests of rejected shares pass for the wrong reason
+    private static String nonBlank(String code) {
+        assertThat(code).isNotBlank();
+        return code;
     }
 
     private static Mail service(String allowedApiUrls, String... attachLines) throws Exception {
@@ -273,7 +279,7 @@ class EmbedCalendarAttachmentsCozyStackTest {
 
     @Test
     void shouldEmbedFilesSharedWithJwtCodes() throws Exception {
-        String jwt = share(pdfId).path("attributes").path("codes").path("email").asText();
+        String jwt = nonBlank(share(pdfId).path("attributes").path("codes").path("email").asText());
 
         Mail mail = service(ALLOWED_API_URLS, "ATTACH:" + DRIVE + "/public?sharecode=" + jwt);
 

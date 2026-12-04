@@ -611,8 +611,9 @@ Safeguards:
 
 * Files are buffered in memory, each one up to `maxAttachmentSize`, at most `maxConcurrentDownloads` at a time for all
 the mails processed by the mailet together, and at most `maxAttachments` per mail.
-* The resulting mail never exceeds `maxMessageSize`: downloads are capped by the remaining room, files which no longer
-fit are dropped, and the exact size of the resulting mail is checked.
+* Files are never attached beyond `maxMessageSize`: downloads are capped by the remaining room, files which no longer
+fit are dropped, and the exact size of the resulting mail is checked, the original mail being kept otherwise. Mails
+already larger are left untouched: the mailet does not enforce an outbound size limit.
 * `downloadTimeout` bounds each download, `totalTimeout` the downloads of a mail: files already downloaded are then
 attached.
 
@@ -641,7 +642,7 @@ paths, user information and non HTTPS schemes are rejected.
 
 |maxMessageSize
 |Required
-|Maximum size of the resulting mail. Align it with the size accepted by the remote servers. Units: B, K, M, G.
+|Maximum size of the mail once files are attached: the mailet never makes a mail exceed it, but leaves mails already larger untouched. It does not enforce a size limit on relayed mails. Align it with the size accepted by the remote servers. Units: B, K, M, G.
 
 |maxAttachmentSize
 |20M
