@@ -80,6 +80,8 @@ import com.linagora.tmail.mailet.utils.TdrivePublicLinkExtractor;
 
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.pool.InstrumentedPool;
+import reactor.pool.PoolBuilder;
 import reactor.util.function.Tuple2;
 import reactor.util.function.Tuples;
 
@@ -137,8 +139,9 @@ import reactor.util.function.Tuples;
  *     <code>https://%-drive.example.com</code>.</li>
  *     <li><b>maxMessageSize</b> (required): maximum size of the resulting mail. Units: B, K, M, G.</li>
  *     <li><b>maxAttachmentSize</b> (optional, default <code>20M</code>): maximum size of a downloaded file.</li>
- *     <li><b>maxConcurrentDownloads</b> (optional, default <code>2</code>): downloads performed at the same time for
- *     a given mail.</li>
+ *     <li><b>maxConcurrentDownloads</b> (optional, default <code>2</code>): downloads performed at the same time by
+ *     the mailet, all mails together: it bounds the memory used by the downloaded files to about
+ *     <code>maxConcurrentDownloads * maxAttachmentSize</code>, plus the files waiting to be embedded.</li>
  *     <li><b>maxAttachments</b> (optional, default <code>10</code>): maximum number of files downloaded per mail.</li>
  *     <li><b>connectTimeout</b> (optional, default <code>10s</code>).</li>
  *     <li><b>downloadTimeout</b> (optional, default <code>60s</code>): bounds each download as a whole.</li>
@@ -148,8 +151,11 @@ import reactor.util.function.Tuples;
  *     <code>plain</code> downloads them as is. <code>tdrivePublicLink</code> resolves Twake Drive public links
  *     (<code>https://alice-drive.example.com/public?sharecode=...</code>, which serve an HTML page) through the
  *     cozy-stack API of <code>alice.example.com</code>, authenticated by the share code: a shared file is downloaded,
- *     a shared directory is downloaded as a zip archive. The cozy-stack origin must itself match
- *     <code>allowedUrls</code>, e.g. <code>https://%.example.com</code>. Other URLs are downloaded as is.</li>
+ *     a shared directory is downloaded as a zip archive. Other URLs are downloaded as is.</li>
+ *     <li><b>allowedApiUrls</b> (required with <code>tdrivePublicLink</code>, ignored otherwise): comma separated
+ *     HTTPS origins of the cozy-stack APIs the share codes may be sent to, e.g. <code>https://%.example.com</code>.
+ *     They are only called on the API paths resolving share links: no file is downloaded from them as is, an
+ *     <code>ATTACH</code> URL being downloaded only when it matches <code>allowedUrls</code>.</li>
  * </ul>
  *
  * <pre><code>
@@ -177,6 +183,7 @@ public class EmbedCalendarAttachments extends GenericMailet {
     static final String DOWNLOAD_TIMEOUT = "downloadTimeout";
     static final String TOTAL_TIMEOUT = "totalTimeout";
     static final String EXTRACTOR_ENGINE = "extractorEngine";
+    static final String ALLOWED_API_URLS = "allowedApiUrls";
 
     private static final String DEFAULT_MAX_ATTACHMENT_SIZE = "20M";
     private static final String DEFAULT_MAX_CONCURRENT_DOWNLOADS = "2";
@@ -285,6 +292,8 @@ public class EmbedCalendarAttachments extends GenericMailet {
     private Configuration configuration;
     private CalendarAttachmentDownloader downloader;
     private AttachmentExtractor extractor;
+    // Permits to download, shared by all the mails processed concurrently
+    private InstrumentedPool<DownloadPermit> downloadPermits;
 
     public EmbedCalendarAttachments() {
     }
@@ -308,7 +317,10 @@ public class EmbedCalendarAttachments extends GenericMailet {
         if (downloader == null) {
             downloader = new HttpCalendarAttachmentDownloader(configuration.connectTimeout(), configuration.downloadTimeout());
         }
-        extractor = parseExtractorEngine().create(downloader, uri -> allowed(uri).isPresent());
+        extractor = parseExtractorEngine().create(downloader, this::parseAllowedApiUrls);
+        downloadPermits = PoolBuilder.from(Mono.fromSupplier(DownloadPermit::new))
+            .sizeBetween(0, configuration.maxConcurrentDownloads())
+            .buildPool();
     }
 
     /**
@@ -318,15 +330,17 @@ public class EmbedCalendarAttachments extends GenericMailet {
         // The URL is the file
         PLAIN("plain") {
             @Override
-            AttachmentExtractor create(CalendarAttachmentDownloader downloader, Predicate<URI> isAllowed) {
+            AttachmentExtractor create(CalendarAttachmentDownloader downloader, AllowedUrlsSupplier allowedApiUrls) {
                 return new PlainAttachmentExtractor(downloader);
             }
         },
         // Twake Drive public share links, other URLs being downloaded as is
         TDRIVE_PUBLIC_LINK("tdrivePublicLink") {
             @Override
-            AttachmentExtractor create(CalendarAttachmentDownloader downloader, Predicate<URI> isAllowed) {
-                return new TdrivePublicLinkExtractor(downloader, isAllowed);
+            AttachmentExtractor create(CalendarAttachmentDownloader downloader, AllowedUrlsSupplier allowedApiUrls)
+                throws MessagingException {
+                List<AllowedDriveUrl> apiUrls = allowedApiUrls.get();
+                return new TdrivePublicLinkExtractor(downloader, uri -> matchesAny(apiUrls, uri));
             }
         };
 
@@ -336,13 +350,29 @@ public class EmbedCalendarAttachments extends GenericMailet {
             this.value = value;
         }
 
-        abstract AttachmentExtractor create(CalendarAttachmentDownloader downloader, Predicate<URI> isAllowed);
+        abstract AttachmentExtractor create(CalendarAttachmentDownloader downloader, AllowedUrlsSupplier allowedApiUrls)
+            throws MessagingException;
 
         static Optional<ExtractorEngine> parse(String value) {
             return Arrays.stream(values())
                 .filter(engine -> engine.value.equalsIgnoreCase(value.trim()))
                 .findFirst();
         }
+    }
+
+    /**
+     * A permit to download a file.
+     */
+    private static final class DownloadPermit {
+    }
+
+    @FunctionalInterface
+    private interface AllowedUrlsSupplier {
+        List<AllowedDriveUrl> get() throws MessagingException;
+    }
+
+    private static boolean matchesAny(List<AllowedDriveUrl> allowedUrls, URI uri) {
+        return allowedUrls.stream().anyMatch(allowedUrl -> allowedUrl.match(uri).isPresent());
     }
 
     private ExtractorEngine parseExtractorEngine() throws MessagingException {
@@ -353,17 +383,25 @@ public class EmbedCalendarAttachments extends GenericMailet {
     }
 
     private List<AllowedDriveUrl> parseAllowedUrls() throws MessagingException {
-        String value = Strings.nullToEmpty(getInitParameter(ALLOWED_URLS));
+        return parseOrigins(ALLOWED_URLS);
+    }
+
+    private List<AllowedDriveUrl> parseAllowedApiUrls() throws MessagingException {
+        return parseOrigins(ALLOWED_API_URLS);
+    }
+
+    private List<AllowedDriveUrl> parseOrigins(String parameter) throws MessagingException {
+        String value = Strings.nullToEmpty(getInitParameter(parameter));
         try {
-            List<AllowedDriveUrl> allowedUrls = Splitter.on(',').trimResults().omitEmptyStrings().splitToStream(value)
+            List<AllowedDriveUrl> origins = Splitter.on(',').trimResults().omitEmptyStrings().splitToStream(value)
                 .map(AllowedDriveUrl::parse)
                 .collect(ImmutableList.toImmutableList());
-            if (allowedUrls.isEmpty()) {
-                throw new MessagingException(ALLOWED_URLS + " is required");
+            if (origins.isEmpty()) {
+                throw new MessagingException(parameter + " is required");
             }
-            return allowedUrls;
+            return origins;
         } catch (IllegalArgumentException e) {
-            throw new MessagingException("Invalid " + ALLOWED_URLS + ": " + e.getMessage(), e);
+            throw new MessagingException("Invalid " + parameter + ": " + e.getMessage(), e);
         }
     }
 
@@ -580,8 +618,14 @@ public class EmbedCalendarAttachments extends GenericMailet {
     }
 
     /**
-     * Downloads the candidates, at most maxConcurrentDownloads at a time and within totalTimeout, keeping the files
-     * fitting the budget (the encoded size the resulting message can still grow by), in order of appearance.
+     * Downloads the candidates, at most maxConcurrentDownloads at a time (all mails together) and within totalTimeout,
+     * keeping the files fitting the budget (the encoded size the resulting message can still grow by), in order of
+     * appearance.
+     *
+     * <p>The budget is charged once a file is downloaded, its size being unknown before: concurrent downloads may each
+     * fetch up to the whole remaining budget, the ones not fitting anymore once done being dropped. Charging the
+     * maximum size upfront would avoid downloading them, but would also skip files that fit, as long as a larger
+     * download holds the budget.</p>
      */
     private List<EmbeddedFile> download(Mail mail, List<Candidate> candidates, AtomicLong budget) {
         return Flux.fromIterable(candidates)
@@ -605,9 +649,11 @@ public class EmbedCalendarAttachments extends GenericMailet {
                 LOGGER.info("No room left in mail {} for the calendar attachment from {}", mail.getName(), origin(candidate.uri()));
                 return Mono.empty();
             }
-            // A single extraction may take several HTTP requests: downloadTimeout bounds them as a whole
-            return extractor.extract(candidate.uri(), maxSize)
-                .timeout(configuration.downloadTimeout())
+            // Waiting for a permit is bounded by totalTimeout only. A single extraction may take several HTTP requests:
+            // downloadTimeout bounds them as a whole
+            return downloadPermits.withPoolable(permit -> extractor.extract(candidate.uri(), maxSize)
+                    .timeout(configuration.downloadTimeout()))
+                .next()
                 .flatMap(file -> Mono.justOrEmpty(toEmbeddedFile(mail, candidate, file)))
                 .filter(file -> reserve(mail, candidate, file, budget));
         }).onErrorResume(e -> {
