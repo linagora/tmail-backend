@@ -2122,7 +2122,7 @@ Creates or replaces the DKIM configuration of the domain: replacing it is how ke
 
 - `selector`: the DKIM selector, made of DNS labels (letters, digits, hyphens, separated by dots).
 - `privateKey`: optional, an unencrypted PEM encoded RSA private key, either PKCS#8 (`BEGIN PRIVATE KEY`) or PKCS#1
-(`BEGIN RSA PRIVATE KEY`), of at least 1024 bits (2048 bits recommended). Such a key can be generated with:
+(`BEGIN RSA PRIVATE KEY`), of 1024 to 4096 bits (2048 bits recommended). Such a key can be generated with:
 
 ....
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out dkim.pem

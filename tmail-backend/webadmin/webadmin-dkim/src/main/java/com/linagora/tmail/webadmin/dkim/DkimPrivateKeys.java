@@ -53,6 +53,8 @@ public class DkimPrivateKeys {
 
     // RFC 8301: signers MUST use RSA keys of at least 1024 bits, SHOULD use at least 2048 bits
     public static final int MINIMUM_KEY_SIZE = 1024;
+    // Signing cost grows with the cube of the modulus and runs on the shared spooler: verifiers commonly cap keys at 4096 bits
+    public static final int MAXIMUM_KEY_SIZE = 4096;
     public static final int GENERATED_KEY_SIZE = 2048;
 
     private static final JcaPEMKeyConverter CONVERTER = new JcaPEMKeyConverter().setProvider(new BouncyCastleProvider());
@@ -62,8 +64,12 @@ public class DkimPrivateKeys {
         if (!(privateKey instanceof RSAPrivateCrtKey rsaKey)) {
             throw new InvalidDkimKeyException("Only RSA private keys are supported, got " + privateKey.getAlgorithm());
         }
-        if (rsaKey.getModulus().bitLength() < MINIMUM_KEY_SIZE) {
+        int keySize = rsaKey.getModulus().bitLength();
+        if (keySize < MINIMUM_KEY_SIZE) {
             throw new InvalidDkimKeyException("RSA key must be at least " + MINIMUM_KEY_SIZE + " bits long");
+        }
+        if (keySize > MAXIMUM_KEY_SIZE) {
+            throw new InvalidDkimKeyException("RSA key must be at most " + MAXIMUM_KEY_SIZE + " bits long");
         }
         return rsaKey;
     }
