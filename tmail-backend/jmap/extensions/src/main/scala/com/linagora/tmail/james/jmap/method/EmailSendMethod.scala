@@ -55,7 +55,7 @@ import org.apache.james.mime4j.message.DefaultMessageWriter
 import org.apache.james.queue.api.MailQueueFactory.SPOOL
 import org.apache.james.queue.api.{MailQueue, MailQueueFactory}
 import org.apache.james.rrt.api.CanSendFrom
-import org.apache.james.server.core.{MailImpl, MimeMessageSource, MimeMessageWrapper}
+import org.apache.james.server.core.{MailImpl, MimeMessageSource, MimeMessageUtil, MimeMessageWrapper}
 import org.apache.james.util.ReactorUtils
 import org.apache.james.util.html.HtmlTextExtractor
 import org.apache.james.utils.{InitializationOperation, InitilizationOperationBuilder}
@@ -87,6 +87,23 @@ class EmailSendMethodModule extends AbstractModule {
         override def init(): Unit = instance.init
       })
   }
+}
+
+object EmailSendMethod {
+  // Refuses fields jakarta.mail and mime4j would not read alike, e.g. "From(x):" which mime4j reads as a From field
+  // A bare CR ends jakarta.mail's header block early: the fields mime4j reads after it would escape the checks
+  def validateHeaderFields(mimeMessage: MimeMessage): SMono[MimeMessage] =
+    SMono.fromCallable(() => MimeMessageUtil.headerBlockHoldsABareCarriageReturn(mimeMessage))
+      .flatMap(bareCarriageReturn => if (bareCarriageReturn) {
+        SMono.error(new IllegalArgumentException("The header block holds a bare carriage return"))
+      } else {
+        EmailSubmissionSetMethod.validateHeaderFields(mimeMessage)
+      })
+      .onErrorMap {
+        case e: IllegalArgumentException => EmailSendCreationRequestInvalidException(
+          SetError.invalidArguments(SetErrorDescription(e.getMessage)))
+        case e => e
+      }
 }
 
 class EmailSendMethod @Inject()(emailSetSerializer: EmailSetSerializer,
@@ -259,17 +276,8 @@ class EmailSendMethod @Inject()(emailSetSerializer: EmailSetSerializer,
   }
 
   private def validate(session: MailboxSession)(mimeMessage: MimeMessage, envelope: Envelope): SMono[MimeMessage] =
-    validateHeaderFields(mimeMessage)
+    EmailSendMethod.validateHeaderFields(mimeMessage)
       .flatMap(_ => validateSenderFields(session)(mimeMessage, envelope))
-
-  // Refuses fields jakarta.mail and mime4j would not read alike, e.g. "From(x):" which mime4j reads as a From field
-  private def validateHeaderFields(mimeMessage: MimeMessage): SMono[MimeMessage] =
-    EmailSubmissionSetMethod.validateHeaderFields(mimeMessage)
-      .onErrorMap {
-        case e: IllegalArgumentException => EmailSendCreationRequestInvalidException(
-          SetError.invalidArguments(SetErrorDescription(e.getMessage)))
-        case e => e
-      }
 
   // Checks the From and Sender addresses as both jakarta.mail and mime4j read them
   private def validateSenderFields(session: MailboxSession)(mimeMessage: MimeMessage, envelope: Envelope): SMono[MimeMessage] =

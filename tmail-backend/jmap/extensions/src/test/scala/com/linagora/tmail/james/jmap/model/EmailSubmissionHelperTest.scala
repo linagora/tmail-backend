@@ -20,17 +20,25 @@ package com.linagora.tmail.james.jmap.model
 
 import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets.UTF_8
-import java.util.Properties
+import java.util.{Locale, Properties}
 
 import com.linagora.tmail.james.jmap.model.EmailSubmissionHelper.{addresses, senderAddresses}
 import jakarta.mail.Session
 import jakarta.mail.internet.MimeMessage
+import org.apache.james.server.core.AddressFields
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 
 import scala.jdk.CollectionConverters._
 
 class EmailSubmissionHelperTest {
+  @Test
+  def addressesShouldUnfoldABackslashBeforeAFoldAsJamesAddressFieldsDoes(): Unit = {
+    val field = "bob@domain.tld\\\r\n <bob@domain.tld>"
+    assertThat(addresses(field).map(_.toLowerCase(Locale.US)).toSet.asJava)
+      .isEqualTo(AddressFields.parse(field).asScala.map(_.getAddress.toLowerCase(Locale.US)).toSet.asJava)
+  }
+
   @Test
   def addressesShouldReturnTheAddresses(): Unit =
     assertThat(addresses("Alice <alice@domain.tld>, bob@domain.tld").asJava)

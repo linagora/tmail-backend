@@ -439,6 +439,63 @@ class SpaceEventsConsumerTest {
     }
 
     @Test
+    void deletedWithoutDomainShouldOnlyCloseTheSpaceOfItsOrganization() throws Exception {
+        Domain otherDomain = Domain.of("other.com");
+        domainList.addDomain(otherDomain);
+        handle("twake.space.synced", """
+            {"organizationId": "org-2", "organizationDomain": "other.com", "id": "%s", "name": "Sales", "members": [{"email": "bob@other.com", "role": "admin"}]}
+            """.formatted(SPACE));
+        handle("twake.space.synced", created(SPACE, "Sales", member(ALICE, "admin")));
+
+        handle("twake.space.deleted", """
+            {"organizationId": "org-1", "organizationDomain": " ", "id": "%s"}
+            """.formatted(SPACE));
+
+        assertThat(spaceMailbox(teamMailbox("sales")).isLive()).isFalse();
+        assertThat(spaceMailbox(OptionConverters.toJava(TeamMailbox.fromJava(otherDomain, "sales")).orElseThrow()).isLive()).isTrue();
+    }
+
+    @Test
+    void deletedWithAMalformedOrganizationIdShouldBeDropped() {
+        handle("twake.space.created", created(SPACE, "Sales", member(ALICE, "admin")));
+
+        handle("twake.space.deleted", """
+            {"organizationId": 42, "id": "%s"}
+            """.formatted(SPACE));
+
+        assertThat(spaceMailbox(teamMailbox("sales")).isLive()).isTrue();
+    }
+
+    @Test
+    void spaceMembersShouldNeverChangeTheTeamMailboxSystemAccounts() throws Exception {
+        handle("twake.space.created", created(SPACE, "Sales", member(ALICE, "admin"),
+            member(Username.of("Team-Mailbox-Admin@acme.com"), "editor"),
+            member(Username.of("team-mailbox@acme.com"), "viewer"),
+            member(Username.of("sales@acme.com"), "viewer")));
+        handle("twake.space.member.added", memberEvent(SPACE, member(Username.of("team-mailbox-admin@acme.com"), "viewer")));
+        handle("twake.space.member.removed", memberEvent(SPACE, member(Username.of("team-mailbox-admin@acme.com"), "editor"),
+            member(Username.of("sales@acme.com"), "editor")));
+
+        TeamMailbox sales = teamMailbox("sales");
+        assertThat(Flux.from(teamMailboxRepository.listTeamMailboxes(DOMAIN)).collectList().block()).contains(sales);
+        assertThat(members(sales)).containsExactly(TeamMailboxMember.asManager(ALICE));
+        MailboxACL acl = mailboxManager.listRights(sales.mailboxPath(), mailboxManager.createSystemSession(sales.owner()));
+        assertThat(acl.getEntries().get(MailboxACL.EntryKey.createUserEntryKey(sales.admin()))).isEqualTo(MailboxACL.FULL_RIGHTS);
+        assertThat(acl.getEntries().get(MailboxACL.EntryKey.createUserEntryKey(sales.self()))).isEqualTo(MailboxACL.FULL_RIGHTS);
+    }
+
+    @Test
+    void aClosedSpaceShouldNotKeepTheTeamMailboxOwnerAsMember() {
+        handle("twake.space.synced", created(SPACE, "Sales", member(Username.of("team-mailbox@acme.com"), "viewer"), member(BOB, "admin")));
+
+        handle("twake.space.deleted", """
+            {"organizationId": "org-1", "organizationDomain": "acme.com", "id": "%s"}
+            """.formatted(SPACE));
+
+        assertThat(members(teamMailbox("sales"))).isEmpty();
+    }
+
+    @Test
     void aDeletedSpaceShouldStayDeleted() {
         handle("twake.space.created", created(SPACE, "Sales", member(ALICE, "admin")));
         handle("twake.space.deleted", """
