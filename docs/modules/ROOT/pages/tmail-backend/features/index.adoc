@@ -29,6 +29,7 @@ Team mailboxes enable everybody in the team:
  - Emails are received on an email address dedicated to the team mailbox
  - Members can read the emails received in the team mailbox. Everybody can manage these emails.
  - Members can reply and send emails using the address of the team mailbox.
+ - Readers can read the emails of the team mailbox, without changing them nor sending as the team mailbox.
 
 An example would be `marketting@linagora.com`.
 
@@ -40,7 +41,7 @@ Give every TwakeSpace space its own team mailbox!
 
 The Twake Space extension follows the spaces of TwakeSpace through RabbitMQ:
 
-- Each space gets a team mailbox, whose members follow the space's admins and editors.
+- Each space gets a team mailbox, whose members follow the space's admins, editors and viewers.
 - The mail of the team mailbox is reported to the space feed.
 - A deleted space loses access at once, and its team mailbox is deleted after a retention.
 

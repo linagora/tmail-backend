@@ -19,9 +19,9 @@
 package com.linagora.tmail.space;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 
 import jakarta.inject.Inject;
 
@@ -37,12 +37,14 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
- * The members of a space's team mailbox. Admins become managers and editors members. Viewers get no access, team
- * mailboxes having no read only access. Members are matched by email, case insensitive.
+ * The members of a space's team mailbox. Admins become managers, editors members and viewers readers. Members are
+ * matched by email, case insensitive.
  */
 public class SpaceMembers {
     private static final TeamMemberRole MANAGER = TeamMemberRole.apply(TeamMemberRole.ManagerRole());
     private static final TeamMemberRole MEMBER = TeamMemberRole.apply(TeamMemberRole.MemberRole());
+    private static final TeamMemberRole READER = TeamMemberRole.apply(TeamMemberRole.ReaderRole());
+    private static final List<TeamMemberRole> WEAKEST_FIRST = List.of(READER, MEMBER, MANAGER);
 
     private final TeamMailboxRepository teamMailboxRepository;
 
@@ -66,16 +68,11 @@ public class SpaceMembers {
                 .then());
     }
 
-    /** Adds the named members, or changes their role. A viewer loses access. */
+    /** Adds the named members, or changes their role. */
     public Mono<Void> change(TeamMailbox teamMailbox, Collection<SpaceSnapshot.Member> members) {
         return Flux.fromIterable(members)
             .filter(SpaceMembers::hasEmail)
-            .concatMap(member -> {
-                Username username = username(member);
-                return teamRole(member.role())
-                    .map(role -> add(teamMailbox, username, role))
-                    .orElseGet(() -> remove(teamMailbox, username));
-            })
+            .concatMap(member -> add(teamMailbox, username(member), teamRole(member.role())))
             .then();
     }
 
@@ -114,21 +111,18 @@ public class SpaceMembers {
     private static Map<Username, TeamMemberRole> wanted(Collection<SpaceSnapshot.Member> members) {
         return members.stream()
             .filter(SpaceMembers::hasEmail)
-            .flatMap(member -> teamRole(member.role())
-                .map(role -> Map.entry(username(member), role))
-                .stream())
-            .collect(ImmutableMap.toImmutableMap(Map.Entry::getKey, Map.Entry::getValue, SpaceMembers::strongest));
+            .collect(ImmutableMap.toImmutableMap(SpaceMembers::username, member -> teamRole(member.role()), SpaceMembers::strongest));
     }
 
     private static TeamMemberRole strongest(TeamMemberRole a, TeamMemberRole b) {
-        return a.equals(MANAGER) ? a : b;
+        return WEAKEST_FIRST.indexOf(a) >= WEAKEST_FIRST.indexOf(b) ? a : b;
     }
 
-    private static Optional<TeamMemberRole> teamRole(SpaceSnapshot.Role role) {
+    private static TeamMemberRole teamRole(SpaceSnapshot.Role role) {
         return switch (role) {
-            case ADMIN -> Optional.of(MANAGER);
-            case EDITOR -> Optional.of(MEMBER);
-            case VIEWER -> Optional.empty();
+            case ADMIN -> MANAGER;
+            case EDITOR -> MEMBER;
+            case VIEWER -> READER;
         };
     }
 

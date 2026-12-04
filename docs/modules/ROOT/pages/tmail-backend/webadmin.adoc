@@ -102,7 +102,7 @@ Allows creating `bob@domain.tld` user as a member of `marketing@domain.tld` team
 
 Query paras:
 
-- `role` Optional. Default to `member`. Value is either `manager` or `member`
+- `role` Optional. Default to `member`. Value is either `manager`, `member` or `reader` (read only access)
 
 Return codes:
 

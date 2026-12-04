@@ -33,7 +33,7 @@ import reactor.core.scala.publisher.{SFlux, SMono}
 class TMailCanSendFrom @Inject()(aliasReverseResolver: AliasReverseResolver,
                                  teamMailboxRepository: TeamMailboxRepository,
                                  @Named("mailboxmanager") mailboxManager: MailboxManager) extends CanSendFromImpl(aliasReverseResolver) {
-  private def isExtraSenderReactive(user: Username, teamMailbox: TeamMailbox): SMono[Boolean] = {
+  private def hasPostRight(user: Username, teamMailbox: TeamMailbox): SMono[Boolean] = {
     val session = mailboxManager.createSystemSession(teamMailbox.admin)
     val userKey = MailboxACL.EntryKey.createUserEntryKey(user)
     SMono.fromPublisher(mailboxManager.listRightsReactive(teamMailbox.mailboxPath, session))
@@ -45,7 +45,7 @@ class TMailCanSendFrom @Inject()(aliasReverseResolver: AliasReverseResolver,
     val extraSenderAddresses: Flux[Username] =
       if (user.getDomainPart.isPresent) {
         Flux.from(SFlux.fromPublisher(teamMailboxRepository.listTeamMailboxes(user.getDomainPart.get))
-          .filterWhen(teamMailbox => isExtraSenderReactive(user, teamMailbox))
+          .filterWhen(teamMailbox => hasPostRight(user, teamMailbox))
           .map(_.asMailAddress)
           .map(Username.fromMailAddress(_)))
       } else {
@@ -54,8 +54,11 @@ class TMailCanSendFrom @Inject()(aliasReverseResolver: AliasReverseResolver,
     Flux.merge(
       // The username itself.
       Mono.just(user),
-      // All team mailboxes of which the user is member (has BASIC_TEAM_MAILBOX_RIGHTS).
-      Flux.from(teamMailboxRepository.listTeamMailboxes(user)).map(_.asMailAddress).map(Username.fromMailAddress(_)),
+      // All team mailboxes of which the user is a member allowed to send (has Post right): not a reader.
+      Flux.from(SFlux.fromPublisher(teamMailboxRepository.listTeamMailboxes(user))
+        .filterWhen(teamMailbox => hasPostRight(user, teamMailbox))
+        .map(_.asMailAddress)
+        .map(Username.fromMailAddress(_))),
       // All team mailboxes on the same domain of which the user is an extra sender (has Post right).
       extraSenderAddresses
     )

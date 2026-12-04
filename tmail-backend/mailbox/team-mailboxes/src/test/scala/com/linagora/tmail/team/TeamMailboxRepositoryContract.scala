@@ -781,6 +781,80 @@ trait TeamMailboxRepositoryContract {
   }
 
   @Test
+  def listMembersShouldReturnReaders(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    SMono.fromPublisher(testee.addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asMember(BOB))).block()
+    SMono.fromPublisher(testee.addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asReader(ANDRE))).block()
+
+    assertThat(SFlux.fromPublisher(testee.listMembers(TEAM_MAILBOX_MARKETING)).collectSeq().block().asJava)
+      .containsExactlyInAnyOrder(TeamMailboxMember.asMember(BOB), TeamMailboxMember.asReader(ANDRE))
+  }
+
+  @Test
+  def addReaderShouldOnlyGrantReadRights(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    SMono.fromPublisher(testee.addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asReader(BOB))).block()
+    val bobSession: MailboxSession = mailboxManager.createSystemSession(BOB)
+
+    SoftAssertions.assertSoftly(softly => TEAM_MAILBOX_MARKETING.defaultMailboxPaths.foreach(path =>
+      softly.assertThat(sanitizeACL(mailboxManager.listRights(path, bobSession).getEntries, TEAM_MAILBOX_MARKETING))
+        .as(path.asString())
+        .isEqualTo(JavaMap.of(EntryKey.createUserEntryKey(BOB), MailboxACL.Rfc4314Rights.deserialize("lr")))))
+  }
+
+  @Test
+  def demoteMemberToReaderShouldRevokeWriteRights(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    SMono.fromPublisher(testee.addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asManager(BOB))).block()
+
+    SMono.fromPublisher(testee.addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asReader(BOB))).block()
+
+    SoftAssertions.assertSoftly(softly => {
+      softly.assertThat(SFlux.fromPublisher(testee.listMembers(TEAM_MAILBOX_MARKETING)).collectSeq().block().asJava)
+        .containsOnly(TeamMailboxMember.asReader(BOB))
+      softly.assertThat(mailboxManager.listRights(TEAM_MAILBOX_MARKETING.inboxPath, mailboxManager.createSystemSession(BOB))
+          .getEntries.get(EntryKey.createUserEntryKey(BOB)).toString)
+        .isEqualTo("lr")
+    })
+  }
+
+  @Test
+  def promoteReaderToMemberShouldSucceed(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    SMono.fromPublisher(testee.addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asReader(BOB))).block()
+
+    SMono.fromPublisher(testee.addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asMember(BOB))).block()
+
+    assertThat(SFlux.fromPublisher(testee.listMembers(TEAM_MAILBOX_MARKETING)).collectSeq().block().asJava)
+      .containsOnly(TeamMailboxMember.asMember(BOB))
+  }
+
+  @Test
+  def listTeamMailboxesByUserShouldReturnTeamMailboxesWhichUserIsReaderOf(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    SMono.fromPublisher(testee.addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asReader(BOB))).block()
+
+    assertThat(SFlux.fromPublisher(testee.listTeamMailboxes(BOB)).collectSeq().block().asJava)
+      .containsExactly(TEAM_MAILBOX_MARKETING)
+  }
+
+  @Test
+  def removeReaderShouldRevokeItsRights(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    SMono.fromPublisher(testee.addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asReader(BOB))).block()
+
+    SMono.fromPublisher(testee.removeMember(TEAM_MAILBOX_MARKETING, BOB)).block()
+
+    SoftAssertions.assertSoftly(softly => {
+      softly.assertThat(SFlux.fromPublisher(testee.listMembers(TEAM_MAILBOX_MARKETING)).collectSeq().block().asJava)
+        .isEmpty()
+      softly.assertThat(mailboxManager.listRights(TEAM_MAILBOX_MARKETING.inboxPath, mailboxManager.createSystemSession(TEAM_MAILBOX_MARKETING.owner))
+          .getEntries.containsKey(EntryKey.createUserEntryKey(BOB)))
+        .isFalse
+    })
+  }
+
+  @Test
   def listMembersShouldNotReturnUserWithEmptyRight(): Unit = {
     SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
     SMono.fromPublisher(testee.addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asMember(BOB))).block()

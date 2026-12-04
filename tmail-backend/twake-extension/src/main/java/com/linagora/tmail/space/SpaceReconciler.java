@@ -96,7 +96,7 @@ public class SpaceReconciler {
             .flatMap(any -> members.regrant(spaceMailbox.teamMailbox()));
     }
 
-    /** Adds the named members, or changes their role. A viewer loses access. */
+    /** Adds the named members, or changes their role. */
     public Mono<Void> changeMembers(Domain domain, String spaceId, Collection<SpaceSnapshot.Member> changed) {
         return liveMailboxForMemberEvent(domain, spaceId)
             .flatMap(spaceMailbox -> members.change(spaceMailbox.teamMailbox(), changed));

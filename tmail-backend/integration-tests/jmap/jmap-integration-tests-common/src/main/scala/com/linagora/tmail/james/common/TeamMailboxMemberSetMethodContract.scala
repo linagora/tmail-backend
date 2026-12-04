@@ -208,6 +208,55 @@ trait TeamMailboxMemberSetMethodContract {
   }
 
   @Test
+  def updateShouldAddNewReader(server: GuiceJamesServer): Unit = {
+    val teamMailbox = TeamMailbox(domain, TeamMailboxName("hiring"))
+
+    val teamMailboxProbe = server.getProbe(classOf[TeamMailboxProbe])
+    server.getProbe(classOf[TeamMailboxProbe])
+      .create(teamMailbox)
+      .addManager(teamMailbox, bobUsername)
+
+    `given`
+      .body(
+        s"""{
+           |  "using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "com:linagora:params:jmap:team:mailboxes"],
+           |  "methodCalls": [
+           |    [
+           |      "TeamMailboxMember/set",
+           |      {
+           |        "accountId": "${bobAccountId}",
+           |        "update": {
+           |            "${teamMailbox.asString()}": {
+           |                "${andreUsername.asString()}": {"role": "reader"}
+           |            }
+           |        }
+           |      },
+           |      "c1"
+           |    ]
+           |  ]
+           |}""".stripMargin)
+    .when
+      .post
+    .`then`
+      .statusCode(SC_OK)
+      .contentType(JSON)
+      .body("methodResponses[0]", jsonEquals(
+        s"""[
+           |    "TeamMailboxMember/set",
+           |    {
+           |        "accountId": "${bobAccountId}",
+           |        "updated": {
+           |            "${teamMailbox.asString()}": null
+           |        },
+           |        "notUpdated": {}
+           |    },
+           |    "c1"
+           |]""".stripMargin).withOptions(ImmutableList.of(IGNORING_ARRAY_ORDER)))
+
+    assertThat(teamMailboxProbe.getMembers(teamMailbox).asJava).contains(TeamMailboxMember.asReader(andreUsername))
+  }
+
+  @Test
   def updateShouldPromoteExistedUserAsManager(server: GuiceJamesServer): Unit = {
     val teamMailbox = TeamMailbox(domain, TeamMailboxName("hiring"))
 

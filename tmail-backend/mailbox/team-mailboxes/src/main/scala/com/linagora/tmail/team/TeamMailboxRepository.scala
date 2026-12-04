@@ -23,9 +23,9 @@ import java.util.{Set => JavaSet}
 import com.google.common.collect.ImmutableSet
 import com.linagora.tmail.team.TeamMailbox.TEAM_MAILBOX_ADMIN_LOCAL_PART
 import com.linagora.tmail.team.TeamMailboxNameSpace.TEAM_MAILBOX_NAMESPACE
-import com.linagora.tmail.team.TeamMailboxRepositoryImpl.{BASIC_TEAM_MAILBOX_RIGHTS, TEAM_MAILBOX_MANAGER_RIGHTS, TEAM_MAILBOX_MEMBER_RIGHTS, TEAM_MAILBOX_MEMBER_RIGHTS_DELETE, TEAM_MAILBOX_QUERY}
+import com.linagora.tmail.team.TeamMailboxRepositoryImpl.{BASIC_TEAM_MAILBOX_RIGHTS, TEAM_MAILBOX_MANAGER_RIGHTS, TEAM_MAILBOX_MEMBER_RIGHTS, TEAM_MAILBOX_MEMBER_RIGHTS_DELETE, TEAM_MAILBOX_QUERY, TEAM_MAILBOX_READER_RIGHTS}
 import com.linagora.tmail.team.TeamMailboxUserEntityValidator.TEAM_MAILBOX
-import com.linagora.tmail.team.TeamMemberRole.{ManagerRole, MemberRole}
+import com.linagora.tmail.team.TeamMemberRole.{ManagerRole, MemberRole, ReaderRole}
 import jakarta.inject.Inject
 import org.apache.james.UserEntityValidator
 import org.apache.james.core.{Domain, Username}
@@ -80,6 +80,11 @@ object TeamMailboxRepositoryImpl {
       Right.Write,
       Right.CreateMailbox,
       Right.PerformExpunge)
+
+  // The rights every role has on the team mailbox folders: a user having them on the team mailbox root folder is a member.
+  // The other rights granted on that root folder are the Post right of the extra senders and of anyone (sub addressing).
+  val TEAM_MAILBOX_READER_RIGHTS: MailboxACL.Rfc4314Rights =
+    new MailboxACL.Rfc4314Rights(Right.Lookup, Right.Read)
 
   val TEAM_MAILBOX_MEMBER_RIGHTS: MailboxACL.Rfc4314Rights =
     new MailboxACL.Rfc4314Rights(BASIC_TEAM_MAILBOX_RIGHTS)
@@ -173,7 +178,7 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
       .distinct()
       .filterWhen(teamMailbox => SMono.fromPublisher(mailboxManager.listRightsReactive(teamMailbox.mailboxPath, createSession(teamMailbox)))
         .map(acl => Option(acl.getEntries.get(userKey))
-          .exists(rights => rights.list().containsAll(BASIC_TEAM_MAILBOX_RIGHTS)))
+          .exists(isMember))
         // A folder left behind by a deleted team mailbox (eg: member added while deleting it) is not a membership
         .onErrorResume {
           case _: MailboxNotFoundException => SMono.just(false)
@@ -221,6 +226,7 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
     teamMailboxRole.value match {
       case MemberRole => TEAM_MAILBOX_MEMBER_RIGHTS  // The `DeleteMailbox` right will be added in PropagateDeleteMailboxRightListener
       case ManagerRole => TEAM_MAILBOX_MANAGER_RIGHTS
+      case ReaderRole => TEAM_MAILBOX_READER_RIGHTS
     }
 
   private def subscribeForMember(path: MailboxPath, memberSession: MailboxSession): SMono[Unit] =
@@ -275,15 +281,20 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
       .distinct(usernameAndRights => usernameAndRights._1)
       .filter(usernameAndRights => !usernameAndRights._1.equals(teamMailbox.admin))
       .filter(usernameAndRights => !usernameAndRights._1.equals(teamMailbox.self))
-      .filter(usernameAndRights => usernameAndRights._2.list().containsAll(BASIC_TEAM_MAILBOX_RIGHTS))
+      .filter(usernameAndRights => isMember(usernameAndRights._2))
       .map(usernameAndRights => TeamMailboxMember(username = usernameAndRights._1, role = getTeamMemberRole(usernameAndRights._2)))
   }
+
+  private def isMember(rights: MailboxACL.Rfc4314Rights): Boolean =
+    rights.list().containsAll(TEAM_MAILBOX_READER_RIGHTS.list())
 
   private def getTeamMemberRole(rights: MailboxACL.Rfc4314Rights): TeamMemberRole =
     if (rights.contains(Right.Administer)) {
       TeamMemberRole(ManagerRole)
-    } else {
+    } else if (rights.list().containsAll(BASIC_TEAM_MAILBOX_RIGHTS)) {
       TeamMemberRole(MemberRole)
+    } else {
+      TeamMemberRole(ReaderRole)
     }
 
   private def isUserInTeamMailbox(teamMailbox: TeamMailbox, checkUser: Username): SMono[Boolean] =
