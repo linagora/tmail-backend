@@ -31,7 +31,7 @@ import net.fortuna.ical4j.data.{CalendarBuilder, CalendarParserFactory, ParserEx
 import net.fortuna.ical4j.model.component.{VEvent, VTimeZone}
 import net.fortuna.ical4j.model.property.Attach
 import net.fortuna.ical4j.model.{Calendar, Component, Property, TimeZone, TimeZoneRegistry}
-import org.assertj.core.api.Assertions.{assertThat, assertThatThrownBy}
+import org.assertj.core.api.Assertions.{assertThat, assertThatCode, assertThatThrownBy}
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -89,6 +89,13 @@ class CalendarEventParsedTimeZoneTest {
     val calendar = parse(ics.replace("{TZID}", "Custom Twake Time").replace("{DATE}", "20260715"))
 
     assertThat(start(calendar)).isEqualTo(Instant.parse("2026-07-15T09:45:00Z"))
+  }
+
+  @Test
+  def shouldParseATimezoneWithASingleObservance(): Unit = {
+    val content = calendarWith(fixedOffsetTimezone("Custom Twake Time"), "Custom Twake Time").replace("\n", "\r\n")
+
+    assertThatCode(() => parse(content)).doesNotThrowAnyException()
   }
 
   @Test

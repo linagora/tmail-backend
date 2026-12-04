@@ -114,17 +114,29 @@ public class ICal4JTimeZoneRegistry implements TimeZoneRegistry {
             .collect(ImmutableList.toImmutableList());
     }
 
-    private class CheckedVTimeZoneFactory extends VTimeZone.Factory {
-        private static final long serialVersionUID = 1L;
+    // Delegates rather than extends VTimeZone.Factory: its methods call each other virtually, an override calling super
+    // would then re-enter itself until the stack overflows
+    private class CheckedVTimeZoneFactory implements ComponentFactory<VTimeZone> {
+        private final VTimeZone.Factory delegate = new VTimeZone.Factory();
+
+        @Override
+        public boolean supports(String name) {
+            return Component.VTIMEZONE.equals(name);
+        }
+
+        @Override
+        public VTimeZone createComponent() {
+            return checked(delegate.createComponent());
+        }
 
         @Override
         public VTimeZone createComponent(PropertyList properties) {
-            return checked(super.createComponent(properties));
+            return checked(delegate.createComponent(properties));
         }
 
         @Override
         public VTimeZone createComponent(PropertyList properties, ComponentList<?> subComponents) {
-            return checked(super.createComponent(properties, subComponents));
+            return checked(delegate.createComponent(properties, subComponents));
         }
 
         private VTimeZone checked(VTimeZone timezone) {
