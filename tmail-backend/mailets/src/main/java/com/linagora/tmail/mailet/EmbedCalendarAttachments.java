@@ -499,13 +499,23 @@ public class EmbedCalendarAttachments extends GenericMailet {
         // Linked: the first maxAttachments files in order of appearance are kept, and attached in that order
         private final Map<URI, Candidate> candidates = new LinkedHashMap<>();
         private boolean unsafeToModify = false;
+        private boolean tooManyCandidates = false;
 
         Scan(Mail mail) {
             this.mail = mail;
         }
 
         void add(CalendarAttach attach) {
-            allowedUri(attach).ifPresent(uri -> candidates.putIfAbsent(uri, new Candidate(uri, attach)));
+            allowedUri(attach)
+                .filter(uri -> !candidates.containsKey(uri))
+                .ifPresent(uri -> {
+                    // Bounds the memory used by mails referencing many files: the walk goes on, a later part may be signed
+                    if (candidates.size() < configuration.maxAttachments()) {
+                        candidates.put(uri, new Candidate(uri, attach));
+                    } else {
+                        tooManyCandidates = true;
+                    }
+                });
         }
 
         boolean isUnsafeToModify() {
@@ -513,13 +523,11 @@ public class EmbedCalendarAttachments extends GenericMailet {
         }
 
         List<Candidate> candidates() {
-            if (candidates.size() > configuration.maxAttachments()) {
-                LOGGER.info("Mail {} references {} drive files, only the first {} are embedded",
-                    mail.getName(), candidates.size(), configuration.maxAttachments());
+            if (tooManyCandidates) {
+                LOGGER.info("Mail {} references more than {} drive files, only the first {} are embedded",
+                    mail.getName(), configuration.maxAttachments(), configuration.maxAttachments());
             }
-            return candidates.values().stream()
-                .limit(configuration.maxAttachments())
-                .collect(ImmutableList.toImmutableList());
+            return ImmutableList.copyOf(candidates.values());
         }
     }
 
@@ -579,6 +587,10 @@ public class EmbedCalendarAttachments extends GenericMailet {
     }
 
     private static boolean isCalendar(Part part) throws MessagingException {
+        // An attached message named *.ics is not a calendar: its own calendars are never read
+        if (part.isMimeType("message/*")) {
+            return false;
+        }
         return isAnyMimeType(part, CALENDAR_MIME_TYPES)
             || filename(part).map(name -> name.toLowerCase(Locale.US).endsWith(ICS_EXTENSION)).orElse(false);
     }
@@ -671,7 +683,8 @@ public class EmbedCalendarAttachments extends GenericMailet {
     }
 
     private boolean reserve(Mail mail, Candidate candidate, EmbeddedFile file, AtomicLong budget) {
-        long encodedSize = encodedPartSize(file.content().length) + filenameOverhead(file.filename());
+        long encodedSize = encodedPartSize(file.content().length) + filenameOverhead(file.filename())
+            + contentTypeOverhead(file.contentType());
         long previous = budget.getAndUpdate(remaining -> remaining >= encodedSize ? remaining - encodedSize : remaining);
         if (previous < encodedSize) {
             LOGGER.info("No room left in mail {} for the calendar attachment from {} ({} bytes)",
@@ -699,6 +712,15 @@ public class EmbedCalendarAttachments extends GenericMailet {
     @VisibleForTesting
     static long filenameOverhead(String filename) {
         return 2L * FILENAME_ENCODING_FACTOR * filename.getBytes(StandardCharsets.UTF_8).length;
+    }
+
+    /**
+     * Upper bound of the size the content type, which may come from the calendar (FMTTYPE), adds to the headers of its
+     * part, folding included.
+     */
+    @VisibleForTesting
+    static long contentTypeOverhead(String contentType) {
+        return 2L * contentType.getBytes(StandardCharsets.UTF_8).length;
     }
 
     /**
@@ -786,13 +808,21 @@ public class EmbedCalendarAttachments extends GenericMailet {
         return CHARSET_UNSAFE_CHARACTERS.matcher(charset).replaceAll("");
     }
 
+    /**
+     * The first usable filename once sanitized: the one of the calendar, of the response, then of the URL.
+     */
     private static String filename(Candidate candidate, DownloadedFile file) {
-        return candidate.attach().filename()
-            .or(() -> file.contentDisposition().flatMap(EmbedCalendarAttachments::dispositionFilename))
-            .or(() -> lastPathSegment(candidate.uri()))
-            .map(EmbedCalendarAttachments::sanitizeFilename)
-            .filter(name -> !name.isEmpty() && !name.equals(".") && !name.equals(".."))
+        return candidate.attach().filename().flatMap(EmbedCalendarAttachments::usableFilename)
+            .or(() -> file.contentDisposition()
+                .flatMap(EmbedCalendarAttachments::dispositionFilename)
+                .flatMap(EmbedCalendarAttachments::usableFilename))
+            .or(() -> lastPathSegment(candidate.uri()).flatMap(EmbedCalendarAttachments::usableFilename))
             .orElse(DEFAULT_FILENAME);
+    }
+
+    private static Optional<String> usableFilename(String filename) {
+        return Optional.of(sanitizeFilename(filename))
+            .filter(name -> !name.isEmpty() && !name.equals(".") && !name.equals(".."));
     }
 
     private static Optional<String> dispositionFilename(String contentDisposition) {

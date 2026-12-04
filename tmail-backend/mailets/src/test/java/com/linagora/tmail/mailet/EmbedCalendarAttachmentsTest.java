@@ -848,6 +848,36 @@ class EmbedCalendarAttachmentsTest {
     }
 
     @Test
+    void shouldNotReadAttachedMessagesNamedAsCalendars() throws Exception {
+        Mail mail = mail("From: alice@example.com\r\n"
+            + "MIME-Version: 1.0\r\n"
+            + "Content-Type: multipart/mixed; boundary=\"b\"\r\n"
+            + "\r\n"
+            + "--b\r\n"
+            + "Content-Type: message/rfc822; name=\"meeting.ics\"\r\n"
+            + "Content-Disposition: attachment; filename=\"meeting.ics\"\r\n"
+            + "\r\n"
+            + "Content-Type: text/calendar\r\n"
+            + "\r\n"
+            + calendar("ATTACH:" + DRIVE_URL)
+            + "--b--\r\n");
+
+        testee.service(mail);
+
+        assertThat(downloader.requests).isEmpty();
+    }
+
+    @Test
+    void shouldFallBackToTheResponseFilenameWhenTheCalendarOneIsUnusable() throws Exception {
+        downloader.serve(DRIVE_URL, PDF, Optional.of("application/pdf"), Optional.of("attachment; filename=\"Report.pdf\""));
+        Mail mail = mail(invitation(calendar("ATTACH;FILENAME=\u202E:" + DRIVE_URL)));
+
+        testee.service(mail);
+
+        assertThat(embeddedAttachments(reparse(mail.getMessage()))).extracting(Attachment::filename).containsExactly("Report.pdf");
+    }
+
+    @Test
     void shouldLeaveSignedMailsUntouched() throws Exception {
         downloader.serve(DRIVE_URL, PDF, Optional.of("application/pdf"), Optional.empty());
         Mail mail = mail("From: alice@example.com\r\n"
