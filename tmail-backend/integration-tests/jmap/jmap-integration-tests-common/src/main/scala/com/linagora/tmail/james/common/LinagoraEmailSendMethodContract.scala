@@ -1176,6 +1176,117 @@ trait LinagoraEmailSendMethodContract {
     assertThatJson(response).inPath("methodResponses[0][1].list[0].totalEmails").isEqualTo(0)
   }
 
+  @Test
+  def emailSendShouldDiscloseTheDelegateeWhenRestrictedToSendingOnBehalf(server: GuiceJamesServer): Unit = {
+    delegateBobAccountToAndre(sendAs = Some(false))
+
+    val response = sendAsAndreInBobAccount(server, Json.obj())
+
+    assertThatJson(response).inPath("methodResponses[0][1].created.K87").isObject
+    awaitAtMostTenSeconds.untilAsserted { () =>
+      assertThatJson(senderReceivedByAndre(server))
+        .isEqualTo(s"""[{"name": null, "email": "${andreUsername.asString}"}]""")
+    }
+  }
+
+  @Test
+  def emailSendShouldNotDiscloseTheDelegateeByDefault(server: GuiceJamesServer): Unit = {
+    delegateBobAccountToAndre(sendAs = None)
+
+    val response = sendAsAndreInBobAccount(server, Json.obj())
+
+    assertThatJson(response).inPath("methodResponses[0][1].created.K87").isObject
+    awaitAtMostTenSeconds.untilAsserted { () =>
+      assertThatJson(senderReceivedByAndre(server)).isEqualTo("null")
+    }
+  }
+
+  @Test
+  def emailSendShouldAcceptTheDelegateeAsSender(server: GuiceJamesServer): Unit = {
+    delegateBobAccountToAndre(sendAs = None)
+
+    val response = sendAsAndreInBobAccount(server, Json.obj("sender" -> Json.arr(Json.obj("email" -> andreUsername.asString))))
+
+    assertThatJson(response).inPath("methodResponses[0][1].created.K87").isObject
+  }
+
+  @Test
+  def emailSendShouldRejectAnotherSenderWhenRestrictedToSendingOnBehalf(server: GuiceJamesServer): Unit = {
+    delegateBobAccountToAndre(sendAs = Some(false))
+
+    val response = sendAsAndreInBobAccount(server, Json.obj("sender" -> Json.arr(Json.obj("email" -> bobUsername.asString))))
+
+    assertThatJson(response).inPath("methodResponses[0][1].notCreated.K87.type").isEqualTo("forbiddenFrom")
+    assertThatJson(response).inPath("methodResponses[0][1].notCreated.K87.properties").isEqualTo("""["sender"]""")
+  }
+
+  private def delegateBobAccountToAndre(sendAs: scala.Option[Boolean]): Unit = {
+    val creation = Json.obj("username" -> andreUsername.asString) ++
+      sendAs.map(value => Json.obj("sendAs" -> value)).getOrElse(Json.obj())
+    val request = Json.obj(
+      "using" -> Json.arr("urn:ietf:params:jmap:core", "urn:apache:james:params:jmap:delegation"),
+      "methodCalls" -> Json.arr(Json.arr("Delegate/set", Json.obj(
+        "accountId" -> bobAccountId,
+        "create" -> Json.obj("d1" -> creation)), "c1")))
+
+    val response = `given`.body(request.toString).when.post.`then`
+      .statusCode(HttpStatus.SC_OK).contentType(JSON).extract.asString
+    assertThatJson(response).inPath("methodResponses[0][1].created.d1").isObject
+  }
+
+  // Andre, acting in Bob's account, sends a mail from Bob to Andre
+  private def sendAsAndreInBobAccount(server: GuiceJamesServer, headers: JsObject): String = {
+    val email = Json.obj(
+      "mailboxIds" -> Json.obj(getBobInboxId(server).serialize -> true),
+      "from" -> Json.arr(Json.obj("email" -> bobUsername.asString)),
+      "to" -> Json.arr(Json.obj("email" -> andreUsername.asString)),
+      "subject" -> "Delegated sending",
+      "bodyValues" -> Json.obj("text" -> Json.obj("value" -> "testmail")),
+      "textBody" -> Json.arr(Json.obj("partId" -> "text", "type" -> "text/plain"))) ++ headers
+    val request = Json.obj(
+      "using" -> Json.arr("urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail",
+        "urn:ietf:params:jmap:submission", "com:linagora:params:jmap:pgp"),
+      "methodCalls" -> Json.arr(Json.arr("Email/send", Json.obj(
+        "accountId" -> bobAccountId,
+        "create" -> Json.obj("K87" -> Json.obj(
+          "email/create" -> email,
+          "emailSubmission/set" -> Json.obj("envelope" -> validSenderEnvelope)))), "c1")))
+
+    `given`(buildAndreRequestSpecification(server))
+      .body(request.toString)
+    .when
+      .post
+    .`then`
+      .statusCode(HttpStatus.SC_OK)
+      .contentType(JSON)
+      .extract
+      .asString
+  }
+
+  // The Sender of the single mail Andre received
+  private def senderReceivedByAndre(server: GuiceJamesServer): String = {
+    val request = Json.obj(
+      "using" -> Json.arr("urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"),
+      "methodCalls" -> Json.arr(
+        Json.arr("Email/query", Json.obj("accountId" -> andreAccountId,
+          "filter" -> Json.obj("inMailbox" -> LinagoraEmailSendMethodContract.getInboxId(server, andreUsername).serialize)), "c1"),
+        Json.arr("Email/get", Json.obj("accountId" -> andreAccountId, "properties" -> Json.arr("sender"),
+          "#ids" -> Json.obj("resultOf" -> "c1", "name" -> "Email/query", "path" -> "/ids")), "c2")))
+
+    val response = `given`(buildAndreRequestSpecification(server))
+      .body(request.toString)
+    .when
+      .post
+    .`then`
+      .statusCode(HttpStatus.SC_OK)
+      .contentType(JSON)
+      .extract
+      .asString
+
+    assertThatJson(response).inPath("methodResponses[1][1].list").isArray.hasSize(1)
+    Json.stringify((Json.parse(response) \ "methodResponses" \ 1 \ 1 \ "list" \ 0 \ "sender").get)
+  }
+
   private def validSenderEnvelope: JsObject = Json.obj(
     "mailFrom" -> Json.obj("email" -> bobUsername.asString),
     "rcptTo" -> Json.arr(Json.obj("email" -> andreUsername.asString)))

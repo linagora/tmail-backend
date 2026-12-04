@@ -45,6 +45,7 @@
         <smtpGreeting>Apache JAMES awesome SMTP Server</smtpGreeting>
         <handlerchain>
             <handler class="com.linagora.tmail.smtp.TMailValidRcptHandler"/>
+            <handler class="org.apache.james.smtpserver.DelegatedSenderHook"/>
             <handler class="org.apache.james.smtpserver.CoreCmdHandlerLoader"/>
         </handlerchain>
     </smtpserver>
@@ -72,6 +73,7 @@
         <smtpGreeting>Apache JAMES awesome SMTP Server</smtpGreeting>
         <handlerchain>
             <handler class="com.linagora.tmail.smtp.TMailValidRcptHandler"/>
+            <handler class="org.apache.james.smtpserver.DelegatedSenderHook"/>
             <handler class="org.apache.james.smtpserver.CoreCmdHandlerLoader"/>
         </handlerchain>
     </smtpserver>
@@ -99,6 +101,7 @@
         <smtpGreeting>Apache JAMES awesome SMTP Server</smtpGreeting>
         <handlerchain>
             <handler class="com.linagora.tmail.smtp.TMailValidRcptHandler"/>
+            <handler class="org.apache.james.smtpserver.DelegatedSenderHook"/>
             <handler class="org.apache.james.smtpserver.CoreCmdHandlerLoader"/>
         </handlerchain>
     </smtpserver>
