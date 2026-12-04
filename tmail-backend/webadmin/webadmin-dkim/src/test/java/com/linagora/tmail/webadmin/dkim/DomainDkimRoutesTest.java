@@ -179,6 +179,18 @@ class DomainDkimRoutesTest {
     }
 
     @Test
+    void putShouldRejectTooLargeKey() throws Exception {
+        DkimTestKeys largeKeys = DkimTestKeys.generate(DkimPrivateKeys.MAXIMUM_KEY_SIZE + 8);
+
+        given().body(body("s1", largeKeys.pkcs8Pem()))
+            .put(DKIM_PATH)
+            .then()
+            .statusCode(BAD_REQUEST_400);
+
+        assertThat(repository.get(DOMAIN).blockOptional()).isEmpty();
+    }
+
+    @Test
     void putShouldRejectInvalidSelector() {
         given().body(body("s1; d=evil.com", keys.pkcs8Pem()))
             .put(DKIM_PATH)

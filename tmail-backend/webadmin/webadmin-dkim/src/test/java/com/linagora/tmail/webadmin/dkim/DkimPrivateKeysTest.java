@@ -84,6 +84,23 @@ class DkimPrivateKeysTest {
     }
 
     @Test
+    void shouldRejectTooLargeKeys() throws Exception {
+        DkimTestKeys largeKeys = DkimTestKeys.generate(DkimPrivateKeys.MAXIMUM_KEY_SIZE + 8);
+
+        assertThatThrownBy(() -> DkimPrivateKeys.parse(largeKeys.pkcs8Pem()))
+            .isInstanceOf(DkimPrivateKeys.InvalidDkimKeyException.class)
+            .hasMessageContaining("4096");
+    }
+
+    @Test
+    void shouldAcceptMaximumSizeKeys() throws Exception {
+        DkimTestKeys largestKeys = DkimTestKeys.generate(DkimPrivateKeys.MAXIMUM_KEY_SIZE);
+
+        assertThat(DkimPrivateKeys.parse(largestKeys.pkcs1Pem()).getModulus().bitLength())
+            .isEqualTo(DkimPrivateKeys.MAXIMUM_KEY_SIZE);
+    }
+
+    @Test
     void shouldRejectNonRsaKeys() throws Exception {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
         generator.initialize(256);
