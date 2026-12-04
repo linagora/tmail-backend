@@ -62,7 +62,9 @@ import com.linagora.tmail.mailet.utils.CalendarAttachmentDownloader.DownloadFail
 import com.linagora.tmail.mailet.utils.CalendarAttachmentDownloader.DownloadedFile;
 import com.linagora.tmail.mailet.utils.CalendarAttachmentDownloader.FileTooLargeException;
 
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 class EmbedCalendarAttachmentsTest {
     record Attachment(String filename, String contentType, byte[] content) {
@@ -444,16 +446,43 @@ class EmbedCalendarAttachmentsTest {
         @BeforeEach
         void setUp() throws MessagingException {
             testee.init(FakeMailetConfig.builder()
-                .setProperty(EmbedCalendarAttachments.ALLOWED_URLS, "https://%-drive.example.com, https://%.example.com")
+                .setProperty(EmbedCalendarAttachments.ALLOWED_URLS, "https://%-drive.example.com")
+                .setProperty(EmbedCalendarAttachments.ALLOWED_API_URLS, "https://%.example.com")
                 .setProperty(EmbedCalendarAttachments.MAX_MESSAGE_SIZE, "1M")
                 .setProperty(EmbedCalendarAttachments.EXTRACTOR_ENGINE, "tdrivePublicLink")
                 .build());
         }
 
         @Test
+        void shouldNotDownloadUrlsOfTheApiOriginsAsIs() throws Exception {
+            downloader.serve("https://intranet.example.com/hr/salaries.csv", "secret");
+            Mail mail = mail(invitation(calendar("ATTACH:https://intranet.example.com/hr/salaries.csv")));
+            MimeMessage original = mail.getMessage();
+
+            testee.service(mail);
+
+            assertThat(downloader.requests).isEmpty();
+            assertThat(mail.getMessage()).isSameAs(original);
+        }
+
+        @Test
+        void initShouldRequireAllowedApiUrls() {
+            EmbedCalendarAttachments mailet = new EmbedCalendarAttachments(downloader);
+
+            assertThatThrownBy(() -> mailet.init(FakeMailetConfig.builder()
+                .setProperty(EmbedCalendarAttachments.ALLOWED_URLS, "https://%-drive.example.com")
+                .setProperty(EmbedCalendarAttachments.MAX_MESSAGE_SIZE, "1M")
+                .setProperty(EmbedCalendarAttachments.EXTRACTOR_ENGINE, "tdrivePublicLink")
+                .build()))
+                .isInstanceOf(MessagingException.class)
+                .hasMessageContaining(EmbedCalendarAttachments.ALLOWED_API_URLS);
+        }
+
+        @Test
         void shouldNotCallDriveApisOutsideOfTheAllowedUrls() throws Exception {
             testee.init(FakeMailetConfig.builder()
                 .setProperty(EmbedCalendarAttachments.ALLOWED_URLS, "https://%-drive.example.com")
+                .setProperty(EmbedCalendarAttachments.ALLOWED_API_URLS, "https://alice.example.com")
                 .setProperty(EmbedCalendarAttachments.MAX_MESSAGE_SIZE, "1M")
                 .setProperty(EmbedCalendarAttachments.EXTRACTOR_ENGINE, "tdrivePublicLink")
                 .build());
@@ -654,6 +683,30 @@ class EmbedCalendarAttachmentsTest {
 
         assertThat(downloader.maxInFlight.get()).isEqualTo(2);
         assertThat(embeddedAttachments(reparse(mail.getMessage()))).hasSize(6);
+    }
+
+    @Test
+    void shouldDownloadAtMostTwoFilesAtATimeAllMailsTogether() throws Exception {
+        downloader.deferred = true;
+        List<Mail> mails = new ArrayList<>();
+        for (int mailIndex = 0; mailIndex < 4; mailIndex++) {
+            List<String> lines = new ArrayList<>();
+            for (int i = 0; i < 3; i++) {
+                String url = "https://alice-drive.example.com/mail" + mailIndex + "/file" + i + ".txt";
+                downloader.serve(url, "content " + i);
+                lines.add("ATTACH:" + url);
+            }
+            mails.add(mail(invitation(calendar(lines.toArray(String[]::new)))));
+        }
+
+        Flux.fromIterable(mails)
+            .flatMap(mail -> Mono.fromRunnable(() -> testee.service(mail)).subscribeOn(Schedulers.boundedElastic()), mails.size())
+            .blockLast();
+
+        assertThat(downloader.maxInFlight.get()).isEqualTo(2);
+        for (Mail mail : mails) {
+            assertThat(embeddedAttachments(reparse(mail.getMessage()))).hasSize(3);
+        }
     }
 
     @Test

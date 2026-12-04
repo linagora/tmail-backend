@@ -78,7 +78,8 @@ class EmbedCalendarAttachmentsCozyStackTest {
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     private static final String ROOT_DOMAIN = "cozy.localhost";
     private static final String DRIVE = "https://alice-drive." + ROOT_DOMAIN;
-    private static final String ALLOWED_URLS = DRIVE.replace("alice", "%") + ", https://%." + ROOT_DOMAIN;
+    private static final String ALLOWED_URLS = DRIVE.replace("alice", "%");
+    private static final String ALLOWED_API_URLS = "https://%." + ROOT_DOMAIN;
     private static final int STACK_PORT = 8080;
     private static final String JSON_API = "application/vnd.api+json";
     private static final byte[] PDF = randomBytes(300 * 1024);
@@ -230,11 +231,12 @@ class EmbedCalendarAttachmentsCozyStackTest {
         return share.path("attributes").path("shortcodes").path("email").asText();
     }
 
-    private static Mail service(String allowedUrls, String... attachLines) throws Exception {
+    private static Mail service(String allowedApiUrls, String... attachLines) throws Exception {
         EmbedCalendarAttachments testee = new EmbedCalendarAttachments(downloader());
         testee.init(FakeMailetConfig.builder()
             .mailetName("EmbedCalendarAttachments")
-            .setProperty(EmbedCalendarAttachments.ALLOWED_URLS, allowedUrls)
+            .setProperty(EmbedCalendarAttachments.ALLOWED_URLS, ALLOWED_URLS)
+            .setProperty(EmbedCalendarAttachments.ALLOWED_API_URLS, allowedApiUrls)
             .setProperty(EmbedCalendarAttachments.MAX_MESSAGE_SIZE, "10M")
             .setProperty(EmbedCalendarAttachments.MAX_ATTACHMENT_SIZE, "1M")
             .setProperty(EmbedCalendarAttachments.EXTRACTOR_ENGINE, "tdrivePublicLink")
@@ -262,7 +264,7 @@ class EmbedCalendarAttachmentsCozyStackTest {
 
     @Test
     void shouldEmbedSharedFiles() throws Exception {
-        Mail mail = service(ALLOWED_URLS, "ATTACH:" + DRIVE + "/public?sharecode=" + shortcode(share(pdfId)));
+        Mail mail = service(ALLOWED_API_URLS, "ATTACH:" + DRIVE + "/public?sharecode=" + shortcode(share(pdfId)));
 
         assertThat(embeddedAttachments(reparse(mail.getMessage())))
             .usingRecursiveFieldByFieldElementComparator()
@@ -273,7 +275,7 @@ class EmbedCalendarAttachmentsCozyStackTest {
     void shouldEmbedFilesSharedWithJwtCodes() throws Exception {
         String jwt = share(pdfId).path("attributes").path("codes").path("email").asText();
 
-        Mail mail = service(ALLOWED_URLS, "ATTACH:" + DRIVE + "/public?sharecode=" + jwt);
+        Mail mail = service(ALLOWED_API_URLS, "ATTACH:" + DRIVE + "/public?sharecode=" + jwt);
 
         assertThat(embeddedAttachments(reparse(mail.getMessage()))).extracting(Attachment::filename).containsExactly("Report Q3.pdf");
     }
@@ -284,7 +286,7 @@ class EmbedCalendarAttachmentsCozyStackTest {
         createFile(minutesId, "Report Q3.pdf", "application/pdf", PDF);
         createFile(minutesId, "notes.txt", "text/plain", NOTES);
 
-        Mail mail = service(ALLOWED_URLS, "ATTACH:" + DRIVE + "/public?sharecode=" + shortcode(share(minutesId)) + "#/");
+        Mail mail = service(ALLOWED_API_URLS, "ATTACH:" + DRIVE + "/public?sharecode=" + shortcode(share(minutesId)) + "#/");
 
         assertThat(embeddedAttachments(reparse(mail.getMessage())))
             .singleElement()
@@ -302,7 +304,7 @@ class EmbedCalendarAttachmentsCozyStackTest {
     void shouldEmbedOnceAFileReferencedByTwoLinks() throws Exception {
         String link = DRIVE + "/public?sharecode=" + shortcode(share(pdfId));
 
-        Mail mail = service(ALLOWED_URLS, "ATTACH:" + link, "ATTACH:" + link + "#/");
+        Mail mail = service(ALLOWED_API_URLS, "ATTACH:" + link, "ATTACH:" + link + "#/");
 
         assertThat(embeddedAttachments(reparse(mail.getMessage()))).hasSize(1);
     }
@@ -312,7 +314,7 @@ class EmbedCalendarAttachmentsCozyStackTest {
         JsonNode share = share(pdfId, "\"expires_at\":\"" + Instant.now().minusSeconds(3600) + "\",");
 
 
-        Mail mail = service(ALLOWED_URLS, "ATTACH:" + DRIVE + "/public?sharecode=" + shortcode(share));
+        Mail mail = service(ALLOWED_API_URLS, "ATTACH:" + DRIVE + "/public?sharecode=" + shortcode(share));
 
         assertNothingEmbedded(mail);
     }
@@ -321,14 +323,14 @@ class EmbedCalendarAttachmentsCozyStackTest {
     void shouldSkipPasswordProtectedShares() throws Exception {
         JsonNode share = share(pdfId, "\"password\":\"secret\",");
 
-        Mail mail = service(ALLOWED_URLS, "ATTACH:" + DRIVE + "/public?sharecode=" + shortcode(share));
+        Mail mail = service(ALLOWED_API_URLS, "ATTACH:" + DRIVE + "/public?sharecode=" + shortcode(share));
 
         assertNothingEmbedded(mail);
     }
 
     @Test
     void shouldSkipUnknownSharecodes() throws Exception {
-        Mail mail = service(ALLOWED_URLS, "ATTACH:" + DRIVE + "/public?sharecode=UnknownCode1");
+        Mail mail = service(ALLOWED_API_URLS, "ATTACH:" + DRIVE + "/public?sharecode=UnknownCode1");
 
         assertNothingEmbedded(mail);
     }
@@ -337,14 +339,14 @@ class EmbedCalendarAttachmentsCozyStackTest {
     void shouldSkipFilesLargerThanTheAttachmentLimit() throws Exception {
         String bigId = createFile("io.cozy.files.root-dir", "big.bin", "application/octet-stream", randomBytes(2 * 1024 * 1024));
 
-        Mail mail = service(ALLOWED_URLS, "ATTACH:" + DRIVE + "/public?sharecode=" + shortcode(share(bigId)));
+        Mail mail = service(ALLOWED_API_URLS, "ATTACH:" + DRIVE + "/public?sharecode=" + shortcode(share(bigId)));
 
         assertNothingEmbedded(mail);
     }
 
     @Test
     void shouldNotCallApisOfStacksOutsideOfTheAllowedUrls() throws Exception {
-        Mail mail = service(DRIVE.replace("alice", "%"), "ATTACH:" + DRIVE + "/public?sharecode=" + shortcode(share(pdfId)));
+        Mail mail = service("https://bob." + ROOT_DOMAIN, "ATTACH:" + DRIVE + "/public?sharecode=" + shortcode(share(pdfId)));
 
         assertNothingEmbedded(mail);
     }
