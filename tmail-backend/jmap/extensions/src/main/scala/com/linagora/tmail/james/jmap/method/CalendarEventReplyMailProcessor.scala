@@ -43,8 +43,9 @@ import org.apache.james.core.MailAddress
 import org.apache.james.core.builder.MimeMessageBuilder
 import org.apache.james.core.builder.MimeMessageBuilder.BodyPartBuilder
 import org.apache.james.filesystem.api.FileSystem
+import org.apache.james.jmap.method.EmailSubmissionSetMethod
 import org.apache.james.lifecycle.api.{LifecycleUtil, Startable}
-import org.apache.james.mailbox.MailboxSession
+import org.apache.james.mailbox.{DelegatedSendAs, MailboxSession}
 import org.apache.james.queue.api.MailQueueFactory.SPOOL
 import org.apache.james.queue.api.{MailQueue, MailQueueFactory}
 import org.apache.james.server.core.{MailImpl, MimeMessageInputStreamSource, MimeMessageWrapper}
@@ -68,6 +69,7 @@ class CalendarEventReplyMailProcessor @Inject()(mailQueueFactory: MailQueueFacto
                                                 @Named("jmap") jmapConfiguration: Configuration,
                                                 supportedLanguage: CalendarEventReplySupportedLanguage,
                                                 usersRepository: UsersRepository,
+                                                delegatedSendAs: DelegatedSendAs,
                                                 submissionValidations: SubmissionValidations) extends Startable {
 
   private val mailReplyGenerator: CalendarEventMailReplyGenerator = Try(jmapConfiguration.getString(I18N_MAIL_TEMPLATE_LOCATION_PROPERTY, I18N_MAIL_TEMPLATE_LOCATION_DEFAULT))
@@ -101,6 +103,9 @@ class CalendarEventReplyMailProcessor @Inject()(mailQueueFactory: MailQueueFacto
                                              calendarRequest: Calendar,
                                              mailboxSession: MailboxSession): SMono[Unit] =
     mailReplyGenerator.generateMail(calendarRequest, attendeeReply, language)
+      // The server builds the reply: a delegatee restricted to sending on behalf of the attendee is disclosed
+      .flatMap(replyMail => EmailSubmissionSetMethod.discloseDelegatee(delegatedSendAs, usersRepository, mailboxSession)(replyMail.getMessage)
+        .`then`(SMono.just(replyMail)))
       .flatMap(replyMail => submissionValidations(replyMail, mailboxSession))
       .flatMap(replyMail => SMono(queue.enqueueReactive(replyMail))
         .`then`(SMono.fromCallable(() => LifecycleUtil.dispose(replyMail))
