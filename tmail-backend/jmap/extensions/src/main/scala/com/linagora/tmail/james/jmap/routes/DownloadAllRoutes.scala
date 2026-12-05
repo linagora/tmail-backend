@@ -21,7 +21,6 @@ package com.linagora.tmail.james.jmap.routes
 import java.util.stream
 import java.util.stream.Stream
 
-import com.google.common.base.CharMatcher
 import com.google.common.collect.ImmutableList
 import com.google.inject.AbstractModule
 import com.google.inject.multibindings.Multibinder
@@ -43,7 +42,7 @@ import org.apache.james.jmap.http.Authenticator
 import org.apache.james.jmap.http.rfc8621.InjectionKeys
 import org.apache.james.jmap.method.AccountNotFoundException
 import org.apache.james.jmap.routes.DownloadRoutes.LOGGER
-import org.apache.james.jmap.routes.{AttachmentBlob, Blob, ForbiddenException}
+import org.apache.james.jmap.routes.{AttachmentBlob, Blob, DownloadRoutes, ForbiddenException}
 import org.apache.james.jmap.{Endpoint, JMAPRoute, JMAPRoutes}
 import org.apache.james.mailbox.model.{AttachmentId, AttachmentMetadata, FetchGroup, MessageId, MessageResult, ParsedAttachment}
 import org.apache.james.mailbox.store.mail.AttachmentIdAssignationStrategy
@@ -51,8 +50,6 @@ import org.apache.james.mailbox.store.mail.model.impl.MessageParser
 import org.apache.james.mailbox.store.mail.model.impl.MessageParser.ParsingResult
 import org.apache.james.mailbox.{AttachmentManager, MailboxSession, MessageIdManager}
 import org.apache.james.metrics.api.MetricFactory
-import org.apache.james.mime4j.codec.EncoderUtil
-import org.apache.james.mime4j.codec.EncoderUtil.Usage
 import org.apache.james.util.ReactorUtils
 import play.api.libs.json.{JsObject, Json}
 import reactor.core.publisher.Mono
@@ -61,7 +58,6 @@ import reactor.core.scheduler.Schedulers
 import reactor.netty.http.server.{HttpServerRequest, HttpServerResponse}
 
 import scala.jdk.CollectionConverters._
-import scala.util.Try
 
 object DownloadAllRoutes {
   val DEFAULT_FILE_NAME = "noname"
@@ -236,15 +232,7 @@ class DownloadAllRoutes @Inject()(@Named(InjectionKeys.RFC_8621) val authenticat
       .header(HttpHeaderNames.VARY, HttpHeaderNames.AUTHORIZATION)
 
   private def addContentDispositionHeaderRegardingEncoding(name: String, resp: HttpServerResponse): HttpServerResponse =
-    if (CharMatcher.ascii.matchesAllOf(name)) {
-      Try(resp.header("Content-Disposition", "attachment; filename=\"" + name + "\""))
-        // Can fail if the file name contains valid ascii character that are invalid in a contentDisposition header
-        .getOrElse(resp.header("Content-Disposition", encodedFileName(name)))
-    } else {
-      resp.header("Content-Disposition", encodedFileName(name))
-    }
-
-  private def encodedFileName(name: String) = "attachment; filename*=\"" + EncoderUtil.encodeEncodedWord(name, Usage.TEXT_TOKEN) + "\""
+    resp.header("Content-Disposition", DownloadRoutes.attachmentContentDisposition(name))
 
   private def queryParam(httpRequest: HttpServerRequest, parameterName: String): Option[String] =
     queryParam(parameterName, httpRequest.uri)
