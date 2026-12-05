@@ -34,7 +34,6 @@ import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Splitter;
 import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableSet;
 
 import io.lettuce.core.api.reactive.RedisSetReactiveCommands;
 import io.lettuce.core.pubsub.api.reactive.RedisPubSubReactiveCommands;
@@ -44,7 +43,6 @@ import reactor.rabbitmq.Sender;
 public class RabbitMQAndRedisEventBus implements EventBus, Startable {
 
     static final List<String> listenersToExecuteSynchronously = Splitter.on(',').omitEmptyStrings().splitToList(System.getProperty("tmail.eventbus.synchronous.listener.groups", ""));
-    private static final Set<RegistrationKey> NO_KEY = ImmutableSet.of();
     private static final String NOT_RUNNING_ERROR_MESSAGE = "Event Bus is not running";
 
     public static boolean shouldBeExecutedSynchronously(Group listener) {
@@ -224,7 +222,7 @@ public class RabbitMQAndRedisEventBus implements EventBus, Startable {
             That's why it is special, and we need to check event type before processing further.
             */
             if (group instanceof DispatchingFailureGroup) {
-                return eventDispatcher.dispatch(event, NO_KEY);
+                return eventDispatcher.reDispatch(event);
             }
             return groupRegistrationHandler.reDeliver(group, event);
         }
@@ -259,7 +257,7 @@ public class RabbitMQAndRedisEventBus implements EventBus, Startable {
         TmailGroupEventDispatcher groupEventDispatcher = new AggregatedTmailGroupEventDispatcher(namingStrategies, eventBusId,
             sender, eventDeadLetters, configurations.rabbitMQConfiguration());
         eventDispatcher = new TMailEventDispatcher(eventSerializer, groupRegistrationHandler, groupEventDispatcher,
-            redisKeyEventDispatcher, localKeyListenerExecutor);
+            redisKeyEventDispatcher, localKeyListenerExecutor, configurations.rabbitMQConfiguration());
     }
 
 }

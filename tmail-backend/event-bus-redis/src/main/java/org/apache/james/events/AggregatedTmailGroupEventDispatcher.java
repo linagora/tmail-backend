@@ -90,6 +90,23 @@ public class AggregatedTmailGroupEventDispatcher implements TmailGroupEventDispa
                 .then(propagateErrorIfNeeded(ex)));
     }
 
+    @Override
+    public Mono<Void> reDispatch(byte[] serializedEvent, Event event) {
+        return randomDelegate().dispatch(serializedEvent)
+            .doOnError(ex -> LOGGER.error(
+                "cannot redeliver event of type '{}' belonging '{}' with id '{}' to remote groups, it stays in dead letter",
+                event.getClass().getSimpleName(),
+                event.getUsername().asString(),
+                event.getEventId().getId(),
+                ex));
+    }
+
+    @Override
+    public Mono<Void> storeUndispatchable(Event event, Throwable error) {
+        return deadLetters.store(dispatchingFailureGroup, event)
+            .then(propagateErrorIfNeeded(error));
+    }
+
     private Mono<Void> propagateErrorIfNeeded(Throwable throwable) {
         if (configuration.eventBusPropagateDispatchError()) {
             return Mono.error(throwable);
