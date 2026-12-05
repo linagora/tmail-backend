@@ -34,7 +34,7 @@ import org.assertj.core.api.ThrowableAssert
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.{Arguments, MethodSource}
+import org.junit.jupiter.params.provider.{Arguments, MethodSource, ValueSource}
 
 object RecurrenceExpansionGuardTest {
   private def range(from: Int, to: Int): String = (from to to).mkString(",")
@@ -103,11 +103,30 @@ class RecurrenceExpansionGuardTest {
     assertThat(occurrence.getDateTimeStart.getValue).startsWith("20260408T100000")
   }
 
+  // ical4j stops after 3 seconds: walking 126 years of seconds up to the RDATE would overflow, but is never done
+  @Test
+  def acceptingAnRDateOccurrenceShouldNotBeRefusedByACountBoundedRule(): Unit = {
+    val updated = assertTimeoutPreemptively(java.time.Duration.ofSeconds(5), () =>
+      acceptOccurrence("DTSTART:19000101T000000Z\nDURATION:PT1H\nRRULE:FREQ=SECONDLY;COUNT=3\nRDATE:20260408T100000Z", "20260408T100000Z"))
+
+    val occurrence = updated.getComponents[VEvent](Component.VEVENT).stream()
+      .filter(vEvent => vEvent.getProperty(Property.RECURRENCE_ID).isPresent)
+      .findFirst().orElseThrow()
+    assertThat(occurrence.getDateTimeStart.getValue).startsWith("20260408T100000")
+  }
+
   @ParameterizedTest
   @MethodSource(Array("sparseCountedRules"))
   def canExpandShouldNotBoundTheWalkByCountWhenPeriodsMayBeEmpty(rule: String): Unit =
     assertThat(RecurrenceExpansionGuard.canExpand(new Recur[Temporal](rule), Instant.parse("2000-01-01T00:00:00Z"),
       Instant.parse("2026-04-08T10:00:00Z"), Instant.parse("2026-04-08T10:00:00Z"))).isFalse
+
+  // ical4j overflows the int multiplier of such an interval and loops without end, COUNT or not
+  @ParameterizedTest
+  @ValueSource(strings = Array("FREQ=SECONDLY;INTERVAL=1073741824;COUNT=10", "FREQ=SECONDLY;INTERVAL=1073741824"))
+  def canExpandShouldRefuseAWalkOverflowingTheIntervalMultiplier(rule: String): Unit =
+    assertThat(RecurrenceExpansionGuard.canExpand(new Recur[Temporal](rule), Instant.parse("2000-01-01T00:00:00Z"),
+      Instant.parse("2050-01-01T00:00:00Z"), Instant.parse("2050-01-01T00:00:00Z"))).isFalse
 
   @ParameterizedTest
   @MethodSource(Array("realWorldRules"))

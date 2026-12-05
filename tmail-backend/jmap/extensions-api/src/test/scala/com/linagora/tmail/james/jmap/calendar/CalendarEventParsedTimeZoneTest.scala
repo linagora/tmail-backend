@@ -144,6 +144,15 @@ class CalendarEventParsedTimeZoneTest {
       assertThatThrownBy(() => parse(calendarWith(timezones, "Sparse"))).isInstanceOf(classOf[ParserException]))
   }
 
+  // ical4j overflows the int multiplier of such an interval and loops without end
+  @Test
+  def shouldRejectATimezoneWhoseIntervalOverflows(): Unit = {
+    val timezones = s"BEGIN:VTIMEZONE\nTZID:Overflow\n${standardObservance("19900101T000000", "FREQ=SECONDLY;INTERVAL=1073741824")}END:VTIMEZONE\n"
+
+    assertTimeoutPreemptively(java.time.Duration.ofSeconds(5), () =>
+      assertThatThrownBy(() => parse(calendarWith(timezones, "Overflow"))).isInstanceOf(classOf[ParserException]))
+  }
+
   @Test
   def shouldAcceptAnnualRulesStartingIn1601(): Unit = {
     val timezones = timezone("Custom Twake Time").replace("19700329", "16010325").replace("19701025", "16011028")
