@@ -48,7 +48,7 @@ import org.apache.james.jmap.routes.{BlobResolvers, ProcessingContext, SessionSu
 import org.apache.james.lifecycle.api.{LifecycleUtil, Startable}
 import org.apache.james.mailbox.MessageManager.AppendCommand
 import org.apache.james.mailbox.model.{MailboxId, MessageId}
-import org.apache.james.mailbox.{MailboxManager, MailboxSession}
+import org.apache.james.mailbox.{DelegatedSendAs, MailboxManager, MailboxSession}
 import org.apache.james.metrics.api.MetricFactory
 import org.apache.james.mime4j.dom.Message
 import org.apache.james.mime4j.message.DefaultMessageWriter
@@ -56,6 +56,7 @@ import org.apache.james.queue.api.MailQueueFactory.SPOOL
 import org.apache.james.queue.api.{MailQueue, MailQueueFactory}
 import org.apache.james.rrt.api.CanSendFrom
 import org.apache.james.server.core.{MailImpl, MimeMessageSource, MimeMessageUtil, MimeMessageWrapper}
+import org.apache.james.user.api.UsersRepository
 import org.apache.james.util.ReactorUtils
 import org.apache.james.util.html.HtmlTextExtractor
 import org.apache.james.utils.{InitializationOperation, InitilizationOperationBuilder}
@@ -109,6 +110,8 @@ object EmailSendMethod {
 class EmailSendMethod @Inject()(emailSetSerializer: EmailSetSerializer,
                                 mailQueueFactory: MailQueueFactory[_ <: MailQueue],
                                 canSendFrom: CanSendFrom,
+                                delegatedSendAs: DelegatedSendAs,
+                                usersRepository: UsersRepository,
                                 blobResolvers: BlobResolvers,
                                 htmlTextExtractor: HtmlTextExtractor,
                                 mailboxManager: MailboxManager,
@@ -239,6 +242,7 @@ class EmailSendMethod @Inject()(emailSetSerializer: EmailSetSerializer,
     val submissionId: EmailSubmissionId = EmailSubmissionId.generate
     for {
       message <- SMono.fromTry(toMimeMessage(submissionId.value, originalMessage))
+      _ <- EmailSubmissionSetMethod.discloseDelegatee(delegatedSendAs, usersRepository, mailboxSession)(message)
       envelope <- SMono.fromTry(resolveEnvelope(message, request.envelope))
       _ <- validate(mailboxSession)(message, envelope)
       mail <- SMono.fromCallable(() => {
@@ -285,6 +289,8 @@ class EmailSendMethod @Inject()(emailSetSerializer: EmailSetSerializer,
       .filterWhen({
         // A field that does not parse cannot be allowed
         case (_, Left(_)) => SMono.just(true)
+        // Upon delegation, the user who authenticated may disclose itself in Sender (RFC 5322 section 3.6.2)
+        case ("sender", Right(address)) if isLoggedInUser(session, address) => SMono.just(false)
         case (_, Right(address)) => isForbiddenHeaderAddress(session, address)
       }, Queues.SMALL_BUFFER_SIZE)
       .map { case (header, address) => header -> address.merge }
@@ -302,6 +308,9 @@ class EmailSendMethod @Inject()(emailSetSerializer: EmailSetSerializer,
             .switchIfEmpty(SMono.just(mimeMessage))
         }
       }
+
+  private def isLoggedInUser(session: MailboxSession, address: String): Boolean =
+    session.getLoggedInUser.toScala.exists(loggedInUser => EmailSubmissionSetMethod.names(usersRepository, address, loggedInUser))
 
   // A header address that is not a valid mail address cannot be allowed
   private def isForbiddenHeaderAddress(session: MailboxSession, address: String): SMono[Boolean] =
