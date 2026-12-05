@@ -873,4 +873,67 @@ class SentRateLimitingTest {
       softly.assertThat(shouldExceedUserLimit.getState).isEqualTo("error")
     })
   }
+
+  @Test
+  def unauthenticatedNullSenderMailsShouldNotBeRateLimited(): Unit = {
+    sentRateLimiting.init(FakeMailetConfig.builder()
+      .setProperty("precision", "1s")
+      .setProperty("mailsPerMinuteDefault", "1")
+      .build())
+
+    val mail1: Mail = FakeMail.builder()
+      .name("mail1")
+      .recipients("rcpt1@linagora.com")
+      .state("transport")
+      .build()
+    val mail2: Mail = FakeMail.builder()
+      .name("mail2")
+      .recipients("rcpt2@linagora.com")
+      .state("transport")
+      .build()
+
+    sentRateLimiting.service(mail1)
+    sentRateLimiting.service(mail2)
+
+    assertSoftly(softly => {
+      softly.assertThat(mail1.getState).isEqualTo("transport")
+      softly.assertThat(mail2.getState).isEqualTo("transport")
+    })
+  }
+
+  @Test
+  def nullSenderMailsShouldCountAgainstTheAuthenticatedUser(): Unit = {
+    sentRateLimiting.init(FakeMailetConfig.builder()
+      .setProperty("precision", "1s")
+      .setProperty("mailsPerMinuteDefault", "1")
+      .build())
+
+    val mail1: Mail = FakeMail.builder()
+      .name("mail1")
+      .sender(BOB.asString())
+      .recipients("rcpt1@linagora.com")
+      .state("transport")
+      .build()
+    val nullSenderMail: Mail = FakeMail.builder()
+      .name("mail2")
+      .recipients("rcpt2@linagora.com")
+      .attribute(new Attribute(Mail.SMTP_AUTH_USER, AttributeValue.of(BOB.asString())))
+      .state("transport")
+      .build()
+    val otherNullSenderMail: Mail = FakeMail.builder()
+      .name("mail3")
+      .recipients("rcpt3@linagora.com")
+      .state("transport")
+      .build()
+
+    sentRateLimiting.service(mail1)
+    sentRateLimiting.service(nullSenderMail)
+    sentRateLimiting.service(otherNullSenderMail)
+
+    assertSoftly(softly => {
+      softly.assertThat(mail1.getState).isEqualTo("transport")
+      softly.assertThat(nullSenderMail.getState).isEqualTo("error")
+      softly.assertThat(otherNullSenderMail.getState).isEqualTo("transport")
+    })
+  }
 }
