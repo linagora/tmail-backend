@@ -26,12 +26,14 @@ import java.util.List;
 import java.util.Set;
 
 import jakarta.inject.Inject;
+import jakarta.inject.Named;
 
+import org.apache.commons.configuration2.BaseHierarchicalConfiguration;
 import org.apache.james.GuiceJamesServer;
 import org.apache.james.backends.postgres.PostgresExtension;
 import org.apache.james.backends.rabbitmq.DockerRabbitMQ;
-import org.apache.james.backends.rabbitmq.RabbitMQConfiguration;
 import org.apache.james.backends.rabbitmq.SimpleConnectionPool;
+import org.apache.james.modules.queue.rabbitmq.RabbitMQModule;
 import org.apache.james.server.core.configuration.Configuration;
 import org.apache.james.utils.GuiceProbe;
 import org.junit.jupiter.api.AfterAll;
@@ -130,15 +132,19 @@ class MigrationProxyRabbitMQWiringTest {
             .containsExactly(MigrationSwitchConsumer.QUEUE);
     }
 
+    // The RabbitMQ mail queue reads its settings from the raw rabbitmq.properties, so we provide that one
+    // rather than the RabbitMQConfiguration alone.
     private static class RabbitMQConfigurationModule extends AbstractModule {
         @Provides
         @Singleton
-        RabbitMQConfiguration provideRabbitMQConfiguration() throws Exception {
-            return RabbitMQConfiguration.builder()
-                .amqpUri(rabbitMQ.amqpUri())
-                .managementUri(rabbitMQ.managementUri())
-                .managementCredentials(DEFAULT_MANAGEMENT_CREDENTIAL)
-                .build();
+        @Named(RabbitMQModule.RABBITMQ_CONFIGURATION_NAME)
+        org.apache.commons.configuration2.Configuration provideRabbitMQConfiguration() throws Exception {
+            BaseHierarchicalConfiguration configuration = new BaseHierarchicalConfiguration();
+            configuration.addProperty("uri", rabbitMQ.amqpUri().toString());
+            configuration.addProperty("management.uri", rabbitMQ.managementUri().toString());
+            configuration.addProperty("management.user", DEFAULT_MANAGEMENT_CREDENTIAL.getUser());
+            configuration.addProperty("management.password", String.valueOf(DEFAULT_MANAGEMENT_CREDENTIAL.getPassword()));
+            return configuration;
         }
     }
 }

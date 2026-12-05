@@ -142,8 +142,8 @@
             <artifactId>james-server-guice-data-ldap</artifactId>
         </dependency>
         <dependency>
-            <groupId>${james.groupId}</groupId>
-            <artifactId>blob-memory-guice</artifactId>
+            <groupId>${project.groupId}</groupId>
+            <artifactId>blob-guice</artifactId>
         </dependency>
         <dependency>
             <groupId>${james.groupId}</groupId>
@@ -151,7 +151,15 @@
         </dependency>
         <dependency>
             <groupId>${james.groupId}</groupId>
-            <artifactId>queue-memory-guice</artifactId>
+            <artifactId>queue-activemq-guice</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>${james.groupId}</groupId>
+            <artifactId>james-server-guice-webadmin-mailqueue</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>${james.groupId}</groupId>
+            <artifactId>james-server-guice-webadmin-rabbitmq-mailqueue</artifactId>
         </dependency>
         <dependency>
             <groupId>${james.groupId}</groupId>

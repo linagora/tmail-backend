@@ -201,6 +201,22 @@ with an undotted name such as `localhost`, the mail the proxy hands back to them
 * `domainlist.xml`, `recipientrewritetable.xml`, `mailrepositorystore.xml`, `dnsservice.xml` --
 standard James data/MTA configuration.
 * `webadmin.properties` -- `enabled`, `host`, `port` of the webadmin endpoint.
+* `blob.properties` -- blob store holding the content of the mails of the mail queue and of the mail
+repositories. Same options as the Postgres Twake Mail app: `implementation=postgres` (sample
+configuration, no extra infrastructure), `s3` or `file`. Absent, the S3 blob store is used. Keep
+`deduplication.enable=false`: the mail queue and the mail repositories delete their blobs explicitly.
+
+=== Mail queue and clustering -- `rabbitmq.properties`
+
+Like the Postgres Twake Mail app, the presence of `rabbitmq.properties` selects the distributed
+components:
+
+* absent -- single migration proxy: embedded ActiveMQ mail queue, persisted on disk under `var/store/artemis`
+(mount it on a volume), and in-VM event bus;
+* present -- clustered migration proxies: RabbitMQ mail queue and event bus (disconnections of migrated
+users reach the node holding their connection), plus the `migration:switch` AMQP consumer.
+
+Mail queues can be browsed and flushed through the usual `/mailQueues` webadmin routes.
 
 === Users repository -- `usersrepository.xml`
 
