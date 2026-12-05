@@ -208,6 +208,9 @@ public class ICal4JTimeZoneRegistry implements TimeZoneRegistry {
         }
         Instant now = Instant.now();
         Instant end = (seed.isAfter(now) ? seed : now).atOffset(ZoneOffset.UTC).plusYears(HORIZON_IN_YEARS).toInstant();
+        if (RecurrenceExpansionGuard.walkOverflows(recur, seed, end)) {
+            throw new IllegalArgumentException("Too long recurrence walk in timezone " + tzId);
+        }
         remainingExpandedCandidates -= Math.min(RecurrenceExpansionGuard.expansionCost(recur, seed, end), remainingExpandedCandidates + 1);
         if (remainingExpandedCandidates < 0) {
             throw new IllegalArgumentException("Too costly recurrence rules in timezone " + tzId);

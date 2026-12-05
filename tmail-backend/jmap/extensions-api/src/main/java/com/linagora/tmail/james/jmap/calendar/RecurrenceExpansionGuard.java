@@ -110,6 +110,9 @@ public final class RecurrenceExpansionGuard {
 
     @VisibleForTesting
     static boolean canExpand(Recur<?> recur, Instant seed, Instant walkStart, Instant walkEnd) {
+        if (walkOverflows(recur, seed, walkEnd)) {
+            return false;
+        }
         Instant from = seed;
         if (recur.getCount() <= 0) {
             if (units(recur, seed, walkStart) >= MAX_SKIPPED_UNITS) {
@@ -117,11 +120,16 @@ public final class RecurrenceExpansionGuard {
             }
             from = seed.isAfter(walkStart) ? seed : walkStart;
         }
-        long walkedPeriods = walkedPeriods(recur, from, walkEnd);
-        if (recur.getCount() > 0 && !mayLeavePeriodsEmpty(recur)) {
-            walkedPeriods = Math.min(walkedPeriods, recur.getCount());
-        }
+        long walkedPeriods = boundedByCount(recur, walkedPeriods(recur, from, walkEnd));
         return candidatesPerPeriod(recur) <= MAX_EXPANDED_CANDIDATES / walkedPeriods;
+    }
+
+    // COUNT bounds the walked periods only when every period holds an occurrence
+    private static long boundedByCount(Recur<?> recur, long walkedPeriods) {
+        if (recur.getCount() > 0 && !mayLeavePeriodsEmpty(recur)) {
+            return Math.min(walkedPeriods, recur.getCount());
+        }
+        return walkedPeriods;
     }
 
     /**
@@ -153,6 +161,17 @@ public final class RecurrenceExpansionGuard {
             return Long.MAX_VALUE;
         }
         return walkedPeriods * candidatesPerPeriod;
+    }
+
+    /**
+     * ical4j moves from DTSTART by INTERVAL times an int multiplier of the rule's period: past what this int holds, it
+     * overflows and the walk never ends. ical4j shifts the bounds of the walk by the offsets of the timezone (at most
+     * 18 hours) and may walk one more period: one day is added on each side, and one period. A COUNT reached before
+     * the end stops the walk.
+     */
+    static boolean walkOverflows(Recur<?> recur, Instant from, Instant to) {
+        long walkedPeriodsWithMargin = boundedByCount(recur, walkedPeriods(recur, from.minus(Duration.ofDays(1)), to.plus(Duration.ofDays(1)))) + 1;
+        return (long) Math.max(recur.getInterval(), 1) * walkedPeriodsWithMargin > Integer.MAX_VALUE;
     }
 
     private static long walkedPeriods(Recur<?> recur, Instant from, Instant to) {
