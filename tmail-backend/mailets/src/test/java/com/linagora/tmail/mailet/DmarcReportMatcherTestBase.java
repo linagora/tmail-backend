@@ -24,6 +24,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Properties;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.zip.GZIPOutputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -65,6 +67,29 @@ abstract class DmarcReportMatcherTestBase {
         return mailWithAttachment(subject, new Attachment(
             xmlContent.getBytes(StandardCharsets.UTF_8), "application/xml",
             "example.com!google.com!1749340800!1749427199.xml"));
+    }
+
+    protected FakeMail mailWithNestedXmlAttachment(String subject, String xmlContent, int nestingLevels) throws Exception {
+        String rawMessage = "Subject: " + subject + "\r\n"
+            + "MIME-Version: 1.0\r\n"
+            + nestedMultipart(xmlContent, nestingLevels);
+        MimeMessage message = new MimeMessage(Session.getInstance(new Properties()),
+            new ByteArrayInputStream(rawMessage.getBytes(StandardCharsets.UTF_8)));
+        return FakeMail.builder().name("test").recipient(RECIPIENT).mimeMessage(message).build();
+    }
+
+    private static String nestedMultipart(String xmlContent, int nestingLevels) {
+        String openings = IntStream.rangeClosed(0, nestingLevels)
+            .mapToObj(level -> "Content-Type: multipart/mixed; boundary=\"b" + level + "\"\r\n\r\n--b" + level + "\r\n")
+            .collect(Collectors.joining());
+        String closings = IntStream.iterate(nestingLevels, level -> level >= 0, level -> level - 1)
+            .mapToObj(level -> "\r\n--b" + level + "--\r\n")
+            .collect(Collectors.joining());
+        return openings
+            + "Content-Type: application/xml\r\n"
+            + "Content-Disposition: attachment; filename=\"report.xml\"\r\n\r\n"
+            + xmlContent
+            + closings;
     }
 
     private FakeMail mailWithAttachment(String subject, Attachment attachment) throws Exception {

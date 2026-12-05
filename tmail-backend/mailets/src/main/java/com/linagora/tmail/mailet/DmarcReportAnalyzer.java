@@ -54,6 +54,10 @@ class DmarcReportAnalyzer {
     // a result split into many text events (e.g. interleaved with comments) can not cause quadratic copies.
     private static final int MAX_RESULT_LENGTH = 32;
 
+    // DMARC reports nest their attachment one or two levels deep: bound the MIME tree walk so that a crafted
+    // deeply nested multipart can neither exhaust the stack nor tie up the spooler.
+    private static final int MAX_MIME_DEPTH = 8;
+
     private static final XMLInputFactory XML_INPUT_FACTORY;
 
     static {
@@ -88,14 +92,18 @@ class DmarcReportAnalyzer {
         if (!message.isMimeType("multipart/*")) {
             return Optional.empty();
         }
-        return findAndParseInMultipart((Multipart) message.getContent());
+        return findAndParseInMultipart((Multipart) message.getContent(), 0);
     }
 
-    private static Optional<Boolean> findAndParseInMultipart(Multipart multipart)
+    private static Optional<Boolean> findAndParseInMultipart(Multipart multipart, int depth)
             throws MessagingException, IOException, XMLStreamException {
+        if (depth > MAX_MIME_DEPTH) {
+            LOGGER.warn("DMARC report MIME structure exceeds maximum depth of {}", MAX_MIME_DEPTH);
+            return Optional.empty();
+        }
         for (int i = 0; i < multipart.getCount(); i++) {
             BodyPart part = multipart.getBodyPart(i);
-            Optional<Boolean> result = tryParsePart(part);
+            Optional<Boolean> result = tryParsePart(part, depth);
             if (result.isPresent()) {
                 return result;
             }
@@ -103,7 +111,7 @@ class DmarcReportAnalyzer {
         return Optional.empty();
     }
 
-    private static Optional<Boolean> tryParsePart(BodyPart part)
+    private static Optional<Boolean> tryParsePart(BodyPart part, int depth)
             throws MessagingException, IOException, XMLStreamException {
         String filename = Optional.ofNullable(part.getFileName()).orElse("").toLowerCase();
         String contentType = part.getContentType().split(";")[0].trim().toLowerCase();
@@ -124,9 +132,8 @@ class DmarcReportAnalyzer {
             }
         }
 
-        Object content = part.getContent();
-        if (content instanceof Multipart nestedMultipart) {
-            return findAndParseInMultipart(nestedMultipart);
+        if (part.isMimeType("multipart/*") && part.getContent() instanceof Multipart nestedMultipart) {
+            return findAndParseInMultipart(nestedMultipart, depth + 1);
         }
         return Optional.empty();
     }

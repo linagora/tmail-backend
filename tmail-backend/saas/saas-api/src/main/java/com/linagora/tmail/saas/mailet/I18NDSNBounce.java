@@ -149,6 +149,7 @@ public class I18NDSNBounce extends DSNBounce {
     private static final String MUSTACHE_SUBJECT_PROPERTY = "SUBJECT";
     private static final String MUSTACHE_DATE_PROPERTY = "DATE";
     private static final String MUSTACHE_ERROR_MESSAGE_PROPERTY = "ERROR_MESSAGE";
+    private static final int MAX_MIME_DEPTH = 8;
 
     private final FileSystem fileSystem;
     private final JmapSettingsRepository jmapSettingsRepository;
@@ -242,10 +243,13 @@ public class I18NDSNBounce extends DSNBounce {
     }
 
     private String getContentLanguageFromMail(Mail mail) throws MessagingException, IOException {
-        return getContentLanguageFromPart(mail.getMessage());
+        return getContentLanguageFromPart(mail.getMessage(), 0);
     }
 
-    private String getContentLanguageFromPart(Part part) throws MessagingException, IOException {
+    private String getContentLanguageFromPart(Part part, int depth) throws MessagingException, IOException {
+        if (depth > MAX_MIME_DEPTH) {
+            return null;
+        }
         String[] contentLanguageHeaders = part.getHeader("Content-Language");
         if (contentLanguageHeaders != null && contentLanguageHeaders.length > 0) {
             String headerValue = contentLanguageHeaders[0];
@@ -257,7 +261,7 @@ public class I18NDSNBounce extends DSNBounce {
             Multipart multipart = (Multipart) part.getContent();
             for (int i = 0; i < multipart.getCount(); i++) {
                 BodyPart bodyPart = multipart.getBodyPart(i);
-                String contentLanguage = getContentLanguageFromPart(bodyPart);
+                String contentLanguage = getContentLanguageFromPart(bodyPart, depth + 1);
                 if (contentLanguage != null) {
                     return contentLanguage;
                 }

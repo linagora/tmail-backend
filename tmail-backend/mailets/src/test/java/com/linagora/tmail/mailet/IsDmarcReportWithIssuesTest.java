@@ -246,6 +246,21 @@ class IsDmarcReportWithIssuesTest extends DmarcReportMatcherTestBase {
         assertThat(result).isEmpty();
     }
 
+    @Test
+    void shouldMatchWhenReportIsInSlightlyNestedMultipart() throws Exception {
+        Collection<MailAddress> result = matcher.match(mailWithNestedXmlAttachment(DMARC_SUBJECT, REPORT_WITH_ISSUES, 2));
+
+        assertThat(result).containsOnly(RECIPIENT);
+    }
+
+    @Test
+    void shouldNotMatchQuicklyWhenMultipartIsDeeplyNested() {
+        Collection<MailAddress> result = assertTimeoutPreemptively(Duration.ofSeconds(5),
+            () -> matcher.match(mailWithNestedXmlAttachment(DMARC_SUBJECT, REPORT_WITH_ISSUES, 10_000)));
+
+        assertThat(result).isEmpty();
+    }
+
     private static String padded(String report, int paddingBytes) {
         return report.replace("<feedback>", "<feedback>" + " ".repeat(paddingBytes));
     }
