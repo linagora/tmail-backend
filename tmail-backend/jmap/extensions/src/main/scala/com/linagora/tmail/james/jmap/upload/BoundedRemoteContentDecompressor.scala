@@ -18,19 +18,27 @@
 
 package com.linagora.tmail.james.jmap.upload
 
-import io.netty.handler.codec.compression.{Brotli, Zstd}
+import java.util.Locale
+
+import io.netty.channel.embedded.EmbeddedChannel
+import io.netty.handler.codec.compression.DecompressionException
 import io.netty.handler.codec.http.HttpContentDecompressor
 import reactor.netty.{Connection, NettyPipeline}
 
 object BoundedRemoteContentDecompressor {
-  val ACCEPTED_ENCODINGS: String = (Seq("gzip", "deflate") ++
-    Option.when(Brotli.isAvailable)("br") ++
-    Option.when(Zstd.isAvailable)("zstd")).mkString(", ")
+  // Netty bounds each decode() by maxAllocation only for zlib. Its zstd and brotli decoders
+  // do not bound the total output, so a small bomb would exhaust the heap on the event loop.
+  // Those encodings are neither advertised nor decoded: a response using them, as its Content-Encoding or
+  // as its Transfer-Encoding (that Netty decodes too), fails.
+  private val DECODED_ENCODINGS: Set[String] = Set("gzip", "x-gzip", "deflate", "x-deflate")
+  private val UNENCODED: Set[String] = Set("identity", "chunked")
+
+  val ACCEPTED_ENCODINGS: String = "gzip, deflate"
 
   def install(connection: Connection, maximumSize: Long): Unit = {
     val pipeline = connection.channel().pipeline()
     if (pipeline.get(NettyPipeline.HttpDecompressor) == null) {
-      val decompressor = new HttpContentDecompressor(false, maximumAllocation(maximumSize))
+      val decompressor = new ZlibOnlyContentDecompressor(maximumAllocation(maximumSize))
       if (pipeline.get(NettyPipeline.ReactiveBridge) == null) {
         pipeline.addLast(NettyPipeline.HttpDecompressor, decompressor)
       } else {
@@ -41,4 +49,13 @@ object BoundedRemoteContentDecompressor {
 
   private[upload] def maximumAllocation(maximumSize: Long): Int =
     Math.min(maximumSize, Int.MaxValue.toLong).toInt
+
+  private[upload] class ZlibOnlyContentDecompressor(maximumAllocation: Int) extends HttpContentDecompressor(false, maximumAllocation) {
+    override protected def newContentDecoder(encoding: String): EmbeddedChannel =
+      encoding.trim.toLowerCase(Locale.US) match {
+        case decoded if DECODED_ENCODINGS.contains(decoded) => super.newContentDecoder(encoding)
+        case unencoded if UNENCODED.contains(unencoded) => null
+        case _ => throw new DecompressionException(s"Unsupported encoding: $encoding")
+      }
+  }
 }
