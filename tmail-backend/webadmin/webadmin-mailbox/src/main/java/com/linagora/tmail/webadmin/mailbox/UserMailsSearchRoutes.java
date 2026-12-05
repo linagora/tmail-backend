@@ -224,8 +224,8 @@ public class UserMailsSearchRoutes implements Routes {
             .log("Admin searched user mails");
     }
 
-    // Never resolve the client IP: it comes from X-Forwarded-For when the proxy headers are trusted. An unresolved
-    // address would not be logged either.
+    // Never resolve the client IP: it comes from X-Forwarded-For when the peer is a trusted proxy (trusted.proxies of
+    // webadmin.properties). An unresolved address would not be logged either.
     private static Optional<InetSocketAddress> ipLiteral(String ip) {
         if (ip == null || !InetAddresses.isInetAddress(ip)) {
             return Optional.empty();

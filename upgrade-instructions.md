@@ -79,6 +79,14 @@ with `forCall(AiCall)`.
 
 Note: this section is in progress. It will be updated during all the development process until the release.
 
+### WebAdmin: forwarded headers are only trusted from configured proxies
+
+Concerned product: all
+
+WebAdmin now ignores the `Forwarded` and `X-Forwarded-*` headers, unless the request comes from one of the reverse
+proxies listed in the `trusted.proxies` property of `webadmin.properties`. Behind a reverse proxy, list its IP addresses
+there, or the audit logs (eg the admin searches of user mails) record the IP of the proxy instead of the one of the client.
+
 ### IMAP: only administrators may change rights from a delegated session
 
 Concerned product: all
