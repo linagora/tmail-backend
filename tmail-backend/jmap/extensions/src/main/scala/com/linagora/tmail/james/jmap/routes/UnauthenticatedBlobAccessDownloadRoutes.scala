@@ -22,7 +22,7 @@ import java.io.InputStream
 import java.util.concurrent.Callable
 import java.util.function.Consumer
 import java.util.stream.Stream
-import java.util.{Locale, UUID, stream}
+import java.util.{UUID, stream}
 
 import com.linagora.tmail.james.jmap.blob.{UnauthenticatedBlobDownloadToken, UnauthenticatedBlobDownloadTokenRepository}
 import io.netty.buffer.Unpooled
@@ -37,7 +37,7 @@ import org.apache.james.jmap.api.model.{AccountId => JavaAccountId}
 import org.apache.james.jmap.core.{AccountId, Id, ProblemDetails}
 import org.apache.james.jmap.mail.{BlobId => JmapBlobId}
 import org.apache.james.jmap.routes.DownloadRoutes.BUFFER_SIZE
-import org.apache.james.jmap.routes.{Blob, BlobNotFoundException, BlobResolvers}
+import org.apache.james.jmap.routes.{Blob, BlobNotFoundException, BlobResolvers, DownloadRoutes}
 import org.apache.james.jmap.{Endpoint, JMAPRoute, JMAPRoutes}
 import org.apache.james.mailbox.{MailboxSession, SessionProvider}
 import org.apache.james.metrics.api.{Metric, MetricFactory}
@@ -54,18 +54,6 @@ import scala.util.{Failure, Success, Try}
 
 object UnauthenticatedBlobAccessDownloadRoutes {
   val LOGGER: Logger = LoggerFactory.getLogger(classOf[UnauthenticatedBlobAccessDownloadRoutes])
-
-  // Media types a browser renders as an active document able to run scripts
-  private val ACTIVE_MIME_TYPES: Set[String] = Set(
-    "text/html",
-    "application/xhtml+xml",
-    "image/svg+xml",
-    "text/xml",
-    "application/xml",
-    "text/xsl")
-
-  def isActiveContent(contentType: String): Boolean =
-    ACTIVE_MIME_TYPES.contains(contentType.split(';').head.trim.toLowerCase(Locale.US))
 
   def respondDetails(httpServerResponse: HttpServerResponse, details: ProblemDetails): SMono[Unit] =
     DownloadResponseUtils.respondDetails(httpServerResponse, details)
@@ -194,7 +182,7 @@ class UnauthenticatedBlobAccessDownloadRoutes @Inject()(val tokenRepository: Una
     resp => {
       val secured = resp.header("X-Content-Type-Options", "nosniff")
         .header("Content-Security-Policy", "sandbox")
-      if (UnauthenticatedBlobAccessDownloadRoutes.isActiveContent(contentType)) {
+      if (DownloadRoutes.isActiveContent(contentType)) {
         secured.header("Content-Disposition", "attachment")
       } else {
         secured
