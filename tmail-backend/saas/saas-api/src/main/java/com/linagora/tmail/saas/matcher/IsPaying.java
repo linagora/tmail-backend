@@ -19,6 +19,7 @@
 package com.linagora.tmail.saas.matcher;
 
 import java.util.Collection;
+import java.util.Optional;
 
 import jakarta.inject.Inject;
 
@@ -34,7 +35,7 @@ import com.linagora.tmail.saas.model.SaaSAccount;
 import reactor.core.publisher.Mono;
 
 /**
- * Matches mail where the sender has a SaaS plan.
+ * Matches mail where the sender, or the authenticated user for a null sender mail, has a SaaS plan.
  */
 public class IsPaying extends GenericMatcher {
     private final SaaSAccountRepository saaSAccountRepository;
@@ -46,11 +47,17 @@ public class IsPaying extends GenericMatcher {
 
     @Override
     public Collection<MailAddress> match(Mail mail) {
-        return Mono.justOrEmpty(mail.getMaybeSender().asOptional())
-            .map(Username::fromMailAddress)
+        return Mono.justOrEmpty(payer(mail))
             .filterWhen(sender -> Mono.from(saaSAccountRepository.getSaaSAccount(sender)).map(SaaSAccount::isPaying))
             .map(any -> mail.getRecipients())
             .switchIfEmpty(Mono.just(ImmutableList.of()))
             .block();
+    }
+
+    // A null sender mail (eg a DSN sent from an authenticated session) is accounted to the authenticated user
+    private Optional<Username> payer(Mail mail) {
+        return mail.getMaybeSender().asOptional()
+            .map(Username::fromMailAddress)
+            .or(mail::loggedInUser);
     }
 }

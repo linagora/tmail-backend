@@ -22,6 +22,9 @@ import static com.linagora.tmail.saas.api.SaaSAccountRepositoryContract.BOB;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import org.apache.james.core.MailAddress;
+import org.apache.mailet.Attribute;
+import org.apache.mailet.AttributeValue;
+import org.apache.mailet.Mail;
 import org.apache.mailet.base.test.FakeMail;
 import org.apache.mailet.base.test.FakeMatcherConfig;
 import org.junit.jupiter.api.Test;
@@ -68,6 +71,45 @@ class IsPayingTest {
             .name("default-id")
             .sender(BOB.asMailAddress())
             .recipient(recipient)
+            .build()))
+            .isEmpty();
+    }
+
+    @Test
+    void shouldReturnRecipientWhenNullSenderAndAuthenticatedUserIsPaying() throws Exception {
+        SaaSAccountRepository saaSAccountRepository = new MemorySaaSAccountRepository();
+        Mono.from(saaSAccountRepository.upsertSaasAccount(BOB, new SaaSAccount(true, true))).block();
+
+        IsPaying senderHasSaaSPlan = new IsPaying(saaSAccountRepository);
+        senderHasSaaSPlan.init(FakeMatcherConfig.builder()
+            .matcherName("IsPaying")
+            .build());
+
+        MailAddress recipient = new MailAddress("james-user@james.org");
+
+        assertThat(senderHasSaaSPlan.match(FakeMail.builder()
+            .name("default-id")
+            .sender(MailAddress.nullSender())
+            .attribute(new Attribute(Mail.SMTP_AUTH_USER, AttributeValue.of(BOB.asString())))
+            .recipient(recipient)
+            .build()))
+            .containsOnly(recipient);
+    }
+
+    @Test
+    void shouldReturnEmptyWhenNullSenderAndNoAuthenticatedUser() throws Exception {
+        SaaSAccountRepository saaSAccountRepository = new MemorySaaSAccountRepository();
+        Mono.from(saaSAccountRepository.upsertSaasAccount(BOB, new SaaSAccount(true, true))).block();
+
+        IsPaying senderHasSaaSPlan = new IsPaying(saaSAccountRepository);
+        senderHasSaaSPlan.init(FakeMatcherConfig.builder()
+            .matcherName("IsPaying")
+            .build());
+
+        assertThat(senderHasSaaSPlan.match(FakeMail.builder()
+            .name("default-id")
+            .sender(MailAddress.nullSender())
+            .recipient(new MailAddress("james-user@james.org"))
             .build()))
             .isEmpty();
     }
