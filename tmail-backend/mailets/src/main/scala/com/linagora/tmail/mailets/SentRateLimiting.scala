@@ -29,7 +29,7 @@ import com.linagora.tmail.rate.limiter.api.model.RateLimitingDefinition
 import com.linagora.tmail.rate.limiter.api.model.RateLimitingDefinition.EMPTY_RATE_LIMIT
 import eu.timepit.refined.auto._
 import jakarta.inject.Inject
-import org.apache.james.core.{MailAddress, Username}
+import org.apache.james.core.Username
 import org.apache.james.rate.limiter.api.Increment.Increment
 import org.apache.james.rate.limiter.api.Increment.given
 import org.apache.james.rate.limiter.api.{AcceptableRate, Increment, RateExceeded, RateLimiterFactory, RateLimitingResult}
@@ -79,8 +79,9 @@ import scala.jdk.OptionConverters._
  * If omitted, the value is treated as unlimited. A configured value of <code>-1</code> also means unlimited.</li>
  * </ul>
  *
- * <p>The rate limited user is the SMTP authenticated user when available, otherwise the sender address stripped of
- * its sub-address detail (<code>bob+detail@domain</code> is accounted as <code>bob@domain</code>).</p>
+ * <p>The rate limited user is the SMTP or JMAP authenticated user when available, otherwise the sender address stripped
+ * of its sub-address detail (<code>bob+detail@domain</code> is accounted as <code>bob@domain</code>). Emails with a
+ * null sender count against the authenticated user, and are not rate limited without one.</p>
  *
  * <p>Recipients are the ones of the email when it reaches this mailet: place it after recipient rewriting and in the
  * relay processor in order to only account remote recipients. An email with more recipients than a recipient limit is
@@ -133,15 +134,17 @@ class SentRateLimiting @Inject()(rateLimitingRepository: RateLimitingRepository,
   }
 
   override def service(mail: Mail): Unit =
-    mail.getMaybeSender.asOptional()
-      .ifPresent(sender => applySenderRateLimit(rateLimitedUser(mail, sender), mail))
+    rateLimitedUser(mail).foreach(user => applySenderRateLimit(user, mail))
 
   // Key the counters on the authenticated (SMTP or JMAP) user when known, otherwise on the sender stripped of its
-  // sub-address detail, so that `bob+anything@domain` or aliases do not get a fresh bucket each.
-  private def rateLimitedUser(mail: Mail, sender: MailAddress): Username =
+  // sub-address detail, so that `bob+anything@domain` or aliases do not get a fresh bucket each. Unauthenticated
+  // mails with a null sender (DSNs, vacation replies, bounces) are not rate limited: a shared bucket would drop them
+  // together.
+  private def rateLimitedUser(mail: Mail): Option[Username] =
     authenticatedUser(mail, Mail.SMTP_AUTH_USER)
       .orElse(authenticatedUser(mail, Mail.JMAP_AUTH_USER))
-      .getOrElse(Username.fromMailAddress(sender.stripDetails(UsersRepository.LOCALPART_DETAIL_DELIMITER)))
+      .orElse(mail.getMaybeSender.asOptional().toScala
+        .map(sender => Username.fromMailAddress(sender.stripDetails(UsersRepository.LOCALPART_DETAIL_DELIMITER))))
 
   private def authenticatedUser(mail: Mail, attributeName: AttributeName): Option[Username] =
     AttributeUtils.getValueAndCastFromMail(mail, attributeName, classOf[String]).toScala

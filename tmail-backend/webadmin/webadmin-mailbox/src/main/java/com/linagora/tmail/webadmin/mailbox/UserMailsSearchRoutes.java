@@ -76,6 +76,7 @@ import org.eclipse.jetty.http.HttpStatus;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.net.InetAddresses;
 
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -216,11 +217,20 @@ public class UserMailsSearchRoutes implements Routes {
     private void auditLog(Request request, Username targetUser, String reason, int limit, int offset,
                           FilterRequest filter) {
         AuditTrail.entry()
-            .remoteIP(() -> Optional.of(new InetSocketAddress(request.ip(), 0)))
+            .remoteIP(() -> ipLiteral(request.ip()))
             .protocol("webadmin")
             .action("user_mails_search")
             .parameters(() -> buildAuditParameters(targetUser, reason, limit, offset, filter))
             .log("Admin searched user mails");
+    }
+
+    // Never resolve the client IP: it comes from X-Forwarded-For when the proxy headers are trusted. An unresolved
+    // address would not be logged either.
+    private static Optional<InetSocketAddress> ipLiteral(String ip) {
+        if (ip == null || !InetAddresses.isInetAddress(ip)) {
+            return Optional.empty();
+        }
+        return Optional.of(new InetSocketAddress(InetAddresses.forString(ip), 0));
     }
 
     private ImmutableMap<String, String> buildAuditParameters(Username targetUser, String reason,
