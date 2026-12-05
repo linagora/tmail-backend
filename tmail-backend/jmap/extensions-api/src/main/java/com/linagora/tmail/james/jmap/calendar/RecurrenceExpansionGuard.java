@@ -110,6 +110,9 @@ public final class RecurrenceExpansionGuard {
 
     @VisibleForTesting
     static boolean canExpand(Recur<?> recur, Instant seed, Instant walkStart, Instant walkEnd) {
+        if (walkOverflows(recur, seed, walkEnd)) {
+            return false;
+        }
         Instant from = seed;
         if (recur.getCount() <= 0) {
             if (units(recur, seed, walkStart) >= MAX_SKIPPED_UNITS) {
@@ -153,6 +156,16 @@ public final class RecurrenceExpansionGuard {
             return Long.MAX_VALUE;
         }
         return walkedPeriods * candidatesPerPeriod;
+    }
+
+    /**
+     * ical4j moves from DTSTART by INTERVAL times an int multiplier of the rule's period: past what this int holds, it
+     * overflows and the walk never ends. ical4j shifts the bounds of the walk by the offsets of the timezone (at most
+     * 18 hours) and may walk one more period: one day is added on each side, and one period.
+     */
+    static boolean walkOverflows(Recur<?> recur, Instant from, Instant to) {
+        long walkedPeriodsWithMargin = walkedPeriods(recur, from.minus(Duration.ofDays(1)), to.plus(Duration.ofDays(1))) + 1;
+        return (long) Math.max(recur.getInterval(), 1) * walkedPeriodsWithMargin > Integer.MAX_VALUE;
     }
 
     private static long walkedPeriods(Recur<?> recur, Instant from, Instant to) {
