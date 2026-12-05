@@ -153,6 +153,32 @@ class CalendarEventParsedTimeZoneTest {
       assertThatThrownBy(() => parse(calendarWith(timezones, "Overflow"))).isInstanceOf(classOf[ParserException]))
   }
 
+  // A walk of 1970 to 2036 at a minute frequency would exceed the budget: ical4j stops it at UNTIL
+  @Test
+  def shouldNotChargeThePeriodsOfARuleAfterItsUntil(): Unit = {
+    val timezones = s"BEGIN:VTIMEZONE\nTZID:Ended\n${standardObservance("19700101T000000", "FREQ=MINUTELY;UNTIL=19700201T000000")}END:VTIMEZONE\n"
+
+    assertThat(start(parse(calendarWith(timezones, "Ended")))).isNotNull
+  }
+
+  // Each rule walks about 260k minutes: building the timezone walks both (520k), registering it walks them again
+  @Test
+  def shouldChargeTheRulesOfATimezoneOnEachWalk(): Unit = {
+    val halfBudget = standardObservance("19700101T000000", "FREQ=MINUTELY;UNTIL=19700701T000000")
+    val timezones = s"BEGIN:VTIMEZONE\nTZID:Walked Twice\n$halfBudget$halfBudget" + "END:VTIMEZONE\n"
+
+    assertThatThrownBy(() => parse(calendarWith(timezones, "Walked Twice"))).isInstanceOf(classOf[ParserException])
+  }
+
+  // The rule walks about 525k minutes: registering the timezone walks it twice (getApplicableObservance, then
+  // buildDSTTransitions), over the budget
+  @Test
+  def shouldChargeBothRegistrationWalksOfASingleObservance(): Unit = {
+    val timezones = s"BEGIN:VTIMEZONE\nTZID:Registered\n${standardObservance("19700101T000000", "FREQ=MINUTELY;UNTIL=19710101T000000")}END:VTIMEZONE\n"
+
+    assertThatThrownBy(() => parse(calendarWith(timezones, "Registered"))).isInstanceOf(classOf[ParserException])
+  }
+
   @Test
   def shouldAcceptAnnualRulesStartingIn1601(): Unit = {
     val timezones = timezone("Custom Twake Time").replace("19700329", "16010325").replace("19701025", "16011028")
