@@ -27,6 +27,7 @@ import jakarta.inject.Inject;
 import jakarta.inject.Named;
 
 import org.apache.james.core.MailAddress;
+import org.apache.james.mailbox.DefaultMailboxes;
 import org.apache.james.mailbox.MailboxManager;
 import org.apache.james.mailbox.MailboxSession;
 import org.apache.james.mailbox.exception.MailboxException;
@@ -103,6 +104,11 @@ public class TMailSubAdressing extends SubAddressing {
            super.postIfHasRight(mail, recipient, targetFolderPath);
            return;
         }
+        if (targetFolderPath.isPresent() && isTemplatesFolder(targetFolderPath.get())) {
+            LOGGER.info("{} tried to address {}'s subfolder `{}` but Templates folders cannot be targeted by sub-addressing",
+                mail.getMaybeSender().toString(), recipient, targetFolderPath.get());
+            return;
+        }
         if (hasPostRight(mail, recipient, targetFolderPath)) {
             StorageDirective.builder().targetFolders(ImmutableList.of(extractTeamMailboxSubpart(targetFolderPath.get().getName()))).build()
                 .encodeAsAttributes(usersRepository.getUsername(recipient))
@@ -111,6 +117,11 @@ public class TMailSubAdressing extends SubAddressing {
             LOGGER.info("{} tried to address {}'s subfolder `{}` but they did not have the right to",
                 mail.getMaybeSender().toString(), recipient, targetFolderPath);
         }
+    }
+
+    // Like SubAddressing for personal folders: a folder whose last hierarchy level is named Templates, whatever its case
+    private static boolean isTemplatesFolder(MailboxPath teamMailboxFolder) {
+        return teamMailboxFolder.getName(MailboxConstants.FOLDER_DELIMITER).equalsIgnoreCase(DefaultMailboxes.TEMPLATES);
     }
 
     private String extractTeamMailboxSubpart(String mailboxName) {
