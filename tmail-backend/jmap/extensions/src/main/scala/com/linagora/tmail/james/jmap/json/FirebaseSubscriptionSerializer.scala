@@ -29,7 +29,7 @@ import org.apache.james.jmap.api.change.TypeStateFactory
 import org.apache.james.jmap.api.model.TypeName
 import org.apache.james.jmap.core.SetError.SetErrorDescription
 import org.apache.james.jmap.core.{Properties, SetError, UTCDate}
-import org.apache.james.jmap.json.mapWrites
+import org.apache.james.jmap.json.{accumulatingMapReads, mapWrites}
 import play.api.libs.json._
 
 object FirebaseSubscriptionSerializer {
@@ -64,14 +64,14 @@ class FirebaseSubscriptionSerializer @Inject()(typeStateFactory: TypeStateFactor
         "types" -> response.types)
 
   private implicit val mapCreationRequestBySubscriptionCreationId: Reads[Map[FirebaseSubscriptionCreationId, JsObject]] =
-    Reads.mapReads[FirebaseSubscriptionCreationId, JsObject] { string =>
+    accumulatingMapReads[FirebaseSubscriptionCreationId, JsObject] { string =>
       valueReads[FirebaseSubscriptionCreationId].reads(JsString(string))
     }
 
   private implicit val patchObject: Reads[FirebaseSubscriptionPatchObject] = valueReads[FirebaseSubscriptionPatchObject]
 
   private implicit val mapUpdateRequestBySubscriptionCreationId: Reads[Map[UnparsedFirebaseSubscriptionId, FirebaseSubscriptionPatchObject]] =
-    Reads.mapReads[UnparsedFirebaseSubscriptionId, FirebaseSubscriptionPatchObject] { string =>
+    accumulatingMapReads[UnparsedFirebaseSubscriptionId, FirebaseSubscriptionPatchObject] { string =>
       unparsedFirebaseSubscriptionIdReads.reads(JsString(string))}
 
   private implicit val firebaseSubscriptionUpdateResponseWrites :Writes[FirebaseSubscriptionUpdateResponse] = Json.writes[FirebaseSubscriptionUpdateResponse]

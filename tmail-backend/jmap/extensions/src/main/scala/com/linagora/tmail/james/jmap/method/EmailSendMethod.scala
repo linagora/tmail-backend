@@ -41,7 +41,7 @@ import org.apache.james.jmap.core.Invocation.{Arguments, MethodName}
 import org.apache.james.jmap.core.SetError.SetErrorDescription
 import org.apache.james.jmap.core.{Invocation, JmapRfc8621Configuration, Properties, SessionTranslator, SetError, UTCDate, UuidState}
 import org.apache.james.jmap.json.EmailSetSerializer
-import org.apache.james.jmap.mail.{BlobId, EmailCreationLimits, EmailCreationRequest, EmailCreationResponse, EmailSubmissionId, Envelope, ThreadId}
+import org.apache.james.jmap.mail.{BlobId, EmailCreationLimits, EmailCreationRequest, EmailCreationResponse, EmailSubmissionId, Envelope, RequestTooLargeException, ThreadId}
 import org.apache.james.jmap.method.EmailSubmissionSetMethod.{LOGGER, validateFromHeader}
 import org.apache.james.jmap.method.{EmailSetMethod, EmailSubmissionSetMethod, ForbiddenFromException, ForbiddenMailFromException, InvocationWithContext, Method, MethodRequiringAccountId, NoRecipientException, SizeExceededException}
 import org.apache.james.jmap.routes.{BlobResolvers, ProcessingContext, SessionSupplier}
@@ -55,7 +55,7 @@ import org.apache.james.mime4j.message.DefaultMessageWriter
 import org.apache.james.queue.api.MailQueueFactory.SPOOL
 import org.apache.james.queue.api.{MailQueue, MailQueueFactory}
 import org.apache.james.rrt.api.CanSendFrom
-import org.apache.james.server.core.{MailImpl, MimeMessageSource, MimeMessageUtil, MimeMessageWrapper}
+import org.apache.james.server.core.{MailImpl, MimeMessageSource, MimeMessageWrapper}
 import org.apache.james.util.ReactorUtils
 import org.apache.james.util.html.HtmlTextExtractor
 import org.apache.james.utils.{InitializationOperation, InitilizationOperationBuilder}
@@ -90,15 +90,10 @@ class EmailSendMethodModule extends AbstractModule {
 }
 
 object EmailSendMethod {
-  // Refuses fields jakarta.mail and mime4j would not read alike, e.g. "From(x):" which mime4j reads as a From field
-  // A bare CR ends jakarta.mail's header block early: the fields mime4j reads after it would escape the checks
+  // Refuses fields jakarta.mail and mime4j would not read alike, e.g. "From(x):" which mime4j reads as a From field,
+  // or a bare CR in the header block
   def validateHeaderFields(mimeMessage: MimeMessage): SMono[MimeMessage] =
-    SMono.fromCallable(() => MimeMessageUtil.headerBlockHoldsABareCarriageReturn(mimeMessage))
-      .flatMap(bareCarriageReturn => if (bareCarriageReturn) {
-        SMono.error(new IllegalArgumentException("The header block holds a bare carriage return"))
-      } else {
-        EmailSubmissionSetMethod.validateHeaderFields(mimeMessage)
-      })
+    EmailSubmissionSetMethod.validateHeaderFields(mimeMessage)
       .onErrorMap {
         case e: IllegalArgumentException => EmailSendCreationRequestInvalidException(
           SetError.invalidArguments(SetErrorDescription(e.getMessage)))
@@ -138,9 +133,21 @@ class EmailSendMethod @Inject()(emailSetSerializer: EmailSetSerializer,
 
   override def getRequest(mailboxSession: MailboxSession,
                           invocation: Invocation): Either[Exception, EmailSendRequest] =
-    EmailSendSerializer.deserializeEmailSendRequest(invocation.arguments.value)
-      .asEitherRequest
+    validateCreationCount(invocation.arguments.value)
+      .flatMap(_ => EmailSendSerializer.deserializeEmailSendRequest(invocation.arguments.value)
+        .asEitherRequest)
       .flatMap(emailSendRequest => emailSendRequest.validate)
+
+  // Email/send is not a /set method, which James counts centrally: counted before the creations are read
+  private def validateCreationCount(arguments: JsObject): Either[Exception, Unit] = {
+    val count = (arguments \ "create").asOpt[JsObject].map(_.value.size).getOrElse(0)
+    val maximum = jmapRfc8621Configuration.maxObjectsInSet.value.value
+    if (count > maximum) {
+      Left(RequestTooLargeException(s"Too many items in an Email/send request. Got $count items instead of maximum $maximum."))
+    } else {
+      Right(())
+    }
+  }
 
   override def doProcess(capabilities: Set[CapabilityIdentifier],
                          invocation: InvocationWithContext,

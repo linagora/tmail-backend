@@ -26,7 +26,7 @@ import eu.timepit.refined.refineV
 import eu.timepit.refined.types.string.NonEmptyString
 import org.apache.james.jmap.core.SetError.SetErrorDescription
 import org.apache.james.jmap.core.{Properties, SetError, UuidState}
-import org.apache.james.jmap.json.mapWrites
+import org.apache.james.jmap.json.{accumulatingMapReads, mapWrites}
 import org.apache.james.jmap.mail.Keyword
 import play.api.libs.functional.syntax._
 import play.api.libs.json.{Format, JsArray, JsError, JsObject, JsResult, JsString, JsSuccess, JsValue, Json, JsonConfiguration, JsonValidationError, OptionHandlers, Reads, Writes, __}
@@ -68,7 +68,7 @@ object LabelSerializer {
   private implicit val labelGetResponseWrites: Writes[LabelGetResponse] = Json.writes[LabelGetResponse]
 
   private implicit val mapCreationRequestByLabelCreationId: Reads[Map[LabelCreationId, JsObject]] =
-    Reads.mapReads[LabelCreationId, JsObject] { string => valueReads[LabelCreationId].reads(JsString(string)) }
+    accumulatingMapReads[LabelCreationId, JsObject] { string => valueReads[LabelCreationId].reads(JsString(string)) }
 
   implicit val labelCreationResponseWrites: Writes[LabelCreationResponse] = Json.writes[LabelCreationResponse]
 
@@ -83,7 +83,7 @@ object LabelSerializer {
   private implicit val patchObject: Reads[LabelPatchObject] = valueReads[LabelPatchObject]
 
   private implicit val labelMapUpdateRequestReads: Reads[Map[UnparsedLabelId, LabelPatchObject]] =
-    Reads.mapReads[UnparsedLabelId, LabelPatchObject] { string => unparsedLabelIdReads.reads(JsString(string)) }
+    accumulatingMapReads[UnparsedLabelId, LabelPatchObject] { string => unparsedLabelIdReads.reads(JsString(string)) }
 
   implicit val labelCreationRequestStandardWrites: Writes[LabelCreationRequest] = Json.writes[LabelCreationRequest]
 

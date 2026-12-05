@@ -213,6 +213,47 @@ trait LinagoraEmailSendMethodContract {
       .toList
 
   @Test
+  def tooManyCreationsShouldReturnRequestTooLarge(): Unit = {
+    val creations: String = (1 to 600)
+      .map(index => s""""K$index": {}""")
+      .mkString(",")
+
+    val response: String = `given`
+      .body(
+        s"""{
+           |  "using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "urn:ietf:params:jmap:submission", "com:linagora:params:jmap:pgp"],
+           |  "methodCalls": [[
+           |    "Email/send",
+           |    {
+           |      "accountId": "$bobAccountId",
+           |      "create": { $creations }
+           |    },
+           |    "c1"
+           |  ]]
+           |}""".stripMargin)
+    .when()
+      .post()
+    .`then`
+      .statusCode(HttpStatus.SC_OK)
+      .contentType(JSON)
+      .extract()
+      .body()
+      .asString()
+
+    assertThatJson(response)
+      .inPath("methodResponses[0]")
+      .isEqualTo(
+        s"""[
+           |  "error",
+           |  {
+           |    "type": "requestTooLarge",
+           |    "description": "Too many items in an Email/send request. Got 600 items instead of maximum 500."
+           |  },
+           |  "c1"
+           |]""".stripMargin)
+  }
+
+  @Test
   def emailSendShouldReturnSuccess(server: GuiceJamesServer): Unit = {
     val response: String = `given`
       .body(bobSendsAMailToAndre(server))

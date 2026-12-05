@@ -26,7 +26,7 @@ import com.linagora.tmail.james.jmap.publicAsset.{PublicAssetCreationId, PublicA
 import org.apache.james.jmap.api.model.IdentityId
 import org.apache.james.jmap.core.SetError.SetErrorDescription
 import org.apache.james.jmap.core.{Properties, SetError, UuidState}
-import org.apache.james.jmap.json.{mapMarkerReads, mapWrites}
+import org.apache.james.jmap.json.{accumulatingMapReads, mapMarkerReads, mapWrites}
 import org.apache.james.jmap.mail.{IdentityIds, UnparsedIdentityId, BlobId => JmapBlobId}
 import play.api.libs.json.{JsBoolean, JsError, JsNull, JsObject, JsPath, JsResult, JsString, JsSuccess, JsValue, Json, JsonValidationError, Reads, Writes}
 
@@ -99,7 +99,7 @@ object PublicAssetSerializer {
   }
 
   private implicit val identityIdsMapReads: Reads[Map[IdentityId, Boolean]] =
-    Reads.mapReads[IdentityId, Boolean] { string =>
+    accumulatingMapReads[IdentityId, Boolean] { string =>
       PublicAssetPatchObject.validateIdentityId(string)
         .fold(e => JsError(e.getMessage), identityId => JsSuccess(identityId))
     }(mapMarkerReads)
@@ -132,11 +132,11 @@ object PublicAssetSerializer {
   private implicit val unparsedPublicAssetIdReads: Reads[UnparsedPublicAssetId] = valueReads[UnparsedPublicAssetId]
 
   private implicit val mapCreateRequestByPublicAssetCreationId: Reads[Map[PublicAssetCreationId, JsObject]] =
-    Reads.mapReads[PublicAssetCreationId, JsObject] { string => valueReads[PublicAssetCreationId].reads(JsString(string)) }
+    accumulatingMapReads[PublicAssetCreationId, JsObject] { string => valueReads[PublicAssetCreationId].reads(JsString(string)) }
 
   private implicit val publicAssetPatchObjectReads: Reads[PublicAssetPatchObject] = valueReads[PublicAssetPatchObject]
   private implicit val mapUnparsedPublicAssetIdPatchObject: Reads[Map[UnparsedPublicAssetId, PublicAssetPatchObject]] =
-    Reads.mapReads[UnparsedPublicAssetId, PublicAssetPatchObject] { string => unparsedPublicAssetIdReads.reads(JsString(string)) }
+    accumulatingMapReads[UnparsedPublicAssetId, PublicAssetPatchObject] { string => unparsedPublicAssetIdReads.reads(JsString(string)) }
 
   private implicit val publicAssetSetRequestReads: Reads[PublicAssetSetRequest] = Json.reads[PublicAssetSetRequest]
 
