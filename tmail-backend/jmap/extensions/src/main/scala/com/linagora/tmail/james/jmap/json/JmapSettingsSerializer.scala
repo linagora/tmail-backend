@@ -23,7 +23,7 @@ import com.linagora.tmail.james.jmap.model.JmapSettingsObject.JmapSettingsId
 import com.linagora.tmail.james.jmap.model.{JmapSettingsGet, JmapSettingsObject, JmapSettingsResponse, SettingsSetError, SettingsSetRequest, SettingsSetResponse, SettingsSetUpdateRequest, SettingsUpdateResponse}
 import com.linagora.tmail.james.jmap.settings.{JmapSettingsKey, JmapSettingsUpsertRequest, JmapSettingsValue}
 import org.apache.james.jmap.core.UuidState
-import org.apache.james.jmap.json.mapWrites
+import org.apache.james.jmap.json.{accumulatingMapReads, mapWrites}
 import play.api.libs.functional.syntax.{toFunctionalBuilderOps, unlift}
 import play.api.libs.json.{JsError, JsPath, JsResult, JsString, JsSuccess, JsValue, Json, Reads, Writes}
 
@@ -57,7 +57,7 @@ object JmapSettingsSerializer {
     case _ => JsError("error.expected.jsstring")
   }
   private implicit val settingsMapUpdateRequestReads: Reads[Map[JmapSettingsKey, JmapSettingsValue]] =
-    Reads.mapReads[JmapSettingsKey, JmapSettingsValue] {keyString => jmapSettingsKeyReads.reads(JsString(keyString))}
+    accumulatingMapReads[JmapSettingsKey, JmapSettingsValue] {keyString => jmapSettingsKeyReads.reads(JsString(keyString))}
   private implicit val jmapSettingsUpsertRequestReads: Reads[JmapSettingsUpsertRequest] = Json.reads[JmapSettingsUpsertRequest]
   private implicit val settingsSetUpdateRequestReads: Reads[SettingsSetUpdateRequest] = valueReads[SettingsSetUpdateRequest]
   private implicit val settingsSetRequestReads: Reads[SettingsSetRequest] = Json.reads[SettingsSetRequest]

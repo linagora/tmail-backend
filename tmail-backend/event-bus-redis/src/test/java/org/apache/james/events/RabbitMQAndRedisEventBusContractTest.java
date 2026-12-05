@@ -61,6 +61,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.NoSuchElementException;
+import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -74,6 +76,7 @@ import org.apache.james.backends.rabbitmq.RabbitMQManagementAPI;
 import org.apache.james.backends.rabbitmq.ReceiverProvider;
 import org.apache.james.backends.redis.RedisClientFactory;
 import org.apache.james.backends.redis.RedisConfiguration;
+import org.apache.james.core.Username;
 import org.apache.james.events.EventBusTestFixture.EventListenerCountingSuccessfulExecution;
 import org.apache.james.events.EventBusTestFixture.GroupA;
 import org.apache.james.events.EventBusTestFixture.TestEventSerializer;
@@ -93,6 +96,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.mockito.stubbing.Answer;
 
+import com.google.common.base.Strings;
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 
 import reactor.core.publisher.Mono;
@@ -441,6 +446,202 @@ abstract class RabbitMQAndRedisEventBusContractTest implements GroupContract.Sin
 
             getSpeedProfile().shortWaitCondition()
                 .untilAsserted(() -> assertThat(eventBus3Listener.numberOfEventCalls()).isEqualTo(1));
+        }
+    }
+
+    @Nested
+    class MaxMessageSizeTest {
+        static final int MAX_MESSAGE_SIZE_IN_BYTES = 250;
+
+        static class SplittableTestEvent extends EventBusTestFixture.TestEvent {
+            SplittableTestEvent(Event.EventId eventId, Username username) {
+                super(eventId, username);
+            }
+
+            @Override
+            public Optional<List<Event>> splitInHalf() {
+                String username = getUsername().asString();
+                int half = username.length() / 2;
+                return Optional.of(ImmutableList.of(
+                    new EventBusTestFixture.TestEvent(Event.EventId.random(), Username.of(username.substring(0, half))),
+                    new EventBusTestFixture.TestEvent(Event.EventId.random(), Username.of(username.substring(half)))));
+            }
+        }
+
+        static class PartlyOversizedTestEvent extends EventBusTestFixture.TestEvent {
+            PartlyOversizedTestEvent(Event.EventId eventId, Username username) {
+                super(eventId, username);
+            }
+
+            @Override
+            public Optional<List<Event>> splitInHalf() {
+                return Optional.of(ImmutableList.of(
+                    new EventBusTestFixture.TestEvent(Event.EventId.random(), Username.of("small")),
+                    new EventBusTestFixture.TestEvent(Event.EventId.random(), Username.of(Strings.repeat("a", 200)))));
+            }
+        }
+
+        private String probeQueueName;
+        private RabbitMQAndRedisEventBus limitedEventBus;
+
+        @BeforeEach
+        void setUp() throws Exception {
+            probeQueueName = "test-maxMessageSize-" + UUID.randomUUID();
+            Sender sender = rabbitMQExtension.getSender();
+            sender.declareQueue(QueueSpecification.queue(probeQueueName)
+                    .durable(!DURABLE)
+                    .exclusive(!EXCLUSIVE)
+                    .autoDelete(!AUTO_DELETE)
+                    .arguments(NO_ARGUMENTS))
+                .block();
+            namingStrategies().stream()
+                .map(NamingStrategy::exchange)
+                .distinct()
+                .forEach(exchange -> sender.bind(BindingSpecification.binding()
+                        .exchange(exchange)
+                        .queue(probeQueueName)
+                        .routingKey(EMPTY_ROUTING_KEY))
+                    .block());
+
+            limitedEventBus = new RabbitMQAndRedisEventBus(namingStrategies(), sender, rabbitMQExtension.getReceiverProvider(),
+                eventSerializer, routingKeyConverter, memoryEventDeadLetters, new RecordingMetricFactory(),
+                rabbitMQExtension.getRabbitChannelPool(), EventBusId.random(),
+                new RabbitMQEventBus.Configurations(rabbitMQExtension.getRabbitMQ().getConfigurationBuilder()
+                    .eventBusMaxMessageSizeInBytes(MAX_MESSAGE_SIZE_IN_BYTES)
+                    .build(), EventBusTestFixture.RETRY_BACKOFF_CONFIGURATION),
+                redisEventBusClientFactory,
+                new RedisEventBusConfiguration(FAILURE_IGNORE_DEFAULT, Duration.ofSeconds(2)));
+            limitedEventBus.start();
+        }
+
+        @AfterEach
+        void tearDown() {
+            limitedEventBus.stop();
+            rabbitMQExtension.getSender().delete(QueueSpecification.queue(probeQueueName)).block();
+        }
+
+        @Test
+        void dispatchShouldPublishTheSplitPartsOfAnOversizedEvent() {
+            String username = Strings.repeat("a", 100) + Strings.repeat("b", 100);
+
+            limitedEventBus.dispatch(new SplittableTestEvent(Event.EventId.random(), Username.of(username)), NO_KEYS).block();
+
+            assertThat(dequeueEventsWithin(Duration.ofSeconds(5)))
+                .extracting(event -> event.getUsername().asString())
+                .containsExactly(Strings.repeat("a", 100), Strings.repeat("b", 100));
+        }
+
+        @Test
+        void dispatchOfSeveralEventsShouldSendThemOneByOneWhenTogetherOversized() {
+            Event first = new EventBusTestFixture.TestEvent(Event.EventId.random(), Username.of(Strings.repeat("a", 100)));
+            Event second = new EventBusTestFixture.TestEvent(Event.EventId.random(), Username.of(Strings.repeat("b", 100)));
+
+            limitedEventBus.dispatch(ImmutableList.of(
+                    new EventBus.EventWithRegistrationKey(first, NO_KEYS),
+                    new EventBus.EventWithRegistrationKey(second, NO_KEYS)))
+                .block();
+
+            assertThat(dequeueEventsWithin(Duration.ofSeconds(5))).containsExactly(first, second);
+        }
+
+        @Test
+        void dispatchShouldStillNotifyRemoteKeyListenersOfAnOversizedEventThatCanNotBeSplit() {
+            EventCollector remoteKeyListener = new EventCollector();
+            Mono.from(eventBus.register(remoteKeyListener, KEY_1)).block();
+            Event oversizedEvent = new EventBusTestFixture.TestEvent(Event.EventId.random(), Username.of(Strings.repeat("a", 200)));
+
+            assertThatThrownBy(() -> limitedEventBus.dispatch(oversizedEvent, ImmutableSet.of(KEY_1)).block())
+                .hasMessageContaining("event.bus.max.message.size");
+
+            await().atMost(TEN_SECONDS)
+                .untilAsserted(() -> assertThat(remoteKeyListener.getEvents()).containsExactly(oversizedEvent));
+        }
+
+        @Test
+        void dispatchOfSeveralEventsShouldPublishTheOthersWhenOneCanNotBeDispatched() {
+            Event oversizedEvent = new EventBusTestFixture.TestEvent(Event.EventId.random(), Username.of(Strings.repeat("a", 200)));
+            Event fitting = new EventBusTestFixture.TestEvent(Event.EventId.random(), Username.of("small"));
+
+            assertThatThrownBy(() -> limitedEventBus.dispatch(ImmutableList.of(
+                    new EventBus.EventWithRegistrationKey(oversizedEvent, NO_KEYS),
+                    new EventBus.EventWithRegistrationKey(fitting, NO_KEYS)))
+                .block())
+                .hasMessageContaining("event.bus.max.message.size");
+
+            assertThat(dequeueEventsWithin(Duration.ofSeconds(5))).containsExactly(fitting);
+            assertThat(dispatchingFailures()).containsExactly(oversizedEvent);
+        }
+
+        @Test
+        void dispatchShouldStoreAnOversizedEventThatCanNotBeSplitInDeadLetters() {
+            Event oversizedEvent = new EventBusTestFixture.TestEvent(Event.EventId.random(), Username.of(Strings.repeat("a", 200)));
+
+            assertThatThrownBy(() -> limitedEventBus.dispatch(oversizedEvent, NO_KEYS).block())
+                .hasMessageContaining("event.bus.max.message.size");
+
+            assertThat(dispatchingFailures()).containsExactly(oversizedEvent);
+        }
+
+        @Test
+        void reDeliverOfAnOversizedEventThatCanNotBeSplitShouldFailWithoutStoringItAgain() {
+            Event oversizedEvent = new EventBusTestFixture.TestEvent(Event.EventId.random(), Username.of(Strings.repeat("a", 200)));
+            assertThatThrownBy(() -> limitedEventBus.dispatch(oversizedEvent, NO_KEYS).block())
+                .hasMessageContaining("event.bus.max.message.size");
+
+            assertThatThrownBy(() -> limitedEventBus.reDeliver(dispatchingFailureGroup, oversizedEvent).block())
+                .hasMessageContaining("event.bus.max.message.size");
+
+            assertThat(dispatchingFailures()).containsExactly(oversizedEvent);
+        }
+
+        @Test
+        void reDeliverOfAnOversizedEventThatCanBeSplitShouldPublishItsParts() {
+            String username = Strings.repeat("a", 100) + Strings.repeat("b", 100);
+
+            limitedEventBus.reDeliver(dispatchingFailureGroup, new SplittableTestEvent(Event.EventId.random(), Username.of(username))).block();
+
+            assertThat(dequeueEventsWithin(Duration.ofSeconds(5)))
+                .extracting(event -> event.getUsername().asString())
+                .containsExactly(Strings.repeat("a", 100), Strings.repeat("b", 100));
+        }
+
+        @Test
+        void dispatchShouldPublishNoPartAndStoreTheWholeEventWhenAPartDoesNotFit() {
+            Event event = new PartlyOversizedTestEvent(Event.EventId.random(), Username.of(Strings.repeat("b", 200)));
+
+            assertThatThrownBy(() -> limitedEventBus.dispatch(event, NO_KEYS).block())
+                .hasMessageContaining("event.bus.max.message.size");
+
+            assertThat(dequeueEventsWithin(Duration.ofSeconds(3))).isEmpty();
+            assertThat(dispatchingFailures()).containsExactly(event);
+        }
+
+        @Test
+        void reDeliverShouldPublishNoPartWhenAPartDoesNotFit() {
+            Event event = new PartlyOversizedTestEvent(Event.EventId.random(), Username.of(Strings.repeat("b", 200)));
+
+            assertThatThrownBy(() -> limitedEventBus.reDeliver(dispatchingFailureGroup, event).block())
+                .hasMessageContaining("event.bus.max.message.size");
+
+            assertThat(dequeueEventsWithin(Duration.ofSeconds(3))).isEmpty();
+            assertThat(dispatchingFailures()).isEmpty();
+        }
+
+        private List<Event> dispatchingFailures() {
+            return memoryEventDeadLetters.failedIds(dispatchingFailureGroup)
+                .flatMap(insertionId -> memoryEventDeadLetters.failedEvent(dispatchingFailureGroup, insertionId))
+                .collectList()
+                .block();
+        }
+
+        private List<Event> dequeueEventsWithin(Duration timeout) {
+            try (Receiver receiver = rabbitMQExtension.getReceiverProvider().createReceiver()) {
+                return receiver.consumeAutoAck(probeQueueName)
+                    .take(timeout)
+                    .map(delivery -> eventSerializer.asEvent(new String(delivery.getBody(), StandardCharsets.UTF_8)).event())
+                    .collectList()
+                    .block();
+            }
         }
     }
 
@@ -1019,7 +1220,7 @@ abstract class RabbitMQAndRedisEventBusContractTest implements GroupContract.Sin
         }
 
         @Test
-        void reDeliverShouldAddEventInDeadLetterWhenGettingError() {
+        void reDeliverShouldFailWithoutStoringTheEventAgainWhenGettingError() {
             EventCollector eventCollector = eventCollector();
             eventBus().register(eventCollector, GROUP_A);
 
@@ -1028,12 +1229,11 @@ abstract class RabbitMQAndRedisEventBusContractTest implements GroupContract.Sin
             getSpeedProfile().longWaitCondition()
                 .until(() -> deadLetter().containEvents().block());
 
-            doQuietly(() -> eventBus().reDeliver(dispatchingFailureGroup, EVENT).block());
+            assertThatThrownBy(() -> eventBus().reDeliver(dispatchingFailureGroup, EVENT).block());
             rabbitMQExtension.getRabbitMQ().unpause();
 
-            getSpeedProfile().shortWaitCondition()
-                .untilAsserted(() -> assertThat(dispatchingFailureEvents())
-                    .containsExactly(EVENT, EVENT));
+            // The task redelivering the dead letter keeps the original one
+            assertThat(dispatchingFailureEvents()).containsExactly(EVENT);
         }
 
         @Test

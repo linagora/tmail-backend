@@ -34,7 +34,7 @@ import org.assertj.core.api.ThrowableAssert
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.{Arguments, MethodSource}
+import org.junit.jupiter.params.provider.{Arguments, MethodSource, ValueSource}
 
 object RecurrenceExpansionGuardTest {
   private def range(from: Int, to: Int): String = (from to to).mkString(",")
@@ -108,6 +108,13 @@ class RecurrenceExpansionGuardTest {
   def canExpandShouldNotBoundTheWalkByCountWhenPeriodsMayBeEmpty(rule: String): Unit =
     assertThat(RecurrenceExpansionGuard.canExpand(new Recur[Temporal](rule), Instant.parse("2000-01-01T00:00:00Z"),
       Instant.parse("2026-04-08T10:00:00Z"), Instant.parse("2026-04-08T10:00:00Z"))).isFalse
+
+  // ical4j overflows the int multiplier of such an interval and loops without end, COUNT or not
+  @ParameterizedTest
+  @ValueSource(strings = Array("FREQ=SECONDLY;INTERVAL=1073741824;COUNT=10", "FREQ=SECONDLY;INTERVAL=1073741824"))
+  def canExpandShouldRefuseAWalkOverflowingTheIntervalMultiplier(rule: String): Unit =
+    assertThat(RecurrenceExpansionGuard.canExpand(new Recur[Temporal](rule), Instant.parse("2000-01-01T00:00:00Z"),
+      Instant.parse("2050-01-01T00:00:00Z"), Instant.parse("2050-01-01T00:00:00Z"))).isFalse
 
   @ParameterizedTest
   @MethodSource(Array("realWorldRules"))

@@ -363,7 +363,7 @@ public class LDAPMailingList extends GenericMailet {
             }
 
             List<MailAddress> memberAddresses = list.getAttributes().stream()
-                .filter(attribute -> attribute.getName().equals("member"))
+                .filter(LDAPMailingList::isMemberAttribute)
                 .flatMap(attribute -> Stream.of(attribute.getValues()))
                 .map(Throwing.function(this::resolveUserMail))
                 .flatMap(Collection::stream)
@@ -440,20 +440,29 @@ public class LDAPMailingList extends GenericMailet {
         }
     }
 
+    // LDAP attribute names are case insensitive: some directories return "Member" or "Owner"
+    private static boolean isMemberAttribute(Attribute attribute) {
+        return attribute.getName().equalsIgnoreCase("member");
+    }
+
+    private static boolean isOwnerAttribute(Attribute attribute) {
+        return attribute.getName().equalsIgnoreCase("owner");
+    }
+
    SenderValidationPolicy memberSenderValidationPolicy() {
        return (sender, list) -> {
            if (sender.isNullSender()) {
                return false;
            }
            Supplier<Boolean> isMemberUidHeuristic = () -> list.getAttributes().stream()
-               .filter(attribute -> attribute.getName().equals("member"))
+               .filter(LDAPMailingList::isMemberAttribute)
                .flatMap(attribute -> Stream.of(attribute.getValues()))
                .filter(value -> value.startsWith("uid=" + sender.asString()))
                .map(Throwing.function(this::resolveUserMail))
                .flatMap(Collection::stream)
                .anyMatch(sender.asOptional().get()::equals);
            Supplier<Boolean> isMember = () -> list.getAttributes().stream()
-               .filter(attribute -> attribute.getName().equals("member"))
+               .filter(LDAPMailingList::isMemberAttribute)
                .flatMap(attribute -> Stream.of(attribute.getValues()))
                .map(Throwing.function(this::resolveUserMail))
                .flatMap(Collection::stream)
@@ -469,14 +478,14 @@ public class LDAPMailingList extends GenericMailet {
                return false;
            }
            Supplier<Boolean> isOwnerUidHeuristic = () -> list.getAttributes().stream()
-               .filter(attribute -> attribute.getName().equals("owner"))
+               .filter(LDAPMailingList::isOwnerAttribute)
                .flatMap(attribute -> Stream.of(attribute.getValues()))
                .filter(value -> value.startsWith("uid=" + sender.asString()))
                .map(Throwing.function(this::resolveUserMail))
                .flatMap(Collection::stream)
                .anyMatch(sender.asOptional().get()::equals);
            Supplier<Boolean> isOwner = () -> list.getAttributes().stream()
-               .filter(attribute -> attribute.getName().equals("owner"))
+               .filter(LDAPMailingList::isOwnerAttribute)
                .flatMap(attribute -> Stream.of(attribute.getValues()))
                .map(Throwing.function(this::resolveUserMail))
                .flatMap(Collection::stream)

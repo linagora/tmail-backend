@@ -26,7 +26,6 @@ import java.util.stream
 import java.util.stream.Stream
 
 import com.linagora.tmail.james.jmap.publicAsset.PublicAssetRoutes.{BUFFER_SIZE, LOGGER, ONE_YEAR_AS_SECONDS}
-import com.linagora.tmail.james.jmap.routes.UnauthenticatedBlobAccessDownloadRoutes
 import io.netty.buffer.Unpooled
 import io.netty.handler.codec.http.HttpHeaderNames.{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE}
 import io.netty.handler.codec.http.HttpResponseStatus._
@@ -37,6 +36,7 @@ import org.apache.james.jmap.HttpConstants.JSON_CONTENT_TYPE
 import org.apache.james.jmap.api.model.Size.Size
 import org.apache.james.jmap.core.ProblemDetails
 import org.apache.james.jmap.json.ResponseSerializer
+import org.apache.james.jmap.routes.DownloadRoutes
 import org.apache.james.jmap.{Endpoint, JMAPRoute, JMAPRoutes}
 import org.apache.james.mailbox.model._
 import org.apache.james.util.ReactorUtils
@@ -138,7 +138,7 @@ class PublicAssetRoutes @Inject()(val publicAssetRepository: PublicAssetReposito
     resp => {
       val secured = resp.header("X-Content-Type-Options", "nosniff")
         .header("Content-Security-Policy", "sandbox")
-      if (UnauthenticatedBlobAccessDownloadRoutes.isActiveContent(contentType)) {
+      if (DownloadRoutes.isActiveContent(contentType)) {
         secured.header("Content-Disposition", "attachment")
       } else {
         secured

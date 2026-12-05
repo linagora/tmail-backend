@@ -47,6 +47,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.github.fge.lambdas.Throwing;
 import com.google.common.collect.ImmutableList;
@@ -571,5 +572,44 @@ class IMAPTeamMailboxMigrationIntegrationTest {
             .contains("OK SETACL completed");
         assertThat(imapClient.sendCommand("GETACL \"INBOX\""))
             .contains("\"" + OTHER.asString() + "\" \"lr\"");
+    }
+
+    // James refuses ACL changes from delegated sessions: administrators keep them, migrations rely on it
+    @ParameterizedTest
+    @ValueSource(strings = {"admin", "imapadmin"})
+    void administratorShouldBeAllowedToDeleteAclOnTeamMailboxHeIsNotMemberOf(String administrator) throws Exception {
+        TestIMAPClient imapClient = testIMAPClient.connect(IMAP_HOST, imapPort)
+            .login(scopedLogin(Username.fromLocalPartWithDomain(administrator, DOMAIN)), ADMIN_PASSWORD);
+        imapClient.sendCommand("SETACL \"INBOX\" \"" + OTHER.asString() + "\" lr");
+
+        assertThat(imapClient.sendCommand("DELETEACL \"INBOX\" \"" + OTHER.asString() + "\""))
+            .contains("OK DELETEACL completed");
+        assertThat(imapClient.sendCommand("GETACL \"INBOX\""))
+            .doesNotContain(OTHER.asString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"admin", "imapadmin"})
+    void administratorImpersonatingAUserShouldBeAllowedToSetAcl(String administrator) throws Exception {
+        TestIMAPClient imapClient = testIMAPClient.connect(IMAP_HOST, imapPort)
+            .login(delegatedLogin(Username.fromLocalPartWithDomain(administrator, DOMAIN), MINISTER.getLocalPart()), ADMIN_PASSWORD);
+
+        assertThat(imapClient.sendCommand("SETACL \"INBOX\" \"" + OTHER.asString() + "\" lr"))
+            .contains("OK SETACL completed");
+        assertThat(imapClient.sendCommand("GETACL \"INBOX\""))
+            .contains("\"" + OTHER.asString() + "\" \"lr\"");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"admin", "imapadmin"})
+    void administratorImpersonatingAUserShouldBeAllowedToDeleteAcl(String administrator) throws Exception {
+        TestIMAPClient imapClient = testIMAPClient.connect(IMAP_HOST, imapPort)
+            .login(delegatedLogin(Username.fromLocalPartWithDomain(administrator, DOMAIN), MINISTER.getLocalPart()), ADMIN_PASSWORD);
+        imapClient.sendCommand("SETACL \"INBOX\" \"" + OTHER.asString() + "\" lr");
+
+        assertThat(imapClient.sendCommand("DELETEACL \"INBOX\" \"" + OTHER.asString() + "\""))
+            .contains("OK DELETEACL completed");
+        assertThat(imapClient.sendCommand("GETACL \"INBOX\""))
+            .doesNotContain(OTHER.asString());
     }
 }

@@ -28,4 +28,15 @@ public interface TmailGroupEventDispatcher {
     Mono<Void> dispatch(byte[] serializedEvent, Event event);
 
     Mono<Void> dispatch(byte[] serializedEvent, List<Event> events);
+
+    /**
+     * Dispatches again an event of the dispatching failure dead letters: when it still can not be dispatched, it fails
+     * without being stored again, the original dead letter being kept.
+     */
+    Mono<Void> reDispatch(byte[] serializedEvent, Event event);
+
+    /**
+     * Stores an event that can not be dispatched to the remote groups into the dispatching failure dead letters.
+     */
+    Mono<Void> storeUndispatchable(Event event, Throwable error);
 }
