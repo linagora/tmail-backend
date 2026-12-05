@@ -45,6 +45,8 @@ import org.apache.mailet.base.test.FakeMail;
 import org.apache.mailet.base.test.FakeMailetConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.linagora.tmail.team.TeamMailbox;
 import com.linagora.tmail.team.TeamMailboxCallbackNoop;
@@ -181,6 +183,24 @@ class TMailSubAdressingTest {
             .name("name")
             .recipient("bob+bad%@linagora.com")
             .sender(SENDER).build();
+        testee.service(mail);
+
+        assertThat(mail.attributes()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Templates", "templates", "abc.Templates"})
+    void shouldNotAddStorageDirectiveForATeamMailboxTemplatesFolder(String templatesFolder) throws Exception {
+        MailboxPath templatesPath = TEAM_MAILBOX.mailboxPath(templatesFolder);
+        MailboxId templatesId = mailboxManager.mailboxExists(templatesPath, ownerSession).block()
+            ? mailboxManager.getMailbox(templatesPath, ownerSession).getId()
+            : mailboxManager.createMailbox(templatesPath, ownerSession).get();
+        mailboxManager.applyRightsCommand(templatesId, MailboxACL.command()
+            .key(MailboxACL.ANYONE_KEY)
+            .rights(MailboxACL.Right.Post)
+            .asAddition(), ownerSession);
+
+        Mail mail = mailBuilder(templatesFolder).sender(SENDER).build();
         testee.service(mail);
 
         assertThat(mail.attributes()).isEmpty();
