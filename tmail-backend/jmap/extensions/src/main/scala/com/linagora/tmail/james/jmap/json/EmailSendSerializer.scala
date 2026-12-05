@@ -21,7 +21,7 @@ package com.linagora.tmail.james.jmap.json
 import com.linagora.tmail.james.jmap.json.ValueCodecs.{valueFormat, valueReads, valueWrites}
 import com.linagora.tmail.james.jmap.model.{EmailSendCreationId, EmailSendCreationRequestRaw, EmailSendCreationResponse, EmailSendId, EmailSendRequest, EmailSendResponse, EmailSubmissionCreationRequest}
 import org.apache.james.jmap.core.{Id, SetError, UuidState}
-import org.apache.james.jmap.json.mapWrites
+import org.apache.james.jmap.json.{accumulatingMapReads, mapWrites}
 import org.apache.james.jmap.mail.{BlobId, EmailSubmissionAddress, EmailSubmissionId, Envelope, ParameterName, ParameterValue, ThreadId}
 import org.apache.james.mailbox.model.MessageId
 import play.api.libs.functional.syntax.toFunctionalBuilderOps
@@ -37,7 +37,7 @@ object EmailSendSerializer {
   }
 
   private implicit val parametersReads: Reads[Map[ParameterName, Option[ParameterValue]]] =
-    Reads.mapReads[ParameterName, Option[ParameterValue]](k => JsSuccess(ParameterName(k)))(parameterValueOptionReads)
+    accumulatingMapReads[ParameterName, Option[ParameterValue]](k => JsSuccess(ParameterName(k)))(parameterValueOptionReads)
 
   private implicit val emailSubmissionAddressReads: Reads[EmailSubmissionAddress] = Json.reads[EmailSubmissionAddress]
   private implicit val envelopeReads: Reads[Envelope] = Json.reads[Envelope]
@@ -51,7 +51,7 @@ object EmailSendSerializer {
   private implicit val creationIdFormat: Format[EmailSendCreationId] = valueFormat[EmailSendCreationId]
 
   private implicit val mapEmailSendCreationIdAndObjectReads: Reads[Map[EmailSendCreationId, JsObject]] =
-    Reads.mapReads[EmailSendCreationId, JsObject] {
+    accumulatingMapReads[EmailSendCreationId, JsObject] {
       s => Id.validate(s).fold(e => JsError(e.getMessage), partId => JsSuccess(EmailSendCreationId(partId)))
     }
 

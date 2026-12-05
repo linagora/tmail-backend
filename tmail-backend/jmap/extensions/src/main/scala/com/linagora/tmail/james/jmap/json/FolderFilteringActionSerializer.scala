@@ -23,7 +23,7 @@ import com.linagora.tmail.james.jmap.model._
 import eu.timepit.refined.refineV
 import org.apache.james.jmap.core.Id.IdConstraint
 import org.apache.james.jmap.core.{Properties, SetError}
-import org.apache.james.jmap.json.mapWrites
+import org.apache.james.jmap.json.{accumulatingMapReads, mapWrites}
 import org.apache.james.jmap.mail.UnparsedMailboxId
 import org.apache.james.task.TaskId
 import org.apache.james.task.TaskManager.Status
@@ -37,7 +37,7 @@ object FolderFilteringActionSerializer {
 
   private implicit val creationIdReads: Reads[FolderFilteringActionCreationId] = valueReads[FolderFilteringActionCreationId]
   private implicit val mapCreationRequestReads: Reads[Map[FolderFilteringActionCreationId, JsObject]] =
-    Reads.mapReads[FolderFilteringActionCreationId, JsObject](s => creationIdReads.reads(JsString(s)))
+    accumulatingMapReads[FolderFilteringActionCreationId, JsObject](s => creationIdReads.reads(JsString(s)))
   private implicit val unparsedMailboxIdReads: Reads[UnparsedMailboxId] = valueReads[UnparsedMailboxId]
   private implicit val folderFilteringActionCreationRequestReads: Reads[FolderFilteringActionCreationRequest] = Json.reads[FolderFilteringActionCreationRequest]
   private implicit val folderFilteringActionUpdatePatchObjectReads: Reads[FolderFilteringActionUpdatePatchObject] = {
@@ -45,7 +45,7 @@ object FolderFilteringActionSerializer {
     case _ => JsError("FolderFilteringActionUpdatePatchObject needs to be represented by a JsObject")
   }
   private implicit val mapUpdateRequestReads: Reads[Map[UnparsedFolderFilteringActionId, FolderFilteringActionUpdatePatchObject]] =
-    Reads.mapReads[UnparsedFolderFilteringActionId, FolderFilteringActionUpdatePatchObject](
+    accumulatingMapReads[UnparsedFolderFilteringActionId, FolderFilteringActionUpdatePatchObject](
       string => refineV[IdConstraint](string)
         .fold(e => JsError(s"FolderFilteringAction Id needs to match id constraints: $e"),
           id => JsSuccess(UnparsedFolderFilteringActionId(id)))) {
