@@ -22,7 +22,7 @@ import com.linagora.tmail.encrypted.{KeyId, PublicKey}
 import com.linagora.tmail.james.jmap.json.ValueCodecs.{valueFormat, valueReads, valueWrites}
 import com.linagora.tmail.james.jmap.model.{Key, KeystoreCreationId, KeystoreCreationRequest, KeystoreCreationResponse, KeystoreGetRequest, KeystoreGetResponse, KeystoreSetRequest, KeystoreSetResponse}
 import org.apache.james.jmap.core.{SetError, UuidState}
-import org.apache.james.jmap.json.mapWrites
+import org.apache.james.jmap.json.{accumulatingMapReads, mapWrites}
 import play.api.libs.json.{Format, JsObject, JsResult, JsString, JsValue, Json, Reads, Writes}
 
 class KeystoreSerializer {
@@ -33,7 +33,7 @@ class KeystoreSerializer {
   implicit val keystoreCreationRequest: Reads[KeystoreCreationRequest] = Json.reads[KeystoreCreationRequest]
 
   private implicit val mapCreationRequestByKeystoreCreationId: Reads[Map[KeystoreCreationId, JsObject]] =
-    Reads.mapReads[KeystoreCreationId, JsObject] {string => valueReads[KeystoreCreationId].reads(JsString(string))}
+    accumulatingMapReads[KeystoreCreationId, JsObject] {string => valueReads[KeystoreCreationId].reads(JsString(string))}
 
   implicit val keystoreCreationResponseWrites: Writes[KeystoreCreationResponse] = Json.writes[KeystoreCreationResponse]
 
