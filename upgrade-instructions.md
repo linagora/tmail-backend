@@ -16,6 +16,15 @@ You can also find more detailed instructions for releases under the respective s
 
 Note: this section is in progress. It will be updated during all the development process until the release.
 
+### IMAP: only administrators may change rights from a delegated session
+
+Concerned product: all
+
+A delegated IMAP session (`user+other` SASL authorization) can no longer run `SETACL` or `DELETEACL`, except when the
+logged in user is an administrator, of the users repository (`usersrepository.xml`) or of the IMAP server
+(`auth.adminUsers` of `imapserver.xml`), eg for migrations. This exception requires the IMAP server to declare
+`<imapPackages>com.linagora.tmail.imap.TMailImapPackage</imapPackages>` in `imapserver.xml`.
+
 ### Per domain DKIM signing
 
 Concerned product: Distributed TMail, Postgres TMail
