@@ -150,6 +150,9 @@ class EncryptedMailboxManager @Inject()(mailboxManager: MailboxManager,
   override def applyRightsCommand(mailboxId: MailboxId, mailboxACLCommand: MailboxACL.ACLCommand, session: MailboxSession): Unit =
     mailboxManager.applyRightsCommand(mailboxId, mailboxACLCommand, session)
 
+  override def restoreRights(mailboxId: MailboxId, mailboxACLCommand: MailboxACL.ACLCommand, session: MailboxSession): Unit =
+    mailboxManager.restoreRights(mailboxId, mailboxACLCommand, session)
+
   override def setRights(mailboxPath: MailboxPath, mailboxACL: MailboxACL, session: MailboxSession): Unit = mailboxManager.setRights(mailboxPath, mailboxACL, session)
 
   override def setRights(mailboxId: MailboxId, mailboxACL: MailboxACL, session: MailboxSession): Unit = mailboxManager.setRights(mailboxId, mailboxACL, session)

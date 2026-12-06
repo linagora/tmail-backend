@@ -18,10 +18,15 @@
 
 package com.linagora.tmail.disconnector;
 
+import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 import org.apache.james.core.Username;
 import org.apache.james.events.Event;
+
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 
 public record DisconnectionRequested(EventId eventId, Set<Username> usernames) implements Event {
     public static DisconnectionRequested of(Set<Username> usernames) {
@@ -47,5 +52,18 @@ public record DisconnectionRequested(EventId eventId, Set<Username> usernames) i
     @Override
     public EventId getEventId() {
         return eventId;
+    }
+
+    // An empty set targets all users: only a set of at least two users is split, into two non empty halves
+    @Override
+    public Optional<List<Event>> splitInHalf() {
+        if (usernames.size() < 2) {
+            return Optional.empty();
+        }
+        List<Username> users = ImmutableList.copyOf(usernames);
+        int half = users.size() / 2;
+        return Optional.of(ImmutableList.of(
+            of(ImmutableSet.copyOf(users.subList(0, half))),
+            of(ImmutableSet.copyOf(users.subList(half, users.size())))));
     }
 }

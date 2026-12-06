@@ -98,7 +98,7 @@ public final class AmqpUri {
      * trust manager that accepts any certificate and no hostname verification.
      */
     public static boolean isAmqps(URI uri) {
-        return "amqps".equalsIgnoreCase(uri.getScheme());
+        return RabbitMQConfiguration.isAmqps(uri);
     }
 
     /**

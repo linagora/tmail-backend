@@ -28,9 +28,7 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoField;
 import java.time.temporal.Temporal;
 import java.time.zone.ZoneRules;
-import java.util.Collections;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -84,7 +82,6 @@ public class ICal4JTimeZoneRegistry implements TimeZoneRegistry {
 
     private final TimeZoneRegistryImpl delegate = new TimeZoneRegistryImpl();
     private final Set<String> customTimezoneIds = new HashSet<>();
-    private final Set<Observance> checkedObservances = Collections.newSetFromMap(new IdentityHashMap<>());
     private final AtomicInteger remainingCustomTimezones;
     private long remainingExpandedCandidates = MAX_EXPANDED_CANDIDATES_PER_CALENDAR;
 
@@ -187,16 +184,13 @@ public class ICal4JTimeZoneRegistry implements TimeZoneRegistry {
         return List.of();
     }
 
-    // An observance expanded when its timezone is built, then when it is registered, is counted once
+    // Charged on each walk: building the timezone, then registering it (ZoneRulesBuilder), expand the rules again
     private void assertRecurrenceCostIsBounded(VTimeZone timezone, List<Observance> observances) {
         String tzId = timezone.<TzId>getProperty(Property.TZID).map(TzId::getValue).orElse("without TZID");
         for (Observance observance : observances) {
-            if (!checkedObservances.contains(observance)) {
-                List<RRule<OffsetDateTime>> rrules = observance.getProperties(Property.RRULE);
-                for (RRule<OffsetDateTime> rrule : rrules) {
-                    assertRecurrenceCostIsBounded(tzId, rrule.getRecur(), initialOnset(observance));
-                }
-                checkedObservances.add(observance);
+            List<RRule<OffsetDateTime>> rrules = observance.getProperties(Property.RRULE);
+            for (RRule<OffsetDateTime> rrule : rrules) {
+                assertRecurrenceCostIsBounded(tzId, rrule.getRecur(), initialOnset(observance));
             }
         }
     }
@@ -207,11 +201,25 @@ public class ICal4JTimeZoneRegistry implements TimeZoneRegistry {
             throw new IllegalArgumentException("Too many BY* combinations in a recurrence rule of timezone " + tzId);
         }
         Instant now = Instant.now();
-        Instant end = (seed.isAfter(now) ? seed : now).atOffset(ZoneOffset.UTC).plusYears(HORIZON_IN_YEARS).toInstant();
+        Instant horizon = (seed.isAfter(now) ? seed : now).atOffset(ZoneOffset.UTC).plusYears(HORIZON_IN_YEARS).toInstant();
+        Instant end = walkEnd(recur, seed, horizon);
+        if (RecurrenceExpansionGuard.walkOverflows(recur, seed, end)) {
+            throw new IllegalArgumentException("Too long recurrence walk in timezone " + tzId);
+        }
         remainingExpandedCandidates -= Math.min(RecurrenceExpansionGuard.expansionCost(recur, seed, end), remainingExpandedCandidates + 1);
         if (remainingExpandedCandidates < 0) {
             throw new IllegalArgumentException("Too costly recurrence rules in timezone " + tzId);
         }
+    }
+
+    // ical4j stops walking at UNTIL. Read as any Temporal: ical4j keeps the type of the parsed value (eg a
+    // LocalDateTime), whatever the type parameter
+    private static Instant walkEnd(Recur<?> recur, Instant seed, Instant horizon) {
+        return Optional.<Temporal>ofNullable(recur.getUntil())
+            .map(ICal4JTimeZoneRegistry::asUtcOnset)
+            .filter(until -> until.isBefore(horizon))
+            .map(until -> until.isAfter(seed) ? until : seed)
+            .orElse(horizon);
     }
 
     // Mirrors Observance#getLatestOnset, including its default when DTSTART is missing
@@ -237,7 +245,6 @@ public class ICal4JTimeZoneRegistry implements TimeZoneRegistry {
     public void clear() {
         delegate.clear();
         customTimezoneIds.clear();
-        checkedObservances.clear();
     }
 
     @Override

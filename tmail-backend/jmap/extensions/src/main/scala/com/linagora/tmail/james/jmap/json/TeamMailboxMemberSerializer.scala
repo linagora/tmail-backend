@@ -21,7 +21,7 @@ package com.linagora.tmail.james.jmap.json
 import com.linagora.tmail.james.jmap.json.ValueCodecs.{valueFormat, valueReads, valueWrites}
 import com.linagora.tmail.james.jmap.model.{TeamMailboxMemberDTO, TeamMailboxMemberGetRequest, TeamMailboxMemberGetResponse, TeamMailboxMemberName, TeamMailboxMemberRoleDTO, TeamMailboxMemberSetRequest, TeamMailboxMemberSetResponse, TeamMailboxNameDTO}
 import org.apache.james.jmap.core.SetError
-import org.apache.james.jmap.json.mapWrites
+import org.apache.james.jmap.json.{accumulatingMapReads, mapWrites}
 import play.api.libs.json.{JsNull, JsResult, JsString, JsValue, Json, Reads, Writes}
 
 object TeamMailboxMemberSerializer {
@@ -37,10 +37,10 @@ object TeamMailboxMemberSerializer {
   private implicit val teamMailboxMemberRoleOptionReads: Reads[Option[TeamMailboxMemberRoleDTO]] = Reads.optionWithNull[TeamMailboxMemberRoleDTO]
   private implicit val teamMailboxMemberNameReads: Reads[TeamMailboxMemberName] = valueReads[TeamMailboxMemberName]
   private implicit val mapTeamMailboxMemberNameReads: Reads[Map[TeamMailboxMemberName, Option[TeamMailboxMemberRoleDTO]]] =
-    Reads.mapReads[TeamMailboxMemberName, Option[TeamMailboxMemberRoleDTO]] { string => teamMailboxMemberNameReads.reads(JsString(string)) }
+    accumulatingMapReads[TeamMailboxMemberName, Option[TeamMailboxMemberRoleDTO]] { string => teamMailboxMemberNameReads.reads(JsString(string)) }
   private implicit val teamMailboxNameReads: Reads[TeamMailboxNameDTO] = valueReads[TeamMailboxNameDTO]
   private implicit val mapTeamMailboxNameToMapReads: Reads[Map[TeamMailboxNameDTO, Map[TeamMailboxMemberName, Option[TeamMailboxMemberRoleDTO]]]] =
-    Reads.mapReads[TeamMailboxNameDTO, Map[TeamMailboxMemberName, Option[TeamMailboxMemberRoleDTO]]] { string => teamMailboxNameReads.reads(JsString(string)) }
+    accumulatingMapReads[TeamMailboxNameDTO, Map[TeamMailboxMemberName, Option[TeamMailboxMemberRoleDTO]]] { string => teamMailboxNameReads.reads(JsString(string)) }
   private implicit val teamMailboxMemberSetReads: Reads[TeamMailboxMemberSetRequest] = Json.reads[TeamMailboxMemberSetRequest]
 
   private implicit val teamMailboxNameWrites: Writes[TeamMailboxNameDTO] = valueWrites[TeamMailboxNameDTO]
