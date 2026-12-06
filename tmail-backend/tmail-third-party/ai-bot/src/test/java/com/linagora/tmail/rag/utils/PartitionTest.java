@@ -120,4 +120,14 @@ class PartitionTest {
         assertThat(factory.candidatesForUsername(BOB).collectList().block())
             .containsExactly(new Partition("bob.twake.example.com"));
     }
+
+    @Test
+    void candidatesForUsernameShouldOmitAFallbackTheUsernameCannotForm() {
+        Partition.Factory factory = Partition.Factory.fromWorkspacePattern("{workspace}", ADDRESS_PATTERN,
+            any -> Mono.justOrEmpty(Workspace.fromAttributeValue("https://workplace.example/")));
+        Username username = Username.fromLocalPartWithDomain("bob%tag", Domain.of("example.com"));
+
+        assertThat(factory.candidatesForUsername(username).collectList().block())
+            .containsExactly(new Partition("workplace.example"));
+    }
 }

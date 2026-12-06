@@ -95,11 +95,17 @@ public record Partition(String partitionName) {
 
         /**
          * Every partition that may hold documents of {@code username}: the current one, and the fallback one in which
-         * documents were indexed before the user got a workspace.
+         * documents were indexed before the user got a workspace. A fallback the username cannot form is omitted: nothing
+         * could have been indexed there.
          */
         public Flux<Partition> candidatesForUsername(Username username) {
-            return Flux.concat(forUsername(username), fallbackPartition(username))
+            return Flux.concat(forUsername(username), validFallbackPartition(username))
                 .distinct();
+        }
+
+        private Mono<Partition> validFallbackPartition(Username username) {
+            return fallbackPartition(username)
+                .onErrorResume(IllegalArgumentException.class, invalidPartition -> Mono.empty());
         }
 
         private Mono<Partition> fallbackPartition(Username username) {

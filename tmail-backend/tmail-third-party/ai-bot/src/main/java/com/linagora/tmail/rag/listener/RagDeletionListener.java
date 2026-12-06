@@ -85,9 +85,10 @@ public class RagDeletionListener implements EventListener.ReactiveGroupEventList
     public Publisher<Void> reactiveEvent(Event event) {
         if (event instanceof MailboxEvents.MessageContentDeletionEvent contentDeletionEvent) {
             return aiRagSettingEnabled(contentDeletionEvent.getUsername())
-                .flatMap(any -> partitionFactory.forUsername(contentDeletionEvent.getUsername()))
+                .flatMapMany(any -> partitionFactory.candidatesForUsername(contentDeletionEvent.getUsername()))
                 .filterWhen(partition -> isUnreferencedInPartition(contentDeletionEvent, partition))
-                .flatMap(any -> deleteRagDocument(contentDeletionEvent));
+                .flatMap(partition -> deleteRagDocument(contentDeletionEvent, partition))
+                .then();
         }
 
         return Mono.empty();
@@ -108,8 +109,8 @@ public class RagDeletionListener implements EventListener.ReactiveGroupEventList
         if (owner.equals(deletingUser)) {
             return Mono.just(true);
         }
-        return partitionFactory.forUsername(owner)
-            .map(deletingUserPartition::equals);
+        return partitionFactory.candidatesForUsername(owner)
+            .any(deletingUserPartition::equals);
     }
 
     private Mono<Username> retrieveMailboxUser(MailboxId mailboxId) {
@@ -123,12 +124,6 @@ public class RagDeletionListener implements EventListener.ReactiveGroupEventList
             .map(JmapSettings::aiRagEnable)
             .defaultIfEmpty(JmapSettings.AI_RAG_DISABLE_DEFAULT_VALUE())
             .filter(Boolean::booleanValue);
-    }
-
-    private Mono<Void> deleteRagDocument(MailboxEvents.MessageContentDeletionEvent contentDeletionEvent) {
-        return partitionFactory.candidatesForUsername(contentDeletionEvent.getUsername())
-            .flatMap(partition -> deleteRagDocument(contentDeletionEvent, partition))
-            .then();
     }
 
     private Mono<Void> deleteRagDocument(MailboxEvents.MessageContentDeletionEvent contentDeletionEvent, Partition partition) {
