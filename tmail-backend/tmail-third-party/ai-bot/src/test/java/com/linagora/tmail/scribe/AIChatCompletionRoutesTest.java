@@ -18,10 +18,14 @@
 
 package com.linagora.tmail.scribe;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static io.restassured.RestAssured.given;
 import static io.restassured.RestAssured.requestSpecification;
 import static jakarta.servlet.http.HttpServletResponse.SC_UNAUTHORIZED;
 import static net.javacrumbs.jsonunit.assertj.JsonAssertions.assertThatJson;
+import static org.apache.http.HttpStatus.SC_BAD_REQUEST;
 import static org.apache.http.HttpStatus.SC_INTERNAL_SERVER_ERROR;
 import static org.apache.http.HttpStatus.SC_OK;
 import static org.apache.james.data.UsersRepositoryModuleChooser.Implementation.DEFAULT;
@@ -29,7 +33,11 @@ import static org.apache.james.jmap.JMAPTestingConstants.ALICE;
 import static org.apache.james.jmap.JMAPTestingConstants.ALICE_PASSWORD;
 import static org.apache.james.jmap.rfc8621.contract.Fixture.authScheme;
 import static org.apache.james.jmap.rfc8621.contract.Fixture.baseRequestSpecBuilder;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.equalTo;
+
+import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 import org.apache.james.GuiceJamesServer;
 import org.apache.james.JamesServerBuilder;
@@ -41,6 +49,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
+import com.github.tomakehurst.wiremock.client.WireMock;
+import com.github.tomakehurst.wiremock.verification.LoggedRequest;
 import com.google.inject.util.Modules;
 import com.linagora.tmail.extension.WireMockAiServerExtension;
 import com.linagora.tmail.james.app.MemoryConfiguration;
@@ -151,6 +161,83 @@ class AIChatCompletionRoutesTest {
     }
 
     @Test
+    void jmapAiChatCompletionsRouteShouldNameTheAuthenticatedUserAndTheScribeServiceInTheRelayedRequest() {
+        wireMockRagServerExtension.setChatCompletionResponse(200, "{}");
+
+        given()
+            .body("""
+                {
+                  "messages": [{"role": "user", "content": "Translate this text:"}],
+                  "user": "email:mallory@domain.tld",
+                  "metadata": {
+                    "action": "translate",
+                    "service_detail": "mail.classifier",
+                    "initiator": "system"
+                  }
+                }""")
+        .when()
+            .post()
+        .then()
+            .statusCode(SC_OK);
+
+        wireMockRagServerExtension.verify(1, postRequestedFor(urlEqualTo("/v1/chat/completions"))
+            .withHeader("x-litellm-customer-id", WireMock.equalTo("email:paying@domain.tld"))
+            .withRequestBody(equalToJson("""
+                {
+                  "messages": [{"role": "user", "content": "Translate this text:"}],
+                  "metadata": {
+                    "action": "translate",
+                    "service_detail": "mail.scribe",
+                    "initiator": "user"
+                  }
+                }""")));
+    }
+
+    @Test
+    void jmapAiChatCompletionsRouteShouldNotRelayTheUserHeaderTheClientSent() {
+        wireMockRagServerExtension.setChatCompletionResponse(200, "{}");
+
+        given()
+            .header("x-litellm-customer-id", "email:mallory@" + DOMAIN)
+            .body("""
+                {"messages": [{"role": "user", "content": "Translate this text:"}]}""")
+        .when()
+            .post()
+        .then()
+            .statusCode(SC_OK);
+
+        List<LoggedRequest> relayedRequests = wireMockRagServerExtension.findAll(postRequestedFor(urlEqualTo("/v1/chat/completions")));
+        assertThat(relayedRequests).hasSize(1);
+        assertThat(relayedRequests.get(0).getHeaders().getHeader("x-litellm-customer-id").values())
+            .containsExactly("email:" + PAYING_USER.asString());
+    }
+
+    private void assertThatTheBodyIsRejectedAndNotRelayed(byte[] body) {
+        wireMockRagServerExtension.setChatCompletionResponse(200, "{}");
+
+        given()
+            .body(body)
+        .when()
+            .post()
+        .then()
+            .statusCode(SC_BAD_REQUEST)
+            .contentType("application/json");
+
+        wireMockRagServerExtension.verify(0, postRequestedFor(urlEqualTo("/v1/chat/completions")));
+    }
+
+    @Test
+    void jmapAiChatCompletionsRouteShouldRejectABodyThatIsNotAJsonObject() {
+        assertThatTheBodyIsRejectedAndNotRelayed("{bad_payload}".getBytes(StandardCharsets.UTF_8));
+        assertThatTheBodyIsRejectedAndNotRelayed("[1, 2]".getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void jmapAiChatCompletionsRouteShouldRejectAnEmptyBody() {
+        assertThatTheBodyIsRejectedAndNotRelayed(new byte[0]);
+    }
+
+    @Test
     void jmapAiChatCompletionsRouteShouldReturnExactErrorResponses() {
         String resultBody = """
             {
@@ -158,7 +245,8 @@ class AIChatCompletionRoutesTest {
             }
             """;
 
-        String incomingPayload = "{bad_payload}";
+        String incomingPayload = """
+            {"messages": [{"role": "user", "content": "Translate this text:"}]}""";
 
         wireMockRagServerExtension.setChatCompletionResponse(500, resultBody);
 

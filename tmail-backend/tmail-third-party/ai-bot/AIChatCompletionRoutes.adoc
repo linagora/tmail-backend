@@ -2,8 +2,18 @@
 
 This extension allows to call the RAG (that calls the LLM) to do some chat completion (for the Scribe UI).
 
-The route is only a simple proxy. Tmail-backend does not treat anything, it just forwards the initial request to
-the RAG and then forwards the response back to the client.
+The route is a proxy. Tmail-backend forwards the request of the client to the RAG and then forwards the response back
+to the client. It only adds who the request is for and which feature makes it:
+
+- the authenticated user, as `email:<address>` in the header `x-litellm-customer-id`. The field `user` that the client
+  sent in the body is always removed, and it is not written again when the header can carry the address (visible ASCII
+  characters only): the body then has no `user`, and a gateway must read the user from the header. For any other
+  address, the header is not sent and the field `user` of the body holds `email:<address>`;
+- the keys `service_detail` and `initiator` of the `metadata` of the body. They replace the ones the client sent. The
+  other keys of `metadata` are forwarded as they are.
+
+A body that is not a JSON object, an empty body included, is answered with a `400` and is not forwarded. The numbers of
+the body are forwarded with the value the client gave them.
 
 == Additions to the capability object
 
