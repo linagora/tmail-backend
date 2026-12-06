@@ -14,6 +14,30 @@ You can also find more detailed instructions for releases under the respective s
 
 ## Unreleased
 
+### AI features: every model call names its user
+
+Concerned product: TMail with the AI module and an `ai.properties` file (AI bot, AI labelling, `AiBot/Suggest`, Scribe)
+
+Every call to the LLM API now carries the address of the user it is for, as `email:<address>` in the header
+`x-litellm-customer-id`, and the feature that makes the call (`service_detail`) and who started it (`initiator`) in the
+`metadata` of the body. A gateway in front of the models can then count the usage of each user. The address of the user is
+sent to the API configured in `ai.properties`: do not point Mail to an API you do not trust with it. See the
+[AI bot documentation](tmail-backend/tmail-third-party/ai-bot/README.md).
+
+The Scribe relay (`POST /ai/v1/chat/completions`) replaces the `service_detail` and `initiator` of the `metadata` that
+its client sent. It removes the `user` of the body that its client sent, and writes one only for an address that a header
+cannot carry: otherwise the user is in the header alone, and the relayed body has no `user`. It answers `400` to a body
+that is not a JSON object (an empty body included) instead of relaying it.
+
+The AI bot (`AIBotMailet`) names the sender of the mail, so it no longer answers a mail without sender. The `SenderIsLocal`
+matcher of the documented `mailetcontainer.xml` already keeps such a mail from reaching it.
+
+The model calls of the AI bot, the labelling and the suggestions are no longer made by langchain4j's OpenAI client but by
+the HTTP client the other AI calls use. Extensions that injected the `StreamingChatLanguageModel` that `AIBaseModule`
+provided must inject `AttributedStreamingChatModel` instead, and `StreamChatLanguageModelFactory` no longer exists.
+`AIRedactionalHelper#suggestContent` takes the user the suggestion is for as its first argument. The new client fails the
+call when the stream has a line of more than 1 MiB, or an event whose data is longer than 1 MiB.
+
 ## 1.0.24-rc1
 
 Note: this section is in progress. It will be updated during all the development process until the release.

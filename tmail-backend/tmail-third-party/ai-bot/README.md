@@ -336,6 +336,45 @@ scribe.ssl.trust.all.certs=false
 
 **Backward compatibility:** If `scribe.token` and `scribe.url` are not provided, Scribe falls back to the legacy properties `apiKey` and `baseURL`.
 
+`scribe.url` is the root of the API: the relay appends `/v1/chat/completions` to it, so it must not end with `/v1`. The fallback uses `baseURL` the same way: when `baseURL` ends with `/v1`, set `scribe.url` and `scribe.token` instead of relying on it.
+
+### Naming the user on every model call
+
+Every call that Mail makes to a model tells the API who the call is for and which feature makes it. A gateway placed in front of the models (such as [LiteLLM](https://docs.litellm.ai/)) can then count the usage of each user. A call carries:
+
+* the user, as `email:<address>`, in the header `x-litellm-customer-id`, and not in the body: the body has no `user` field. An address that a header cannot carry (a non-ASCII character, a space or a control character) is the exception: it goes in the field `user` of the body instead, and no header is sent;
+* in the `metadata` object of the body, the feature that makes the call (`service_detail`) and who started it (`initiator`).
+
+| Call | `service_detail` | `initiator` | User |
+|---|---|---|---|
+| Label classifier (one call for each delivered mail it analyses) | `mail.classifier` | `system` | The owner of the mailbox |
+| Reply suggestion (`AiBot/Suggest`) | `mail.suggestion` | `user` | The user who asks. On a delegated account, the delegate who asks, not the owner of the account |
+| Scribe (`/ai/v1/chat/completions`) | `mail.scribe` | `user` | The authenticated user |
+| Reply-by-mail bot (`AIBotMailet`) | `mail.bot` | `user` | The sender of the mail. A mail without sender gets no answer |
+
+The bot names the envelope sender of the mail. Keep the `SenderIsLocal` matcher in front of it, as in the configuration above: it only matches the mails sent from a local address, so a mail without sender never reaches the bot.
+
+For the Scribe relay, the two keys of `metadata` replace the ones the client sent, and the other keys of `metadata` (such as `action`) are relayed unchanged. The `user` field that the client sent is always removed from the body, and the relay writes one only for an address that a header cannot carry: for any other address, the relayed body has no `user`, whatever the client sent. A body that is not a JSON object, an empty body included, is answered `400`, and is not relayed. The numbers of the body are relayed with the value the client gave them.
+
+The address of the user is sent to the API configured in `ai.properties`, whichever API it is. Do not point Mail to an API that you do not trust with it.
+
+#### Going through a gateway
+
+Mail reaches its models through a gateway by configuration alone: no code or build change, only the URL and the key of the gateway in `ai.properties`. Give Mail its own key on the gateway, so that its calls can be told apart from those of the other applications.
+
+```properties
+# The chat model: the label classifier, the reply suggestion and the bot.
+# Same form as for OpenAI: the URL ends with /v1
+baseURL=https://gateway.example.com/v1
+apiKey=<the key of Mail on the gateway>
+# The model name the gateway serves, for instance the name of a model group
+model=<model name>
+# Scribe: the root of the gateway, without /v1
+scribe.url=https://gateway.example.com
+scribe.token=<the key of Mail on the gateway>
+```
+
+`baseURL` must be an `https` URL. To reach a gateway over `http` inside a trusted network, add `baseURL.allowHttp=true`.
 
 ### With the demo server
 
