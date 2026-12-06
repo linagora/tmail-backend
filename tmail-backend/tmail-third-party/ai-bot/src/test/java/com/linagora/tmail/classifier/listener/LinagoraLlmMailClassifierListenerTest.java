@@ -59,6 +59,7 @@ import com.google.common.collect.ImmutableMap;
 import com.linagora.tmail.classifier.prompt.DefaultPromptRetrieverFactory;
 import com.linagora.tmail.classifier.prompt.PromptRetriever;
 import com.linagora.tmail.classifier.prompt.PromptRetrieverConfiguration;
+import com.linagora.tmail.common.chatlanguagemodel.ChatModelProvider;
 import com.linagora.tmail.common.chatlanguagemodel.LlmConfig;
 import com.linagora.tmail.common.chatlanguagemodel.LlmModel;
 import com.linagora.tmail.common.chatlanguagemodel.StreamChatLanguageModelFactory;
@@ -170,7 +171,7 @@ public class LinagoraLlmMailClassifierListenerTest implements LlmMailClassifierL
         backendListener = new LlmMailBackendClassifierListener(
             mailboxManager,
             messageIdManager,
-            chatLanguageModel,
+            ChatModelProvider.of(chatLanguageModel),
             htmlTextExtractor,
             identityRepository,
             metricFactory,
@@ -225,7 +226,7 @@ public class LinagoraLlmMailClassifierListenerTest implements LlmMailClassifierL
         backendListener = new LlmMailBackendClassifierListener(
             mailboxManager,
             messageIdManager,
-            chatLanguageModel,
+            ChatModelProvider.of(chatLanguageModel),
             new JsoupHtmlTextExtractor(),
             identityRepository,
             new RecordingMetricFactory(),

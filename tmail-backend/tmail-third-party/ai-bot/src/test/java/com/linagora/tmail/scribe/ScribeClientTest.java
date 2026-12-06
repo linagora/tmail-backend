@@ -17,9 +17,18 @@
  ********************************************************************/
 package com.linagora.tmail.scribe;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.containing;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlMatching;
+import static com.github.tomakehurst.wiremock.client.WireMock.verify;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
 import java.nio.charset.StandardCharsets;
 
 import org.apache.commons.configuration2.PropertiesConfiguration;
+import org.apache.james.core.Username;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -27,10 +36,9 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 
 import com.linagora.tmail.extension.WireMockAiServerExtension;
 
-import static com.github.tomakehurst.wiremock.client.WireMock.*;
-
 public class ScribeClientTest {
     private static final String CHAT_COMPLETIONS_ENDPOINT = "/v1/chat/completions";
+    private static final Username BOB = Username.of("bob@domain.tld");
 
     @RegisterExtension
     static WireMockAiServerExtension wireMockRagServerExtension = new WireMockAiServerExtension();
@@ -79,14 +87,28 @@ public class ScribeClientTest {
                "stream": false
             }""";
 
-        ChatCompletionResult result = client.proxyChatCompletions(incomingPayload.getBytes(StandardCharsets.UTF_8)).block();
+        ChatCompletionResult result = client.proxyChatCompletions(BOB, incomingPayload.getBytes(StandardCharsets.UTF_8)).block();
 
         verify(1, postRequestedFor(urlMatching(CHAT_COMPLETIONS_ENDPOINT)));
 
         verify(postRequestedFor(urlMatching(CHAT_COMPLETIONS_ENDPOINT))
             .withHeader("Authorization", equalTo("Bearer dummy-token"))
             .withHeader("Content-Type", containing("application/json"))
-            .withRequestBody(equalToJson(incomingPayload)));
+            .withRequestBody(equalToJson("""
+                {
+                   "messages" : [
+                     {"role": "system", "content": "You are a translator."},
+                     {"role": "user", "content": "Translate this text:"},
+                     {"role": "user", "content": "Le ver vert en verre vers Anvers"}
+                   ],
+                   "metadata": {
+                     "action": "translate",
+                     "kind": "scribe",
+                     "initiator": "user"
+                   },
+                   "stream": false,
+                   "user": "email:bob@domain.tld"
+                }""")));
 
         String body = new String(result.body(), StandardCharsets.UTF_8);
         SoftAssertions.assertSoftly(solftly -> {
@@ -97,6 +119,74 @@ public class ScribeClientTest {
     }
 
     @Test
+    void proxyChatCompletionsShouldNameTheUserInHeaders() {
+        wireMockRagServerExtension.setChatCompletionResponse(200, "{}");
+
+        client.proxyChatCompletions(BOB, "{\"messages\": []}".getBytes(StandardCharsets.UTF_8)).block();
+
+        verify(postRequestedFor(urlMatching(CHAT_COMPLETIONS_ENDPOINT))
+            .withHeader("x-litellm-customer-id", equalTo("email:bob@domain.tld"))
+            .withHeader("x-ai-call-kind", equalTo("scribe"))
+            .withHeader("x-ai-call-initiator", equalTo("user")));
+    }
+
+    @Test
+    void proxyChatCompletionsShouldReplaceTheUserAndCallMetadataSentByTheClient() {
+        wireMockRagServerExtension.setChatCompletionResponse(200, "{}");
+
+        String incomingPayload = """
+            {
+               "messages" : [{"role": "user", "content": "Hello"}],
+               "user": "email:alice@domain.tld",
+               "metadata": {"initiator": "system", "kind": "mail-classifier"}
+            }""";
+
+        client.proxyChatCompletions(BOB, incomingPayload.getBytes(StandardCharsets.UTF_8)).block();
+
+        verify(postRequestedFor(urlMatching(CHAT_COMPLETIONS_ENDPOINT))
+            .withRequestBody(equalToJson("""
+                {
+                   "messages" : [{"role": "user", "content": "Hello"}],
+                   "user": "email:bob@domain.tld",
+                   "metadata": {"initiator": "user", "kind": "scribe"}
+                }""")));
+    }
+
+    @Test
+    void proxyChatCompletionsShouldReplaceNonObjectMetadata() {
+        wireMockRagServerExtension.setChatCompletionResponse(200, "{}");
+
+        String incomingPayload = """
+            {"messages": [], "metadata": "not an object"}""";
+
+        client.proxyChatCompletions(BOB, incomingPayload.getBytes(StandardCharsets.UTF_8)).block();
+
+        verify(postRequestedFor(urlMatching(CHAT_COMPLETIONS_ENDPOINT))
+            .withRequestBody(equalToJson("""
+                {
+                   "messages" : [],
+                   "user": "email:bob@domain.tld",
+                   "metadata": {"initiator": "user", "kind": "scribe"}
+                }""")));
+    }
+
+    @Test
+    void proxyChatCompletionsShouldRejectInvalidJson() {
+        assertThatThrownBy(() -> client.proxyChatCompletions(BOB, "{bad_payload}".getBytes(StandardCharsets.UTF_8)).block())
+            .isInstanceOf(IllegalArgumentException.class);
+
+        verify(0, postRequestedFor(urlMatching(CHAT_COMPLETIONS_ENDPOINT)));
+    }
+
+    @Test
+    void proxyChatCompletionsShouldRejectNonObjectJson() {
+        assertThatThrownBy(() -> client.proxyChatCompletions(BOB, "[]".getBytes(StandardCharsets.UTF_8)).block())
+            .isInstanceOf(IllegalArgumentException.class);
+
+        verify(0, postRequestedFor(urlMatching(CHAT_COMPLETIONS_ENDPOINT)));
+    }
+
+    @Test
     void proxyChatCompletionsShouldReturnExactErrorResponses() {
         String resultBody = """
             {
@@ -104,11 +194,9 @@ public class ScribeClientTest {
             }
             """;
 
-        String incomingPayload = "{bad_payload}";
-
         wireMockRagServerExtension.setChatCompletionResponse(500, resultBody);
 
-        ChatCompletionResult result = client.proxyChatCompletions(incomingPayload.getBytes(StandardCharsets.UTF_8)).block();
+        ChatCompletionResult result = client.proxyChatCompletions(BOB, "{\"messages\": []}".getBytes(StandardCharsets.UTF_8)).block();
         String body = new String(result.body(), StandardCharsets.UTF_8);
         SoftAssertions.assertSoftly(softly -> {
             softly.assertThat(result.status()).isEqualTo(500);
@@ -116,5 +204,4 @@ public class ScribeClientTest {
             softly.assertThat(body).isEqualTo(resultBody);
         });
     }
-
 }

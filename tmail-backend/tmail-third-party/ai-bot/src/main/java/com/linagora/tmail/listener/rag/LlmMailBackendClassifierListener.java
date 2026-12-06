@@ -31,9 +31,8 @@ import org.apache.james.util.html.HtmlTextExtractor;
 
 import com.google.inject.name.Named;
 import com.linagora.tmail.classifier.prompt.PromptRetriever;
+import com.linagora.tmail.common.chatlanguagemodel.ChatModelProvider;
 import com.linagora.tmail.james.jmap.label.LabelRepository;
-
-import dev.langchain4j.model.chat.StreamingChatLanguageModel;
 
 /**
  * Backward-compatible wrapper for the renamed LlmMailBackendClassifierListener.
@@ -48,14 +47,14 @@ public class LlmMailBackendClassifierListener extends com.linagora.tmail.classif
     @Inject
     public LlmMailBackendClassifierListener(MailboxManager mailboxManager,
                                             MessageIdManager messageIdManager,
-                                            StreamingChatLanguageModel chatLanguageModel,
+                                            ChatModelProvider chatModelProvider,
                                             HtmlTextExtractor htmlTextExtractor,
                                             IdentityRepository identityRepository,
                                             MetricFactory metricFactory,
                                             LabelRepository labelRepository,
                                             @Named(LLM_MAIL_CLASSIFIER_CONFIGURATION) HierarchicalConfiguration<ImmutableNode> configuration,
                                             PromptRetriever.Factory promptRetrieverFactory) {
-        super(mailboxManager, messageIdManager, chatLanguageModel, htmlTextExtractor,
+        super(mailboxManager, messageIdManager, chatModelProvider, htmlTextExtractor,
               identityRepository, metricFactory, labelRepository, configuration, promptRetrieverFactory);
     }
 

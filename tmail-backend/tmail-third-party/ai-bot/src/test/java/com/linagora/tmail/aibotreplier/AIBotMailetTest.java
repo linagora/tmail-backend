@@ -22,6 +22,7 @@ import static com.linagora.tmail.common.chatlanguagemodel.LlmConfig.DEFAULT_TIME
 
 import java.net.URI;
 
+import com.linagora.tmail.common.chatlanguagemodel.ChatModelProvider;
 import com.linagora.tmail.common.chatlanguagemodel.LlmConfig;
 import com.linagora.tmail.common.chatlanguagemodel.LlmModel;
 import com.linagora.tmail.common.chatlanguagemodel.StreamChatLanguageModelFactory;
@@ -72,7 +73,7 @@ public class AIBotMailetTest {
         botAddress = new MailAddress("gpt@localhost");
         StreamChatLanguageModelFactory streamChatLanguageModelFactory = new StreamChatLanguageModelFactory();
         StreamingChatLanguageModel chatLanguageModel = streamChatLanguageModelFactory.createChatLanguageModel(llmConfig);
-        testee = new AIBotMailet(llmConfig, botAddress, chatLanguageModel, new JsoupHtmlTextExtractor());
+        testee = new AIBotMailet(llmConfig, botAddress, ChatModelProvider.of(chatLanguageModel), new JsoupHtmlTextExtractor());
         mailetContext = Mockito.mock(MailetContext.class);
     }
 

@@ -62,6 +62,8 @@ import com.google.common.collect.Sets;
 import com.google.inject.name.Named;
 import com.linagora.tmail.classifier.event.AIAnalysisNeeded;
 import com.linagora.tmail.classifier.prompt.PromptRetriever;
+import com.linagora.tmail.common.chatlanguagemodel.AiCall;
+import com.linagora.tmail.common.chatlanguagemodel.ChatModelProvider;
 import com.linagora.tmail.james.jmap.label.LabelRepository;
 import com.linagora.tmail.james.jmap.model.Color;
 import com.linagora.tmail.james.jmap.model.DisplayName;
@@ -72,7 +74,6 @@ import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.StreamingResponseHandler;
-import dev.langchain4j.model.chat.StreamingChatLanguageModel;
 import dev.langchain4j.model.output.Response;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -111,7 +112,7 @@ public class LlmMailBackendClassifierListener implements EventListener.ReactiveG
 
     private final MailboxManager mailboxManager;
     private final MessageIdManager messageIdManager;
-    private final StreamingChatLanguageModel chatLanguageModel;
+    private final ChatModelProvider chatModelProvider;
     private final HtmlTextExtractor htmlTextExtractor;
     private final MetricFactory metricFactory;
     private final IdentityRepository identityRepository;
@@ -123,7 +124,7 @@ public class LlmMailBackendClassifierListener implements EventListener.ReactiveG
     @Inject
     public LlmMailBackendClassifierListener(MailboxManager mailboxManager,
                                             MessageIdManager messageIdManager,
-                                            StreamingChatLanguageModel chatLanguageModel,
+                                            ChatModelProvider chatModelProvider,
                                             HtmlTextExtractor htmlTextExtractor,
                                             IdentityRepository identityRepository,
                                             MetricFactory metricFactory,
@@ -133,7 +134,7 @@ public class LlmMailBackendClassifierListener implements EventListener.ReactiveG
 
         this.mailboxManager = mailboxManager;
         this.messageIdManager = messageIdManager;
-        this.chatLanguageModel = chatLanguageModel;
+        this.chatModelProvider = chatModelProvider;
         this.htmlTextExtractor = htmlTextExtractor;
         this.identityRepository = identityRepository;
         this.metricFactory = metricFactory;
@@ -232,7 +233,7 @@ public class LlmMailBackendClassifierListener implements EventListener.ReactiveG
 
     private Mono<Void> performLlmClassification(LlmMailClassifierListener.ParsedMessage message, MailboxSession session, LlmUserPromptParameters llmUserPromptParameters, UserContext userContext) {
         return Mono.from(metricFactory.decoratePublisherWithTimerMetric("llm-mail-prioritization-classifier",
-                callLlm(prompts.system(), llmUserPromptParameters.correspondingUserPrompt(prompts.userTemplate()))))
+                callLlm(session.getUser(), prompts.system(), llmUserPromptParameters.correspondingUserPrompt(prompts.userTemplate()))))
             .doOnNext(llmOutput -> emitStructureLog(llmUserPromptParameters, llmOutput, userContext))
             .flatMap(llmOutput -> addFlags(message.messageResult(), session, llmOutput.flagsToSet(userContext)));
     }
@@ -335,12 +336,12 @@ public class LlmMailBackendClassifierListener implements EventListener.ReactiveG
         return body.substring(0, maxBodyLength) + "... [truncated]";
     }
 
-    private Mono<LlmOutput> callLlm(String systemPrompt, String userPrompt) {
+    private Mono<LlmOutput> callLlm(Username username, String systemPrompt, String userPrompt) {
         ChatMessage systemMessage = new SystemMessage(systemPrompt);
         ChatMessage userMessage = new UserMessage(userPrompt);
         List<ChatMessage> messages = List.of(systemMessage, userMessage);
 
-        return Mono.create(sink -> chatLanguageModel.generate(messages, new StreamingResponseHandler<>() {
+        return Mono.create(sink -> chatModelProvider.forCall(AiCall.mailClassifier(username)).generate(messages, new StreamingResponseHandler<>() {
             final StringBuilder result = new StringBuilder();
 
             @Override

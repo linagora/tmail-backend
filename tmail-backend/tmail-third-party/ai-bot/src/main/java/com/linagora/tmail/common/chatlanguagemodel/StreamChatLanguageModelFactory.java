@@ -18,25 +18,26 @@
 
 package com.linagora.tmail.common.chatlanguagemodel;
 
-import java.time.Duration;
-
 import dev.langchain4j.model.chat.StreamingChatLanguageModel;
 import dev.langchain4j.model.openai.OpenAiStreamingChatModel;
 
 public class StreamChatLanguageModelFactory {
     public StreamingChatLanguageModel createChatLanguageModel(LlmConfig config) {
-        String apiKey = config.getApiKey();
-        LlmModel llmModel = config.getLlmModel();
-
-        return createOpenAILanguageModel(apiKey, llmModel.modelName(), config.getBaseURL().toString(), config.getTimeout());
+        return baseBuilder(config).build();
     }
 
-    private StreamingChatLanguageModel createOpenAILanguageModel(String apiKey, String modelName, String baseUrl, Duration timeout) {
-        return OpenAiStreamingChatModel.builder()
-            .apiKey(apiKey)
-            .modelName(modelName)
-            .baseUrl(baseUrl)
-            .timeout(timeout)
+    public StreamingChatLanguageModel createChatLanguageModel(LlmConfig config, AiCall call) {
+        return baseBuilder(config)
+            .user(call.customerId())
+            .customHeaders(call.headers())
             .build();
+    }
+
+    private OpenAiStreamingChatModel.OpenAiStreamingChatModelBuilder baseBuilder(LlmConfig config) {
+        return OpenAiStreamingChatModel.builder()
+            .apiKey(config.getApiKey())
+            .modelName(config.getLlmModel().modelName())
+            .baseUrl(config.getBaseURL().toString())
+            .timeout(config.getTimeout());
     }
 }

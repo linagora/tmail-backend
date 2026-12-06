@@ -18,12 +18,15 @@
 
 package com.linagora.tmail.classifier.listener;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import jakarta.mail.Flags;
 import jakarta.mail.internet.AddressException;
@@ -55,13 +58,18 @@ import org.apache.james.mailbox.store.StoreMailboxManager;
 import org.apache.james.mailbox.store.SystemMailboxesProviderImpl;
 import org.apache.james.metrics.api.MetricFactory;
 import org.apache.james.metrics.tests.RecordingMetricFactory;
+import org.apache.james.mime4j.dom.Message;
 import org.apache.james.util.html.HtmlTextExtractor;
+import org.awaitility.Durations;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import com.google.common.collect.ImmutableMap;
 import com.linagora.tmail.classifier.prompt.DefaultPromptRetrieverFactory;
 import com.linagora.tmail.classifier.prompt.PromptRetriever;
+import com.linagora.tmail.common.chatlanguagemodel.AiCall;
+import com.linagora.tmail.common.chatlanguagemodel.ChatModelProvider;
 import com.linagora.tmail.james.jmap.event.ApplyWhenFilter;
 import com.linagora.tmail.james.jmap.event.IdentityCreationRequestBuilder;
 import com.linagora.tmail.james.jmap.label.LabelRepository;
@@ -97,6 +105,7 @@ public class MockLlmMailClassifierListenerTest implements LlmMailClassifierListe
 
     private MessageIdManager messageIdManager;
     private StubModel model;
+    private final List<AiCall> aiCalls = new CopyOnWriteArrayList<>();
     private MailboxSession aliceSession;
     private MessageManager aliceInbox;
     private MessageManager aliceSpam;
@@ -176,7 +185,7 @@ public class MockLlmMailClassifierListenerTest implements LlmMailClassifierListe
         backendListener = new LlmMailBackendClassifierListener(
             mailboxManager,
             messageIdManager,
-            model,
+            recordingProvider(),
             htmlTextExtractor,
             identityRepository,
             metricFactory,
@@ -262,7 +271,7 @@ public class MockLlmMailClassifierListenerTest implements LlmMailClassifierListe
         backendListener = new LlmMailBackendClassifierListener(
             mailboxManager,
             messageIdManager,
-            model,
+            recordingProvider(),
             new JsoupHtmlTextExtractor(),
             identityRepository,
             new RecordingMetricFactory(),
@@ -280,6 +289,31 @@ public class MockLlmMailClassifierListenerTest implements LlmMailClassifierListe
     @Override
     public JmapSettingsRepositoryJavaUtils jmapSettingsRepositoryUtils() {
         return jmapSettingsRepositoryUtils;
+    }
+
+    private ChatModelProvider recordingProvider() {
+        return call -> {
+            aiCalls.add(call);
+            return model;
+        };
+    }
+
+    @Test
+    void classificationShouldBeCountedAgainstTheRecipientAsASystemCall() throws Exception {
+        registerListenerToEventBus();
+        needActionsLlmHook();
+
+        aliceInbox.appendMessage(MessageManager.AppendCommand.builder()
+                .isDelivery(true)
+                .build(Message.Builder.of()
+                    .setSubject("Hello")
+                    .setFrom(BOB.asString())
+                    .setTo(ALICE.asString())
+                    .setBody("Can you answer me?", StandardCharsets.UTF_8)),
+            aliceSession);
+
+        CALMLY_AWAIT.atMost(Durations.TEN_SECONDS)
+            .untilAsserted(() -> assertThat(aiCalls).containsExactly(AiCall.mailClassifier(ALICE)));
     }
 
     @Override
