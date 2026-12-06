@@ -178,12 +178,13 @@ public class RagListener implements EventListener.ReactiveGroupEventListener {
         return asRagLearnableContent(messageResult)
             .doOnSuccess(text -> LOGGER.debug("RAG Listener successfully processed mailContent ***** \n{}\n *****", new DocumentId(messageResult.getMessageId())))
             .flatMap(content -> computeMetaData(messageResult, session)
-                .flatMap(metaData ->
+                .zipWith(partitionFactory.forUsername(addedEvent.getUsername()))
+                .flatMap(metaDataAndPartition ->
                     openRagClient.addDocument(
-                    partitionFactory.forUsername(addedEvent.getUsername()),
+                    metaDataAndPartition.getT2(),
                     new DocumentId(messageResult.getMessageId()),
                     content,
-                    metaData)));
+                    metaDataAndPartition.getT1())));
     }
 
     private Mono<Map<String, Object>> computeMetaData(MessageResult messageResult, MailboxSession session) {

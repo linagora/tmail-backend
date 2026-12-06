@@ -116,7 +116,11 @@ public class RagDeletionListener implements EventListener.ReactiveGroupEventList
     }
 
     private Mono<Void> deleteRagDocument(MailboxEvents.MessageContentDeletionEvent contentDeletionEvent) {
-        Partition partition = partitionFactory.forUsername(contentDeletionEvent.getUsername());
+        return partitionFactory.forUsername(contentDeletionEvent.getUsername())
+            .flatMap(partition -> deleteRagDocument(contentDeletionEvent, partition));
+    }
+
+    private Mono<Void> deleteRagDocument(MailboxEvents.MessageContentDeletionEvent contentDeletionEvent, Partition partition) {
         DocumentId documentId = new DocumentId(contentDeletionEvent.messageId());
 
         return openRagClient.deleteDocument(partition, documentId)
