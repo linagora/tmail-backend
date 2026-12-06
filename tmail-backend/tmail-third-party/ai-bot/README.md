@@ -281,7 +281,30 @@ openrag.partition.pattern={localPart}.twake.{domainName}
 * `openrag.url`: The URL to access the OpenRAG server. Mandatory.
 * `openrag.token`: The token for authorization access to the OpenRAG server. Mandatory.
 * `openrag.ssl.trust.all.certs`: Bypass OpenRAG ssl certificate validation or not. Optional, defaults to `false` (secure by default). Set to `false` only for local/test deployments with self-signed certificates.
-* `openrag.partition.pattern`: Partition pattern for OpenRAG listener. It must contain `{localPart}` and `{domainName}`. Optional, defaults to `{localPart}.twake.{domainName}`.
+* `openrag.partition.pattern`: Partition pattern for OpenRAG listener. It must contain either both `{localPart}` and `{domainName}`, or `{workspace}`. Optional, defaults to `{localPart}.twake.{domainName}`.
+* `openrag.partition.fallback.pattern`: Only used with a `{workspace}` pattern: partition pattern for the users without a workspace. It must contain `{localPart}` and `{domainName}`, and not `{workspace}`. Optional, defaults to `{localPart}.twake.{domainName}`.
+* `openrag.partition.workspace.ldap.attribute`: Only used with a `{workspace}` pattern: LDAP attribute of the user entry holding the URL of their Twake Workplace instance. Optional, defaults to `twakeWorkspaceUrl`.
+
+##### Indexing mails in the user's Twake Workplace partition
+
+Twake Assistant (cozy-stack) searches a single OpenRAG partition per user, named after the host of the user's Twake Workplace
+instance, e.g. `alice.workplace.example`. That host can not be derived from the mail address, so it is read from the user's
+LDAP entry instead:
+
+```properties
+openrag.partition.pattern={workspace}
+openrag.partition.workspace.ldap.attribute=twakeWorkspaceUrl
+```
+
+`{workspace}` is replaced by the host of the URL held by the `openrag.partition.workspace.ldap.attribute` attribute
+(e.g. `https://alice.workplace.example/` gives `alice.workplace.example`). The user entry is looked up with the settings of
+the LDAP users repository (`usersrepository.xml`), which is thus required. Users whose entry has no such attribute are indexed
+in the partition given by `openrag.partition.fallback.pattern`.
+
+Upon deletion, documents are removed from both the workspace partition and the fallback partition, so that mails indexed
+before the user got a workspace are cleaned up as well. As users of a workspace share its partition, a document is kept
+while another user of the same partition still holds the message. Note that changing the workspace URL of a user does not
+migrate already indexed documents: those remain in the former workspace partition.
 
 The RagListener is responsible for processing mailbox events. It is designed to listen for messages being added to a mailbox, at which point it extracts the message content and sends it to the RAG database for indexing and future retrieval. It also listens for message deletion events to remove the corresponding content from the RAG database.
 

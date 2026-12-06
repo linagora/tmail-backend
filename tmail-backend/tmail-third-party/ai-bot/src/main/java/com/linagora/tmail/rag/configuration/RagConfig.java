@@ -28,6 +28,7 @@ import org.apache.commons.configuration2.Configuration;
 
 import com.google.common.base.Preconditions;
 import com.google.common.base.Strings;
+import com.linagora.tmail.rag.utils.Partition;
 
 public class RagConfig {
     public static final String AUTHORIZATION_TOKEN_PARAMETER_NAME = "openrag.token";
@@ -35,22 +36,36 @@ public class RagConfig {
     public static final String BASE_URL_PARAMETER_NAME = "openrag.url";
     public static final String PARTITION_PATTERN_PARAMETER_NAME = "openrag.partition.pattern";
     public static final String DEFAULT_PARTITION_PATTERN = "{localPart}.twake.{domainName}";
+    public static final String PARTITION_FALLBACK_PATTERN_PARAMETER_NAME = "openrag.partition.fallback.pattern";
+    public static final String PARTITION_WORKSPACE_ATTRIBUTE_PARAMETER_NAME = "openrag.partition.workspace.ldap.attribute";
+    public static final String DEFAULT_PARTITION_WORKSPACE_ATTRIBUTE = "twakeWorkspaceUrl";
 
     private final String authorizationToken;
     private final Optional<URL> baseURLOpt;
     private final boolean trustAllCertificates;
     private final String partitionPattern;
+    private final String partitionFallbackPattern;
+    private final String partitionWorkspaceAttribute;
 
     public RagConfig(String authorizationToken, boolean trustAllCertificates, Optional<URL> baseURLOpt, String partitionPattern) {
+        this(authorizationToken, trustAllCertificates, baseURLOpt, partitionPattern, DEFAULT_PARTITION_PATTERN, DEFAULT_PARTITION_WORKSPACE_ATTRIBUTE);
+    }
+
+    public RagConfig(String authorizationToken, boolean trustAllCertificates, Optional<URL> baseURLOpt, String partitionPattern,
+                     String partitionFallbackPattern, String partitionWorkspaceAttribute) {
         Preconditions.checkNotNull(authorizationToken);
         Preconditions.checkNotNull(trustAllCertificates);
         Preconditions.checkNotNull(baseURLOpt);
         Preconditions.checkNotNull(partitionPattern);
+        Preconditions.checkNotNull(partitionFallbackPattern);
+        Preconditions.checkNotNull(partitionWorkspaceAttribute);
 
         this.authorizationToken = authorizationToken;
         this.baseURLOpt = baseURLOpt;
         this.trustAllCertificates = trustAllCertificates;
         this.partitionPattern = partitionPattern;
+        this.partitionFallbackPattern = partitionFallbackPattern;
+        this.partitionWorkspaceAttribute = partitionWorkspaceAttribute;
     }
 
     public static RagConfig from(Configuration configuration) throws IllegalArgumentException {
@@ -60,18 +75,29 @@ public class RagConfig {
 
         String baseUrlParam = Optional.ofNullable(configuration.getString(BASE_URL_PARAMETER_NAME,null))
             .orElseThrow(() ->  new IllegalArgumentException("No value for " + BASE_URL_PARAMETER_NAME + " parameter was provided."));
-        String partitionPattern = Optional.ofNullable(configuration.getString(PARTITION_PATTERN_PARAMETER_NAME))
-            .filter(pattern -> !Strings.isNullOrEmpty(pattern))
-            .orElse(DEFAULT_PARTITION_PATTERN);
-        if (!partitionPattern.contains("{domainName}") || !partitionPattern.contains("{localPart}")) {
-            throw new IllegalArgumentException("The partition pattern must contain {domainName} and {localPart} placeholders. " +
-                "Current pattern: " + partitionPattern);
+        String partitionPattern = readString(configuration, PARTITION_PATTERN_PARAMETER_NAME, DEFAULT_PARTITION_PATTERN);
+        if (!Partition.isWorkspacePattern(partitionPattern) && !Partition.isAddressPattern(partitionPattern)) {
+            throw new IllegalArgumentException("The partition pattern must contain either the {workspace} placeholder or both " +
+                "{domainName} and {localPart} placeholders. Current pattern: " + partitionPattern);
         }
+        String partitionFallbackPattern = readString(configuration, PARTITION_FALLBACK_PATTERN_PARAMETER_NAME, DEFAULT_PARTITION_PATTERN);
+        if (Partition.isWorkspacePattern(partitionFallbackPattern) || !Partition.isAddressPattern(partitionFallbackPattern)) {
+            throw new IllegalArgumentException("The partition fallback pattern must contain {domainName} and {localPart} placeholders " +
+                "but not {workspace}. Current fallback pattern: " + partitionFallbackPattern);
+        }
+        String partitionWorkspaceAttribute = readString(configuration, PARTITION_WORKSPACE_ATTRIBUTE_PARAMETER_NAME, DEFAULT_PARTITION_WORKSPACE_ATTRIBUTE);
         Optional<URL> baseURLOpt = Optional.ofNullable(baseUrlParam)
             .filter(baseUrlString -> !Strings.isNullOrEmpty(baseUrlString))
             .flatMap(RagConfig::baseURLStringToURL);
 
-        return new RagConfig(tokenParam, trustAllCertificatesParam, baseURLOpt, partitionPattern);
+        return new RagConfig(tokenParam, trustAllCertificatesParam, baseURLOpt, partitionPattern,
+            partitionFallbackPattern, partitionWorkspaceAttribute);
+    }
+
+    private static String readString(Configuration configuration, String parameterName, String defaultValue) {
+        return Optional.ofNullable(configuration.getString(parameterName, null))
+            .filter(value -> !Strings.isNullOrEmpty(value))
+            .orElse(defaultValue);
     }
 
     private static Optional<URL> baseURLStringToURL(String baseUrlString) {
@@ -94,6 +120,8 @@ public class RagConfig {
         return Objects.equals(authorizationToken, that.authorizationToken) &&
             Objects.equals(trustAllCertificates, that.trustAllCertificates) &&
             Objects.equals(partitionPattern, that.partitionPattern) &&
+            Objects.equals(partitionFallbackPattern, that.partitionFallbackPattern) &&
+            Objects.equals(partitionWorkspaceAttribute, that.partitionWorkspaceAttribute) &&
             Objects.equals(Optional.ofNullable(baseURLOpt).map(opt -> opt.map(URL::toString)),
                 Optional.ofNullable(that.baseURLOpt).map(opt -> opt.map(URL::toString)));
     }
@@ -101,7 +129,8 @@ public class RagConfig {
     @Override
     public int hashCode() {
         return Objects.hash(authorizationToken, trustAllCertificates,
-            Optional.ofNullable(baseURLOpt).map(opt -> opt.map(URL::toString)), partitionPattern);
+            Optional.ofNullable(baseURLOpt).map(opt -> opt.map(URL::toString)), partitionPattern,
+            partitionFallbackPattern, partitionWorkspaceAttribute);
     }
 
     public String getAuthorizationToken() {
@@ -118,5 +147,17 @@ public class RagConfig {
 
     public String getPartitionPattern() {
         return partitionPattern;
+    }
+
+    public String getPartitionFallbackPattern() {
+        return partitionFallbackPattern;
+    }
+
+    public String getPartitionWorkspaceAttribute() {
+        return partitionWorkspaceAttribute;
+    }
+
+    public boolean usesWorkspacePartition() {
+        return Partition.isWorkspacePattern(partitionPattern);
     }
 }

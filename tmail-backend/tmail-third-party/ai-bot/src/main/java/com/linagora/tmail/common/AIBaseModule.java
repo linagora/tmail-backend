@@ -35,12 +35,15 @@ import org.apache.james.events.EventSerializer;
 import org.apache.james.events.Group;
 import org.apache.james.modules.mailbox.ListenerConfiguration;
 import org.apache.james.modules.mailbox.ListenersConfiguration;
+import org.apache.james.user.ldap.LdapRepositoryConfiguration;
 import org.apache.james.utils.ClassName;
 import org.apache.james.utils.GuiceLoader;
 import org.apache.james.utils.NamingScheme;
 import org.apache.james.utils.PropertiesProvider;
 
 import com.google.inject.AbstractModule;
+import com.google.inject.Injector;
+import com.google.inject.Key;
 import com.google.inject.Provides;
 import com.google.inject.Singleton;
 import com.google.inject.multibindings.Multibinder;
@@ -58,11 +61,13 @@ import com.linagora.tmail.james.jmap.event.ApplyWhenFilter;
 import com.linagora.tmail.rag.configuration.RagConfig;
 import com.linagora.tmail.rag.httpclient.OpenRagClient;
 import com.linagora.tmail.rag.listener.RagListener;
+import com.linagora.tmail.rag.utils.LdapWorkspaceResolver;
 import com.linagora.tmail.rag.utils.Partition;
 import com.linagora.tmail.redactionalhelper.AIRedactionalHelper;
 import com.linagora.tmail.redactionalhelper.LangchainAIRedactionalHelper;
 import com.linagora.tmail.scribe.ScribeClient;
 import com.linagora.tmail.scribe.ScribeConfiguration;
+import com.unboundid.ldap.sdk.LDAPConnectionPool;
 
 import dev.langchain4j.model.chat.StreamingChatLanguageModel;
 
@@ -186,7 +191,20 @@ public class AIBaseModule extends AbstractModule {
 
     @Provides
     @Singleton
-    public Partition.Factory provideRagPartitionFactory(RagConfig ragConfig) {
+    public Partition.Factory provideRagPartitionFactory(RagConfig ragConfig, Injector injector) {
+        if (ragConfig.usesWorkspacePartition()) {
+            // LDAP beans are only bound on LDAP deployments: only look them up when the {workspace} placeholder needs them
+            LdapWorkspaceResolver workspaceResolver = new LdapWorkspaceResolver(requireLdapBinding(injector, LDAPConnectionPool.class),
+                requireLdapBinding(injector, LdapRepositoryConfiguration.class), ragConfig.getPartitionWorkspaceAttribute());
+            return Partition.Factory.fromWorkspacePattern(ragConfig.getPartitionPattern(), ragConfig.getPartitionFallbackPattern(), workspaceResolver);
+        }
         return Partition.Factory.fromPattern(ragConfig.getPartitionPattern());
+    }
+
+    private static <T> T requireLdapBinding(Injector injector, Class<T> clazz) {
+        return Optional.ofNullable(injector.getExistingBinding(Key.get(clazz)))
+            .map(binding -> binding.getProvider().get())
+            .orElseThrow(() -> new IllegalStateException("The " + Partition.WORKSPACE_PLACEHOLDER + " RAG partition placeholder requires " +
+                "an LDAP users repository, but no " + clazz.getSimpleName() + " is bound"));
     }
 }
