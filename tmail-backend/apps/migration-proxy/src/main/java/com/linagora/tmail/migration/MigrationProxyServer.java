@@ -19,6 +19,9 @@
 package com.linagora.tmail.migration;
 
 import java.io.FileNotFoundException;
+import java.util.Set;
+
+import jakarta.inject.Inject;
 
 import org.apache.commons.configuration2.ex.ConfigurationException;
 import org.apache.james.ExtraProperties;
@@ -26,23 +29,32 @@ import org.apache.james.GuiceJamesServer;
 import org.apache.james.JamesServerMain;
 import org.apache.james.NaiveDelegationStoreModule;
 import org.apache.james.data.UsersRepositoryModuleChooser;
+import org.apache.james.eventsourcing.eventstore.EventNestedTypes;
 import org.apache.james.filesystem.api.FileSystem;
-import org.apache.james.modules.BlobMemoryModule;
+import org.apache.james.json.DTO;
+import org.apache.james.json.DTOModule;
+import org.apache.james.mailrepository.api.MailRepositoryStore;
 import org.apache.james.modules.LegacyEncryptionModule;
 import org.apache.james.modules.MailetProcessingModule;
 import org.apache.james.modules.RunArgumentsModule;
 import org.apache.james.modules.TCNativeEncryptionModule;
+import org.apache.james.modules.blobstore.BlobStoreCacheModulesChooser;
 import org.apache.james.modules.data.PostgresCommonModule;
 import org.apache.james.modules.data.PostgresDataModule;
+import org.apache.james.modules.data.PostgresEventStoreModule;
 import org.apache.james.modules.data.PostgresUsersRepositoryModule;
 import org.apache.james.modules.protocols.ProtocolHandlerModule;
 import org.apache.james.modules.protocols.SMTPServerModule;
-import org.apache.james.modules.queue.memory.MemoryMailQueueModule;
+import org.apache.james.modules.queue.activemq.ActiveMQQueueModule;
+import org.apache.james.modules.queue.rabbitmq.FakeMailQueueViewModule;
+import org.apache.james.modules.queue.rabbitmq.RabbitMQMailQueueModule;
 import org.apache.james.modules.server.DNSServiceModule;
 import org.apache.james.modules.server.DataRoutesModules;
 import org.apache.james.modules.server.DefaultProcessorsConfigurationProviderModule;
+import org.apache.james.modules.server.MailQueueRoutesModule;
 import org.apache.james.modules.server.MailRepositoriesRoutesModule;
 import org.apache.james.modules.server.NoJwtModule;
+import org.apache.james.modules.server.RabbitMailQueueRoutesModule;
 import org.apache.james.modules.server.RawPostDequeueDecoratorModule;
 import org.apache.james.modules.server.TaskManagerModule;
 import org.apache.james.modules.server.WebAdminServerModule;
@@ -54,8 +66,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.google.inject.Module;
+import com.google.inject.TypeLiteral;
+import com.google.inject.name.Names;
 import com.google.inject.util.Modules;
 import com.linagora.tmail.ScheduledReconnectionHandler;
+import com.linagora.tmail.blob.guice.BlobStoreConfiguration;
+import com.linagora.tmail.blob.guice.BlobStoreModulesChooser;
 import com.linagora.tmail.migration.modules.MigratedUsersModule;
 import com.linagora.tmail.migration.modules.MigrationProxyDisconnectorModule;
 import com.linagora.tmail.migration.modules.MigrationProxyImapModule;
@@ -78,11 +94,11 @@ public class MigrationProxyServer {
     private static final Logger LOGGER = LoggerFactory.getLogger(MigrationProxyServer.class);
 
     /**
-     * Backing implementation of the {@code TMAIL_EVENT_BUS} that carries the disconnection plumbing,
-     * mirroring the module chooser the other Twake Mail apps expose. The in-VM event bus is enough for a
-     * single migration proxy; a clustered deployment (several proxies behind a load balancer for HA) plugs
-     * in the distributed (RabbitMQ) event bus so a disconnection request reaches the node actually holding
-     * the user connection.
+     * Backing implementation of the {@code TMAIL_EVENT_BUS} that carries the disconnection plumbing and of
+     * the mail queue, mirroring the module chooser of the Postgres Twake Mail app. A single migration proxy
+     * runs the in-VM event bus and the embedded, disk persisted, ActiveMQ mail queue; a clustered deployment
+     * (several proxies behind a load balancer for HA) plugs in RabbitMQ for both, so that a disconnection
+     * request reaches the node actually holding the user connection and so that queued mails are shared.
      *
      * <p>The choice is resolved from the configuration (which by default looks the {@code rabbitmq.properties}
      * up on the file system) rather than from the file system directly, so tests can inject RabbitMQ mode
@@ -108,13 +124,30 @@ public class MigrationProxyServer {
 
         Module module() {
             return switch (this) {
-                case IN_MEMORY -> new MigrationProxyMemoryEventBusModule();
+                case IN_MEMORY -> Modules.combine(new MigrationProxyMemoryEventBusModule(),
+                    new ActiveMQQueueModule());
                 // The migration:switch AMQP consumer (letting an external orchestrator drive the old→new
                 // switch over AMQP) only makes sense once RabbitMQ is configured, so it rides this branch.
                 case RABBITMQ -> Modules.combine(new MigrationProxyRabbitMQEventBusModule(),
+                    new RabbitMQMailQueueModule(),
+                    new FakeMailQueueViewModule(),
+                    new RabbitMailQueueRoutesModule(),
+                    binder -> binder.bind(MailRepositoryStoreFirst.class).asEagerSingleton(),
                     Modules.override(new ScheduledReconnectionHandler.Module())
                         .with(new MigrationProxyMigrationSwitchModule()));
             };
+        }
+    }
+
+    /**
+     * The RabbitMQ mail queue registers a connection pool reconnection handler holding the mail spooler: the
+     * mailet container gets provisioned, hence initialised, before the mail repository store, and its
+     * {@code ToRepository} mailets then fail to resolve their {@code postgres://} repositories. Provisioning
+     * the store eagerly, at injector creation, initialises it first.
+     */
+    static class MailRepositoryStoreFirst {
+        @Inject
+        MailRepositoryStoreFirst(MailRepositoryStore mailRepositoryStore) {
         }
     }
 
@@ -154,19 +187,26 @@ public class MigrationProxyServer {
         new WebAdminServerModule(),
         new DataRoutesModules(),
         new MailRepositoriesRoutesModule(),
+        new MailQueueRoutesModule(),
         new NoJwtModule(),
         new DefaultProcessorsConfigurationProviderModule(),
         new TaskManagerModule());
 
+    // The blob store storage strategy is event sourced (see BlobStoreModulesChooser): its events carry no nested type.
+    private static final Module EVENT_STORE_JSON_SERIALIZATION_DEFAULT_MODULE = binder ->
+        binder.bind(new TypeLiteral<Set<DTOModule<?, ? extends DTO>>>() {
+            }).annotatedWith(Names.named(EventNestedTypes.EVENT_NESTED_TYPES_INJECTION_NAME))
+            .toInstance(Set.of());
+
     private static final Module DATA = Modules.combine(
         new NaiveDelegationStoreModule(),
         new MailetProcessingModule(),
-        new MemoryMailQueueModule(),
         new RawPostDequeueDecoratorModule(),
         new DNSServiceModule(),
-        new BlobMemoryModule(),
         new PostgresCommonModule(),
         new PostgresDataModule(),
+        new PostgresEventStoreModule(),
+        EVENT_STORE_JSON_SERIALIZATION_DEFAULT_MODULE,
         PostgresUsersRepositoryModule.USER_CONFIGURATION_MODULE);
 
     private static final Module MIGRATION_PROXY = Modules.combine(
@@ -203,10 +243,25 @@ public class MigrationProxyServer {
             SubmissionProxyChoice.parse(new PropertiesProvider(fileSystem, configuration.configurationPath()));
 
         return GuiceJamesServer.forConfiguration(configuration)
-            .combineWith(Modules.override(PROTOCOLS, DATA, chooseSslModule(), eventBusModuleChoice.module())
+            .combineWith(Modules.override(PROTOCOLS, DATA, chooseSslModule(), eventBusModuleChoice.module(),
+                    chooseBlobStoreModules(configuration))
                 .with(MIGRATION_PROXY, submissionProxyChoice.module(), WebAdminServerModule.defaultPasswordGenerationModule(false)))
             .combineWith(new UsersRepositoryModuleChooser(new PostgresUsersRepositoryModule())
                 .chooseModules(usersRepositoryImplementation));
+    }
+
+    /**
+     * The mail queue (RabbitMQ) and the mail repositories (Postgres) keep the mail content in the blob store:
+     * like the Postgres Twake Mail app it is chosen by {@code blob.properties} (postgres, s3 or file).
+     */
+    private static Module chooseBlobStoreModules(Configuration configuration) {
+        try {
+            return Modules.combine(Modules.combine(BlobStoreModulesChooser.chooseModules(BlobStoreConfiguration.parse(configuration),
+                    BlobStoreModulesChooser.SingleSaveDeclarationModule.BackedStorage.POSTGRES)),
+                new BlobStoreCacheModulesChooser.CacheDisabledModule());
+        } catch (ConfigurationException e) {
+            throw new RuntimeException("blob.properties could not be read", e);
+        }
     }
 
     private static Module chooseSslModule() {
