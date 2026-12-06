@@ -60,8 +60,9 @@ import com.linagora.tmail.classifier.prompt.DefaultPromptRetrieverFactory;
 import com.linagora.tmail.classifier.prompt.PromptRetriever;
 import com.linagora.tmail.classifier.prompt.PromptRetrieverConfiguration;
 import com.linagora.tmail.common.chatlanguagemodel.LlmConfig;
+import com.linagora.tmail.common.chatlanguagemodel.AttributedStreamingChatModel;
 import com.linagora.tmail.common.chatlanguagemodel.LlmModel;
-import com.linagora.tmail.common.chatlanguagemodel.StreamChatLanguageModelFactory;
+import com.linagora.tmail.common.chatlanguagemodel.OpenAiCompatibleStreamingChatModel;
 import com.linagora.tmail.james.jmap.event.ApplyWhenFilter;
 import com.linagora.tmail.james.jmap.label.LabelRepository;
 import com.linagora.tmail.james.jmap.label.MemoryLabelRepository;
@@ -73,7 +74,6 @@ import com.linagora.tmail.james.jmap.settings.JmapSettingsRepository;
 import com.linagora.tmail.james.jmap.settings.JmapSettingsRepositoryJavaUtils;
 import com.linagora.tmail.james.jmap.settings.MemoryJmapSettingsRepository;
 
-import dev.langchain4j.model.chat.StreamingChatLanguageModel;
 import reactor.core.publisher.Mono;
 
 @Disabled("Manual run. Requires a valid Linagora AI's API key to be run, and depends on the labelIds assigned in the MemoryLabelRepository setup.")
@@ -86,7 +86,7 @@ public class LinagoraLlmMailClassifierListenerTest implements LlmMailClassifierL
     private MessageManager aliceCustomMailbox;
     private HierarchicalConfiguration<ImmutableNode> listenerConfig;
     private StoreMailboxManager mailboxManager;
-    private StreamingChatLanguageModel chatLanguageModel;
+    private AttributedStreamingChatModel chatLanguageModel;
     private IdentityRepository identityRepository;
     private JmapSettingsRepository jmapSettingsRepository;
     private JmapSettingsRepositoryJavaUtils jmapSettingsRepositoryUtils;
@@ -145,8 +145,7 @@ public class LinagoraLlmMailClassifierListenerTest implements LlmMailClassifierL
             new LlmModel("openai/gpt-oss-120b"),
             URI.create("https://ai.linagora.com/api/v1/").toURL(),
             DEFAULT_TIMEOUT);
-        StreamChatLanguageModelFactory streamChatLanguageModelFactory = new StreamChatLanguageModelFactory();
-        chatLanguageModel = streamChatLanguageModelFactory.createChatLanguageModel(llmConfig);
+        chatLanguageModel = new OpenAiCompatibleStreamingChatModel(llmConfig);
         identityRepository = setUpIdentityRepository(tmailEventBus);
         jmapSettingsRepository = new MemoryJmapSettingsRepository();
         labelRepository = new MemoryLabelRepository(tmailEventBus);

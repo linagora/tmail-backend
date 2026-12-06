@@ -18,12 +18,17 @@
 
 package com.linagora.tmail.classifier.listener;
 
+import static net.javacrumbs.jsonunit.assertj.JsonAssertions.assertThatJson;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import jakarta.mail.Flags;
 import jakarta.mail.internet.AddressException;
@@ -55,13 +60,19 @@ import org.apache.james.mailbox.store.StoreMailboxManager;
 import org.apache.james.mailbox.store.SystemMailboxesProviderImpl;
 import org.apache.james.metrics.api.MetricFactory;
 import org.apache.james.metrics.tests.RecordingMetricFactory;
+import org.apache.james.mime4j.dom.Message;
 import org.apache.james.util.html.HtmlTextExtractor;
+import org.awaitility.Durations;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableMap;
 import com.linagora.tmail.classifier.prompt.DefaultPromptRetrieverFactory;
 import com.linagora.tmail.classifier.prompt.PromptRetriever;
+import com.linagora.tmail.common.chatlanguagemodel.AttributedStreamingChatModel;
+import com.linagora.tmail.common.chatlanguagemodel.GatewayAttribution;
 import com.linagora.tmail.james.jmap.event.ApplyWhenFilter;
 import com.linagora.tmail.james.jmap.event.IdentityCreationRequestBuilder;
 import com.linagora.tmail.james.jmap.label.LabelRepository;
@@ -77,7 +88,6 @@ import com.linagora.tmail.james.jmap.settings.MemoryJmapSettingsRepository;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.model.StreamingResponseHandler;
-import dev.langchain4j.model.chat.StreamingChatLanguageModel;
 import dev.langchain4j.model.output.Response;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -85,11 +95,13 @@ import reactor.core.scala.publisher.SMono;
 
 public class MockLlmMailClassifierListenerTest implements LlmMailClassifierListenerContract {
 
-    static class StubModel implements StreamingChatLanguageModel {
+    static class StubModel implements AttributedStreamingChatModel {
         volatile String llOutput;
+        final List<GatewayAttribution> attributions = new CopyOnWriteArrayList<>();
 
         @Override
-        public void generate(java.util.List<ChatMessage> messages, StreamingResponseHandler<AiMessage> handler) {
+        public void generate(GatewayAttribution attribution, List<ChatMessage> messages, StreamingResponseHandler<AiMessage> handler) {
+            attributions.add(attribution);
             handler.onNext(llOutput);
             handler.onComplete(Response.from(AiMessage.from(llOutput)));
         }
@@ -318,5 +330,34 @@ public class MockLlmMailClassifierListenerTest implements LlmMailClassifierListe
     @Override
     public String markLabelAsSave(String labelKeyword){
         return labelKeyword + "-save";
+    }
+
+    @Test
+    void classificationShouldNameTheOwnerOfTheMailboxAndTheClassifierService() throws Exception {
+        registerListenerToEventBus();
+        needActionsLlmHook();
+
+        aliceInbox.appendMessage(MessageManager.AppendCommand.builder()
+                .isDelivery(true)
+                .build(Message.Builder.of()
+                    .setSubject("URGENT - Production API Failure")
+                    .setMessageId("Message-ID")
+                    .setFrom(BOB.asString())
+                    .setTo(ALICE.asString())
+                    .setBody("Please acknowledge as soon as possible.", StandardCharsets.UTF_8)),
+            aliceSession);
+
+        CALMLY_AWAIT.atMost(Durations.TEN_SECONDS)
+            .untilAsserted(() -> assertThat(model.attributions).hasSize(1));
+
+        GatewayAttribution attribution = model.attributions.get(0);
+        assertThat(attribution.headers()).isEqualTo(Map.of("x-litellm-customer-id", "email:alice@example.com"));
+        assertThatJson(attribution.applyTo(new ObjectMapper().createObjectNode()).toString()).isEqualTo("""
+            {
+              "metadata": {
+                "service_detail": "mail.classifier",
+                "initiator": "system"
+              }
+            }""");
     }
 }

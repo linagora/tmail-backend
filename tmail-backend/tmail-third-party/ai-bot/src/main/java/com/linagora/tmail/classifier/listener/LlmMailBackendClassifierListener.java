@@ -62,6 +62,9 @@ import com.google.common.collect.Sets;
 import com.google.inject.name.Named;
 import com.linagora.tmail.classifier.event.AIAnalysisNeeded;
 import com.linagora.tmail.classifier.prompt.PromptRetriever;
+import com.linagora.tmail.common.chatlanguagemodel.AiService;
+import com.linagora.tmail.common.chatlanguagemodel.AttributedStreamingChatModel;
+import com.linagora.tmail.common.chatlanguagemodel.GatewayAttribution;
 import com.linagora.tmail.james.jmap.label.LabelRepository;
 import com.linagora.tmail.james.jmap.model.Color;
 import com.linagora.tmail.james.jmap.model.DisplayName;
@@ -72,7 +75,6 @@ import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.StreamingResponseHandler;
-import dev.langchain4j.model.chat.StreamingChatLanguageModel;
 import dev.langchain4j.model.output.Response;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -111,7 +113,7 @@ public class LlmMailBackendClassifierListener implements EventListener.ReactiveG
 
     private final MailboxManager mailboxManager;
     private final MessageIdManager messageIdManager;
-    private final StreamingChatLanguageModel chatLanguageModel;
+    private final AttributedStreamingChatModel chatLanguageModel;
     private final HtmlTextExtractor htmlTextExtractor;
     private final MetricFactory metricFactory;
     private final IdentityRepository identityRepository;
@@ -123,7 +125,7 @@ public class LlmMailBackendClassifierListener implements EventListener.ReactiveG
     @Inject
     public LlmMailBackendClassifierListener(MailboxManager mailboxManager,
                                             MessageIdManager messageIdManager,
-                                            StreamingChatLanguageModel chatLanguageModel,
+                                            AttributedStreamingChatModel chatLanguageModel,
                                             HtmlTextExtractor htmlTextExtractor,
                                             IdentityRepository identityRepository,
                                             MetricFactory metricFactory,
@@ -231,8 +233,10 @@ public class LlmMailBackendClassifierListener implements EventListener.ReactiveG
     }
 
     private Mono<Void> performLlmClassification(LlmMailClassifierListener.ParsedMessage message, MailboxSession session, LlmUserPromptParameters llmUserPromptParameters, UserContext userContext) {
+        GatewayAttribution attribution = GatewayAttribution.of(AiService.CLASSIFIER, session.getUser());
+
         return Mono.from(metricFactory.decoratePublisherWithTimerMetric("llm-mail-prioritization-classifier",
-                callLlm(prompts.system(), llmUserPromptParameters.correspondingUserPrompt(prompts.userTemplate()))))
+                callLlm(attribution, prompts.system(), llmUserPromptParameters.correspondingUserPrompt(prompts.userTemplate()))))
             .doOnNext(llmOutput -> emitStructureLog(llmUserPromptParameters, llmOutput, userContext))
             .flatMap(llmOutput -> addFlags(message.messageResult(), session, llmOutput.flagsToSet(userContext)));
     }
@@ -335,12 +339,12 @@ public class LlmMailBackendClassifierListener implements EventListener.ReactiveG
         return body.substring(0, maxBodyLength) + "... [truncated]";
     }
 
-    private Mono<LlmOutput> callLlm(String systemPrompt, String userPrompt) {
+    private Mono<LlmOutput> callLlm(GatewayAttribution attribution, String systemPrompt, String userPrompt) {
         ChatMessage systemMessage = new SystemMessage(systemPrompt);
         ChatMessage userMessage = new UserMessage(userPrompt);
         List<ChatMessage> messages = List.of(systemMessage, userMessage);
 
-        return Mono.create(sink -> chatLanguageModel.generate(messages, new StreamingResponseHandler<>() {
+        return Mono.create(sink -> chatLanguageModel.generate(attribution, messages, new StreamingResponseHandler<>() {
             final StringBuilder result = new StringBuilder();
 
             @Override

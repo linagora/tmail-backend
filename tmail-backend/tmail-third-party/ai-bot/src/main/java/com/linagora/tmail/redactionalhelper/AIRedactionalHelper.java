@@ -21,9 +21,14 @@ package com.linagora.tmail.redactionalhelper;
 import java.io.IOException;
 import java.util.Optional;
 
+import org.apache.james.core.Username;
+
 import dev.ai4j.openai4j.OpenAiHttpException;
 import reactor.core.publisher.Mono;
 
 public interface AIRedactionalHelper {
-    Mono<String> suggestContent(String userInput, Optional<String> mailContent) throws OpenAiHttpException, IOException;
+    /**
+     * @param user the user the suggestion is made for: the model call is attributed to them
+     */
+    Mono<String> suggestContent(Username user, String userInput, Optional<String> mailContent) throws OpenAiHttpException, IOException;
 }

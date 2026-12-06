@@ -72,6 +72,8 @@ import org.junit.jupiter.api.Test;
 import com.google.common.collect.ImmutableMap;
 import com.linagora.tmail.classifier.prompt.DefaultPromptRetrieverFactory;
 import com.linagora.tmail.classifier.prompt.PromptRetriever;
+import com.linagora.tmail.common.chatlanguagemodel.AttributedStreamingChatModel;
+import com.linagora.tmail.common.chatlanguagemodel.GatewayAttribution;
 import com.linagora.tmail.james.jmap.event.ApplyWhenFilter;
 import com.linagora.tmail.james.jmap.event.IdentityCreationRequestBuilder;
 import com.linagora.tmail.james.jmap.label.LabelRepository;
@@ -86,7 +88,6 @@ import com.linagora.tmail.saas.model.SaaSAccount;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.model.StreamingResponseHandler;
-import dev.langchain4j.model.chat.StreamingChatLanguageModel;
 import dev.langchain4j.model.output.Response;
 
 import reactor.core.publisher.Mono;
@@ -96,11 +97,11 @@ class SaaSUserLabelCategorizationTest {
     static final Username ALICE = Username.of("alice@example.com");
     static final Username BOB = Username.of("bob@example.com");
 
-    static class StubModel implements StreamingChatLanguageModel {
+    static class StubModel implements AttributedStreamingChatModel {
         volatile String llOutput;
 
         @Override
-        public void generate(List<ChatMessage> messages, StreamingResponseHandler<AiMessage> handler) {
+        public void generate(GatewayAttribution attribution, List<ChatMessage> messages, StreamingResponseHandler<AiMessage> handler) {
             handler.onNext(llOutput);
             handler.onComplete(Response.from(AiMessage.from(llOutput)));
         }

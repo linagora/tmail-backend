@@ -52,8 +52,9 @@ import com.linagora.tmail.classifier.listener.LlmMailBackendClassifierListener;
 import com.linagora.tmail.classifier.listener.LlmMailClassifierListener;
 import com.linagora.tmail.classifier.prompt.DefaultPromptRetrieverFactory;
 import com.linagora.tmail.classifier.prompt.PromptRetriever;
+import com.linagora.tmail.common.chatlanguagemodel.AttributedStreamingChatModel;
 import com.linagora.tmail.common.chatlanguagemodel.LlmConfig;
-import com.linagora.tmail.common.chatlanguagemodel.StreamChatLanguageModelFactory;
+import com.linagora.tmail.common.chatlanguagemodel.OpenAiCompatibleStreamingChatModel;
 import com.linagora.tmail.james.jmap.event.ApplyWhenFilter;
 import com.linagora.tmail.rag.configuration.RagConfig;
 import com.linagora.tmail.rag.httpclient.OpenRagClient;
@@ -63,8 +64,6 @@ import com.linagora.tmail.redactionalhelper.AIRedactionalHelper;
 import com.linagora.tmail.redactionalhelper.LangchainAIRedactionalHelper;
 import com.linagora.tmail.scribe.ScribeClient;
 import com.linagora.tmail.scribe.ScribeConfiguration;
-
-import dev.langchain4j.model.chat.StreamingChatLanguageModel;
 
 public class AIBaseModule extends AbstractModule {
     private static final String AI_JMAP_CAPABILITY_APPLY_WHEN = "ai.jmap.capability.applyWhen";
@@ -163,8 +162,8 @@ public class AIBaseModule extends AbstractModule {
 
     @Provides
     @Singleton
-    public StreamingChatLanguageModel provideStreamingChatLanguageModel(LlmConfig config, StreamChatLanguageModelFactory chatLanguageModelFactory) {
-        return chatLanguageModelFactory.createChatLanguageModel(config);
+    public AttributedStreamingChatModel provideStreamingChatModel(LlmConfig config) {
+        return new OpenAiCompatibleStreamingChatModel(config);
     }
 
     @Provides

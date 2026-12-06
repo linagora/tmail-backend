@@ -24,7 +24,7 @@ import java.net.URI;
 
 import com.linagora.tmail.common.chatlanguagemodel.LlmConfig;
 import com.linagora.tmail.common.chatlanguagemodel.LlmModel;
-import com.linagora.tmail.common.chatlanguagemodel.StreamChatLanguageModelFactory;
+import com.linagora.tmail.common.chatlanguagemodel.OpenAiCompatibleStreamingChatModel;
 import jakarta.mail.internet.AddressException;
 
 import org.apache.james.core.MailAddress;
@@ -40,8 +40,6 @@ import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
-
-import dev.langchain4j.model.chat.StreamingChatLanguageModel;
 
 @Disabled("Requires a valid API key in order to be run")
 public class AIBotMailetTest {
@@ -70,9 +68,7 @@ public class AIBotMailetTest {
             URI.create("https://chat.lucie.ovh.linagora.com/v1/").toURL(),
             DEFAULT_TIMEOUT);
         botAddress = new MailAddress("gpt@localhost");
-        StreamChatLanguageModelFactory streamChatLanguageModelFactory = new StreamChatLanguageModelFactory();
-        StreamingChatLanguageModel chatLanguageModel = streamChatLanguageModelFactory.createChatLanguageModel(llmConfig);
-        testee = new AIBotMailet(llmConfig, botAddress, chatLanguageModel, new JsoupHtmlTextExtractor());
+        testee = new AIBotMailet(llmConfig, botAddress, new OpenAiCompatibleStreamingChatModel(llmConfig), new JsoupHtmlTextExtractor());
         mailetContext = Mockito.mock(MailetContext.class);
     }
 

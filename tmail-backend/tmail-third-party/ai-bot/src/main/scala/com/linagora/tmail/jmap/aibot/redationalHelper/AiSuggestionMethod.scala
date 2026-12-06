@@ -24,6 +24,7 @@ import com.linagora.tmail.jmap.aibot.json.AiBotSerializer
 import com.linagora.tmail.redactionalhelper.AIRedactionalHelper
 import eu.timepit.refined.auto._
 import jakarta.inject.Inject
+import org.apache.james.core.Username
 import org.apache.james.jmap.core.CapabilityIdentifier.{CapabilityIdentifier, JMAP_CORE}
 import org.apache.james.jmap.core.Invocation.{Arguments, MethodName}
 import org.apache.james.jmap.core.{ErrorCode, Invocation, SessionTranslator}
@@ -74,13 +75,18 @@ class AiSuggestionMethod @Inject()(val aiBotService: AIRedactionalHelper,
 
   private def suggest(invocation: InvocationWithContext, mailboxSession: MailboxSession, request: AiBotSuggestReplyRequest): SMono[InvocationWithContext] =
     SMono(getEmail(mailboxSession, request)
-      .flatMap(mailContent => aiBotService.suggestContent(request.userInput, mailContent))
+      .flatMap(mailContent => aiBotService.suggestContent(actor(mailboxSession), request.userInput, mailContent))
       .map(res => AiBotSuggestReplyResponse.from(request.accountId, res))
       .map(response => Invocation(
           methodName,
           Arguments(AiBotSerializer.serializeResponse(response).as[JsObject]),
           invocation.invocation.methodCallId))
       .map(InvocationWithContext(_, invocation.processingContext)))
+
+  // With a delegated account, the session is the one of the account (getUser) but the person who asks is the one
+  // who logged in: the suggestion is counted for them.
+  private def actor(mailboxSession: MailboxSession): Username =
+    mailboxSession.getLoggedInUser.orElse(mailboxSession.getUser)
 
   private def notEligible(invocation: InvocationWithContext): InvocationWithContext =
     InvocationWithContext(

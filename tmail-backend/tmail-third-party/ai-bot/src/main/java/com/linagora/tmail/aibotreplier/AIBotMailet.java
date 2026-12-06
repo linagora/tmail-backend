@@ -46,18 +46,23 @@ import org.apache.james.util.mime.MessageContentExtractor;
 import org.apache.mailet.Mail;
 import org.apache.mailet.MailetException;
 import org.apache.mailet.base.GenericMailet;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.github.fge.lambdas.Throwing;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Strings;
 import com.google.common.collect.ImmutableList;
+import com.linagora.tmail.common.chatlanguagemodel.AiService;
+import com.linagora.tmail.common.chatlanguagemodel.AttributedStreamingChatModel;
+import com.linagora.tmail.common.chatlanguagemodel.GatewayAttribution;
 import com.linagora.tmail.common.chatlanguagemodel.LlmConfig;
 
+import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.StreamingResponseHandler;
-import dev.langchain4j.model.chat.StreamingChatLanguageModel;
 import dev.langchain4j.model.output.Response;
 
 
@@ -100,13 +105,15 @@ import dev.langchain4j.model.output.Response;
 public class AIBotMailet extends GenericMailet {
     public static String BOT_ADDRESS_PARAMETER_NAME = "botAddress";
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(AIBotMailet.class);
+
     private final HtmlTextExtractor htmlTextExtractor;
     private LlmConfig config;
     private MailAddress botAddress;
-    private StreamingChatLanguageModel chatLanguageModel;
+    private AttributedStreamingChatModel chatLanguageModel;
 
     @Inject
-    public AIBotMailet(LlmConfig llmConfig, StreamingChatLanguageModel chatLanguageModel, HtmlTextExtractor htmlTextExtractor) {
+    public AIBotMailet(LlmConfig llmConfig, AttributedStreamingChatModel chatLanguageModel, HtmlTextExtractor htmlTextExtractor) {
         this.config = llmConfig;
         this.chatLanguageModel = chatLanguageModel;
         this.htmlTextExtractor = htmlTextExtractor;
@@ -120,7 +127,7 @@ public class AIBotMailet extends GenericMailet {
         }
     }
 
-    public AIBotMailet(LlmConfig llmConfig, MailAddress botAddress, StreamingChatLanguageModel chatLanguageModel, HtmlTextExtractor htmlTextExtractor) {
+    public AIBotMailet(LlmConfig llmConfig, MailAddress botAddress, AttributedStreamingChatModel chatLanguageModel, HtmlTextExtractor htmlTextExtractor) {
         Preconditions.checkNotNull(botAddress);
 
         this.config = llmConfig;
@@ -148,8 +155,15 @@ public class AIBotMailet extends GenericMailet {
             return;
         }
 
+        Optional<MailAddress> sender = mail.getMaybeSender().asOptional();
+        if (sender.isEmpty()) {
+            // The model call is counted for the sender of the mail, and the answer goes to the sender
+            LOGGER.info("Not answering the mail {}: it has no sender", mail.getName());
+            return;
+        }
+
         try {
-            String llmAnswer = askChatLanguageModel(mail);
+            String llmAnswer = askChatLanguageModel(sender.get(), mail);
             MimeMessage replyMimeMessage = evaluateReplyMimeMessage(mail, llmAnswer);
 
             getMailetContext()
@@ -163,13 +177,13 @@ public class AIBotMailet extends GenericMailet {
         return mail.getMaybeSender().equals(MaybeSender.of(botAddress));
     }
 
-    private String askChatLanguageModel(Mail mail) throws IOException, MessagingException, InterruptedException, ExecutionException {
+    private String askChatLanguageModel(MailAddress sender, Mail mail) throws IOException, MessagingException, InterruptedException, ExecutionException {
         ChatMessage systemMessage = new SystemMessage("You are a helpful mailing chatbot. Respond to the following email as a chatbot, not as the recipient. ");
         ChatMessage userMessage = new UserMessage(evaluatePrompt(mail));
         List<ChatMessage> messages = ImmutableList.of(systemMessage, userMessage);
         CompletableFuture<String> future = new CompletableFuture<>();
 
-        chatLanguageModel.generate(messages, new StreamingResponseHandler() {
+        chatLanguageModel.generate(GatewayAttribution.of(AiService.BOT, sender), messages, new StreamingResponseHandler<>() {
             StringBuilder result = new StringBuilder();
 
             @Override
@@ -178,7 +192,7 @@ public class AIBotMailet extends GenericMailet {
             }
 
             @Override
-            public void onComplete(Response response) {
+            public void onComplete(Response<AiMessage> response) {
                 future.complete(result.toString());
             }
 
