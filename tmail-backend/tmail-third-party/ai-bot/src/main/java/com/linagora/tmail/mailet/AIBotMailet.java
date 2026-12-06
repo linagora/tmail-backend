@@ -23,9 +23,8 @@ import jakarta.inject.Inject;
 import org.apache.james.core.MailAddress;
 import org.apache.james.util.html.HtmlTextExtractor;
 
+import com.linagora.tmail.common.chatlanguagemodel.ChatModelProvider;
 import com.linagora.tmail.common.chatlanguagemodel.LlmConfig;
-
-import dev.langchain4j.model.chat.StreamingChatLanguageModel;
 
 /**
  * Backward-compatible wrapper for the renamed AIBotMailet.
@@ -38,11 +37,11 @@ import dev.langchain4j.model.chat.StreamingChatLanguageModel;
 public class AIBotMailet extends com.linagora.tmail.aibotreplier.AIBotMailet {
 
     @Inject
-    public AIBotMailet(LlmConfig llmConfig, StreamingChatLanguageModel chatLanguageModel, HtmlTextExtractor htmlTextExtractor) {
-        super(llmConfig, chatLanguageModel, htmlTextExtractor);
+    public AIBotMailet(LlmConfig llmConfig, ChatModelProvider chatModelProvider, HtmlTextExtractor htmlTextExtractor) {
+        super(llmConfig, chatModelProvider, htmlTextExtractor);
     }
 
-    public AIBotMailet(LlmConfig llmConfig, MailAddress botAddress, StreamingChatLanguageModel chatLanguageModel, HtmlTextExtractor htmlTextExtractor) {
-        super(llmConfig, botAddress, chatLanguageModel, htmlTextExtractor);
+    public AIBotMailet(LlmConfig llmConfig, MailAddress botAddress, ChatModelProvider chatModelProvider, HtmlTextExtractor htmlTextExtractor) {
+        super(llmConfig, botAddress, chatModelProvider, htmlTextExtractor);
     }
 }

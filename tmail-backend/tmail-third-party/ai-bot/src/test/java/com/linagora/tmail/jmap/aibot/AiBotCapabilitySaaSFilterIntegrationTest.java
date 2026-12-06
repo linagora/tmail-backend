@@ -80,9 +80,9 @@ class AiBotCapabilitySaaSFilterIntegrationTest {
         }
 
         @Override
-        public Mono<String> suggestContent(String userInput, Optional<String> mailContent) throws IOException {
+        public Mono<String> suggestContent(Username user, String userInput, Optional<String> mailContent) throws IOException {
             suggestContentCalls.incrementAndGet();
-            return delegate.suggestContent(userInput, mailContent);
+            return delegate.suggestContent(user, userInput, mailContent);
         }
 
         int suggestContentCalls() {

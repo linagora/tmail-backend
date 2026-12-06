@@ -26,17 +26,20 @@ import java.util.regex.Pattern;
 
 import jakarta.inject.Inject;
 
+import org.apache.james.core.Username;
+
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Strings;
 import com.google.common.collect.ImmutableList;
+import com.linagora.tmail.common.chatlanguagemodel.AiCall;
+import com.linagora.tmail.common.chatlanguagemodel.ChatModelProvider;
 
 import dev.ai4j.openai4j.OpenAiHttpException;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.StreamingResponseHandler;
-import dev.langchain4j.model.chat.StreamingChatLanguageModel;
 import dev.langchain4j.model.output.Response;
 import reactor.core.publisher.Mono;
 
@@ -57,19 +60,19 @@ public class LangchainAIRedactionalHelper implements AIRedactionalHelper {
         "Make sure the email clearly conveys the intended message and suggestions in an appropriate tone and language.\n\n" +
         "Generate only one version of the email, and act as the sender.";
 
-    private final StreamingChatLanguageModel chatLanguageModel;
+    private final ChatModelProvider chatModelProvider;
 
     @Inject
-    public LangchainAIRedactionalHelper(StreamingChatLanguageModel chatLanguageModel) {
-        this.chatLanguageModel = chatLanguageModel;
+    public LangchainAIRedactionalHelper(ChatModelProvider chatModelProvider) {
+        this.chatModelProvider = chatModelProvider;
     }
 
-    public Mono<String> suggestContent(String userInput, Optional<String> mailContent) throws OpenAiHttpException, IOException {
+    public Mono<String> suggestContent(Username user, String userInput, Optional<String> mailContent) throws OpenAiHttpException, IOException {
         Preconditions.checkArgument(!Strings.isNullOrEmpty(userInput), "User input cannot be null or empty");
         List<ChatMessage> messages = buildMessages(userInput, mailContent);
 
         return Mono.create(sink -> {
-            chatLanguageModel.generate(messages, new StreamingResponseHandler() {
+            chatModelProvider.forCall(AiCall.replySuggestion(user)).generate(messages, new StreamingResponseHandler() {
                 StringBuilder result = new StringBuilder();
 
                 @Override

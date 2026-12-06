@@ -14,6 +14,21 @@ You can also find more detailed instructions for releases under the respective s
 
 ## Unreleased
 
+### AI calls name their user
+
+Concerned product: all TMail products running the AI features (`ai.properties`)
+
+Every model call (label classifier, reply suggestion, Scribe relay, AI bot) now names the user it is counted against
+(`user` body field and `x-litellm-customer-id` header, `email:<address>`) and its kind (`x-ai-call-kind` and
+`x-ai-call-initiator` headers), for the per-user quotas of the deployment's AI gateway (LiteLLM). To go through the
+gateway, set `baseURL` / `scribe.url` to it and `apiKey` / `scribe.token` to the key it issued to Twake Mail.
+
+Behaviour changes:
+- The Scribe relay rejects request bodies that are not a JSON object with a `400` status instead of forwarding them.
+- The AI bot mailet no longer answers mails without sender.
+- Extensions injecting the shared `StreamingChatLanguageModel` must inject `ChatModelProvider` and get the model of each call
+with `forCall(AiCall)`.
+
 ## 1.0.24-rc1
 
 Note: this section is in progress. It will be updated during all the development process until the release.

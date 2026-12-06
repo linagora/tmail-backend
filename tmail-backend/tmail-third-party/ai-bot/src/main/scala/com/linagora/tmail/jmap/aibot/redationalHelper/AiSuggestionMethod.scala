@@ -74,7 +74,7 @@ class AiSuggestionMethod @Inject()(val aiBotService: AIRedactionalHelper,
 
   private def suggest(invocation: InvocationWithContext, mailboxSession: MailboxSession, request: AiBotSuggestReplyRequest): SMono[InvocationWithContext] =
     SMono(getEmail(mailboxSession, request)
-      .flatMap(mailContent => aiBotService.suggestContent(request.userInput, mailContent))
+      .flatMap(mailContent => aiBotService.suggestContent(mailboxSession.getUser, request.userInput, mailContent))
       .map(res => AiBotSuggestReplyResponse.from(request.accountId, res))
       .map(response => Invocation(
           methodName,
