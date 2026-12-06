@@ -14,6 +14,8 @@ You can also find more detailed instructions for releases under the respective s
 
 ## Unreleased
 
+## 1.0.24-rc1
+
 Note: this section is in progress. It will be updated during all the development process until the release.
 
 ### Per domain DKIM signing
@@ -360,6 +362,33 @@ A user can now hold at most `tmail.keystore.max.keys.per.user` PGP public keys, 
 Concerned products: all TMail applications with IMAP
 
 A literal read as a string, including a `SETMETADATA` value, is refused with `BAD` above 8 KiB, before being read. Message literals (APPEND) keep their own limits. An annotation size limit configured above 8 KiB is capped to 8 KiB. Check that clients storing large annotations are not impacted.
+
+### CalDAV: esn-sabre 2.4.7.2 or later is required
+
+Concerned products: deployments using the OpenPaaS / esn-sabre calendar integration (`openpaas.properties`)
+
+Twake Mail now looks calendar events up by UID with a single `POST /calendars/{userId}/events` request carrying `{"uid": ...}`. It no longer lists the user calendars with `PROPFIND` and sends a UID-filtered `REPORT` to each one. This query API is backed by the MongoDB UID index and exists from esn-sabre 2.4.7.2.
+
+Upgrade esn-sabre to 2.4.7.2 or later before deploying this version of Twake Mail. Otherwise the event lookups by UID fail.
+
+### JMAP: attachment limits are enforced when an email is created
+
+Concerned products: all TMail applications using JMAP `Email/set` and `Email/send`
+
+James now enforces `maxSizeAttachmentsPerEmail` and a new attachment count limit when it builds the email. Twake Mail passes the configured limits to James. An email exceeding either limit is answered with `tooLarge`.
+
+- `maxSizeAttachmentsPerEmail`: the total size of the attachments, unchanged in name.
+- `max.attachments.per.mail`: the number of attachments, 256 by default.
+
+Check that your users do not legitimately send more than 256 attachments in one email. If they do, raise `max.attachments.per.mail` in `jmap.properties`.
+
+### RemoteDelivery: REQUIRETLS mail needs a validated certificate
+
+Concerned products: all TMail applications sending mail through `RemoteDelivery`
+
+Mail sent with `REQUIRETLS` (RFC 8689) is now delivered only to servers whose certificate is valid. The opportunistic settings of the shipped configurations (`verifyServerIdentity=false`, `mail.smtp.ssl.trust=*`) used to let such mail go to any server offering STARTTLS. For this mail, the server identity is now checked and the certificate is validated against the JVM trust store, or against the configured socket factory class.
+
+Delivery of `REQUIRETLS` mail to a server with a self-signed, expired or mismatching certificate now fails. If you rely on a private CA, add it to the JVM trust store of the TMail nodes. Mail sent without `REQUIRETLS` keeps the opportunistic behaviour.
 
 ## 1.0.23.1
 
