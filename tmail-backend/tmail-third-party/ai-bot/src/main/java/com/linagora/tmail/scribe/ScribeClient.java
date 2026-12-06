@@ -23,8 +23,10 @@ import jakarta.inject.Inject;
 
 import org.apache.james.core.Username;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.linagora.tmail.common.chatlanguagemodel.AiCall;
 import com.linagora.tmail.common.httpclient.AiHttpClientConfiguration;
@@ -39,7 +41,10 @@ public class ScribeClient {
     private static final String CONTENT_TYPE_HEADER = "Content-Type";
     private static final String APPLICATION_JSON = "application/json";
     private static final String CHAT_COMPLETIONS_ENDPOINT = "/v1/chat/completions";
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper()
+        .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+        .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+        .setNodeFactory(JsonNodeFactory.withExactBigDecimals(true));
 
     private final HttpClient httpClient;
 

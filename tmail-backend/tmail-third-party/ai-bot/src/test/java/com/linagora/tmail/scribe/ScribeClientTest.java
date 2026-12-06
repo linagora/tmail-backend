@@ -33,6 +33,8 @@ import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.linagora.tmail.extension.WireMockAiServerExtension;
 
@@ -176,6 +178,38 @@ public class ScribeClientTest {
             .isInstanceOf(IllegalArgumentException.class);
 
         verify(0, postRequestedFor(urlMatching(CHAT_COMPLETIONS_ENDPOINT)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"messages\": []} trailing-garbage", "{\"messages\": []} {\"messages\": []}", ""})
+    void proxyChatCompletionsShouldRejectPayloadsThatAreNotASingleJsonObject(String payload) {
+        assertThatThrownBy(() -> client.proxyChatCompletions(BOB, payload.getBytes(StandardCharsets.UTF_8)).block())
+            .isInstanceOf(IllegalArgumentException.class);
+
+        verify(0, postRequestedFor(urlMatching(CHAT_COMPLETIONS_ENDPOINT)));
+    }
+
+    @Test
+    void proxyChatCompletionsShouldAcceptTrailingWhitespaces() {
+        wireMockRagServerExtension.setChatCompletionResponse(200, "{}");
+
+        client.proxyChatCompletions(BOB, "{\"messages\": []} \n\t ".getBytes(StandardCharsets.UTF_8)).block();
+
+        verify(1, postRequestedFor(urlMatching(CHAT_COMPLETIONS_ENDPOINT)));
+    }
+
+    @Test
+    void proxyChatCompletionsShouldKeepTheExactNumbersSentByTheClient() {
+        wireMockRagServerExtension.setChatCompletionResponse(200, "{}");
+
+        String incomingPayload = """
+            {"messages": [], "temperature": 1.0, "metadata": {"threshold": 0.12345678901234567890123456789}}""";
+
+        client.proxyChatCompletions(BOB, incomingPayload.getBytes(StandardCharsets.UTF_8)).block();
+
+        verify(postRequestedFor(urlMatching(CHAT_COMPLETIONS_ENDPOINT))
+            .withRequestBody(containing("\"temperature\":1.0"))
+            .withRequestBody(containing("\"threshold\":0.12345678901234567890123456789")));
     }
 
     @Test

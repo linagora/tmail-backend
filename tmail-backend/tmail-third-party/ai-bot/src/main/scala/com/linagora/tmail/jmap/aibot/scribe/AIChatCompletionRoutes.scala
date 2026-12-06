@@ -91,6 +91,7 @@ class AIChatCompletionRoutes @Inject()(@Named(InjectionKeys.RFC_8621) val authen
         .receive()
         .aggregate()
         .asByteArray())
+      .switchIfEmpty(SMono.just(Array.emptyByteArray))
       .flatMap(input => SMono.fromPublisher(metricFactory.decoratePublisherWithTimerMetric("JMAP-ai-chat-completion",
           scribeClient.proxyChatCompletions(user, input))))
       .flatMap(result => sendResponse(response, result)

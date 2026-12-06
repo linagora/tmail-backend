@@ -65,4 +65,12 @@ class AiCallTest {
                 "x-ai-call-kind", "mail-classifier",
                 "x-ai-call-initiator", "system"));
     }
+
+    @Test
+    void headersShouldNotNameAUserWhoseAddressIsNotAscii() {
+        assertThat(AiCall.bot(Username.of("bob@grå.example")).headers())
+            .isEqualTo(Map.of(
+                "x-ai-call-kind", "bot",
+                "x-ai-call-initiator", "user"));
+    }
 }

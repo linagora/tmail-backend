@@ -19,9 +19,11 @@
 package com.linagora.tmail.common.chatlanguagemodel;
 
 import java.util.Map;
+import java.util.Optional;
 
 import org.apache.james.core.Username;
 
+import com.google.common.base.CharMatcher;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableMap;
 
@@ -39,6 +41,7 @@ public record AiCall(Username user, Kind kind) {
     public static final String INITIATOR_METADATA_KEY = "initiator";
 
     private static final String EMAIL_CUSTOMER_PREFIX = "email:";
+    private static final CharMatcher HEADER_VALUE_CHARS = CharMatcher.inRange(' ', '~');
 
     public enum Initiator {
         SYSTEM("system"),
@@ -112,11 +115,21 @@ public record AiCall(Username user, Kind kind) {
     /**
      * langchain4j 0.36 can not set the request body's {@code metadata}: the kind and initiator of the call
      * are also carried by headers, so that the gateway gets them for every call.
+     *
+     * <p>HTTP clients reject non ASCII header values: the customer id of a user with an internationalized
+     * address is then only carried by the request body's {@code user}.</p>
      */
     public Map<String, String> headers() {
-        return ImmutableMap.of(
-            CUSTOMER_ID_HEADER, customerId(),
-            KIND_HEADER, kind.value(),
-            INITIATOR_HEADER, kind.initiator().value());
+        ImmutableMap.Builder<String, String> headers = ImmutableMap.builder();
+        customerIdHeaderValue().ifPresent(customerId -> headers.put(CUSTOMER_ID_HEADER, customerId));
+        return headers
+            .put(KIND_HEADER, kind.value())
+            .put(INITIATOR_HEADER, kind.initiator().value())
+            .build();
+    }
+
+    private Optional<String> customerIdHeaderValue() {
+        return Optional.of(customerId())
+            .filter(HEADER_VALUE_CHARS::matchesAllOf);
     }
 }

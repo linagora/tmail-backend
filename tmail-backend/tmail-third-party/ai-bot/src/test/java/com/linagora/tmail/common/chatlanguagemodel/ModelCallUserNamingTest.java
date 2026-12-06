@@ -19,6 +19,7 @@
 package com.linagora.tmail.common.chatlanguagemodel;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.absent;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
@@ -95,6 +96,31 @@ class ModelCallUserNamingTest {
         generate(call);
 
         wireMockExtension.verify(calledFor(call));
+    }
+
+    @Test
+    void callsShouldNameAUserWhoseAddressIsNotAsciiInTheBodyOnly() throws Exception {
+        AiCall call = AiCall.bot(Username.of("bob@grå.example"));
+
+        generate(call);
+
+        wireMockExtension.verify(postRequestedFor(urlPathMatching(CHAT_COMPLETIONS_ENDPOINT))
+            .withHeader("x-litellm-customer-id", absent())
+            .withHeader("x-ai-call-kind", equalTo(call.kind().value()))
+            .withHeader("x-ai-call-initiator", equalTo(call.kind().initiator().value()))
+            .withRequestBody(matchingJsonPath("$.user", equalTo(call.customerId()))));
+    }
+
+    @Test
+    void callsOfAnotherKindForTheSameUserShouldNotShareTheModel() throws Exception {
+        assertThat(chatModelProvider.forCall(AiCall.bot(BOB)))
+            .isNotSameAs(chatModelProvider.forCall(AiCall.replySuggestion(BOB)));
+
+        generate(AiCall.bot(BOB));
+        generate(AiCall.replySuggestion(BOB));
+
+        wireMockExtension.verify(calledFor(AiCall.bot(BOB)));
+        wireMockExtension.verify(calledFor(AiCall.replySuggestion(BOB)));
     }
 
     @Test

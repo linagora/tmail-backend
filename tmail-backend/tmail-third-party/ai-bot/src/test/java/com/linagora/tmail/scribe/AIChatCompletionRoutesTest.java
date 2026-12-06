@@ -210,6 +210,17 @@ class AIChatCompletionRoutesTest {
     }
 
     @Test
+    void jmapAiChatCompletionsRouteShouldRejectEmptyBody() {
+        given()
+        .when()
+            .post()
+        .then()
+            .statusCode(SC_BAD_REQUEST);
+
+        WireMock.verify(0, WireMock.postRequestedFor(WireMock.urlPathMatching("/v1/chat/completions")));
+    }
+
+    @Test
     void jmapAiChatCompletionsRouteShouldReturnErrorWhenWrongAuth(GuiceJamesServer jamesServer) {
         String incomingPayload = "{test_wrong_auth}";
 
