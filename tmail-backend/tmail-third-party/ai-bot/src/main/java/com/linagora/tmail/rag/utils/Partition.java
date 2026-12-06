@@ -18,14 +18,19 @@
 
 package com.linagora.tmail.rag.utils;
 
+import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.apache.james.core.Domain;
 import org.apache.james.core.Username;
 
 import com.google.common.base.CharMatcher;
 import com.google.common.base.Preconditions;
+import com.google.common.collect.ImmutableMap;
 
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 public record Partition(String partitionName) {
@@ -33,6 +38,8 @@ public record Partition(String partitionName) {
     public static final String DOMAIN_NAME_PLACEHOLDER = "{domainName}";
     public static final String WORKSPACE_PLACEHOLDER = "{workspace}";
 
+    private static final Pattern PLACEHOLDERS = Pattern.compile(
+        Pattern.quote(LOCAL_PART_PLACEHOLDER) + "|" + Pattern.quote(DOMAIN_NAME_PLACEHOLDER) + "|" + Pattern.quote(WORKSPACE_PLACEHOLDER));
     private static final CharMatcher FORBIDDEN_CHARACTERS = CharMatcher.anyOf("/\\?#%")
         .or(CharMatcher.javaIsoControl());
 
@@ -83,14 +90,29 @@ public record Partition(String partitionName) {
         public Mono<Partition> forUsername(Username username) {
             return workspaceResolver.resolve(username)
                 .map(workspace -> interpolate(pattern, username, Optional.of(workspace)))
-                .switchIfEmpty(Mono.fromCallable(() -> interpolate(fallbackPattern, username, Optional.empty())));
+                .switchIfEmpty(fallbackPartition(username));
+        }
+
+        /**
+         * Every partition that may hold documents of {@code username}: the current one, and the fallback one in which
+         * documents were indexed before the user got a workspace.
+         */
+        public Flux<Partition> candidatesForUsername(Username username) {
+            return Flux.concat(forUsername(username), fallbackPartition(username))
+                .distinct();
+        }
+
+        private Mono<Partition> fallbackPartition(Username username) {
+            return Mono.fromCallable(() -> interpolate(fallbackPattern, username, Optional.empty()));
         }
 
         private static Partition interpolate(String pattern, Username username, Optional<Workspace> workspace) {
-            String partitionName = pattern
-                .replace(LOCAL_PART_PLACEHOLDER, username.getLocalPart())
-                .replace(DOMAIN_NAME_PLACEHOLDER, domainName(pattern, username))
-                .replace(WORKSPACE_PLACEHOLDER, workspace.map(Workspace::host).orElse(""));
+            Map<String, String> placeholderValues = ImmutableMap.of(
+                LOCAL_PART_PLACEHOLDER, username.getLocalPart(),
+                DOMAIN_NAME_PLACEHOLDER, domainName(pattern, username),
+                WORKSPACE_PLACEHOLDER, workspace.map(Workspace::host).orElse(""));
+            String partitionName = PLACEHOLDERS.matcher(pattern)
+                .replaceAll(placeholder -> Matcher.quoteReplacement(placeholderValues.get(placeholder.group())));
             return new Partition(partitionName);
         }
 

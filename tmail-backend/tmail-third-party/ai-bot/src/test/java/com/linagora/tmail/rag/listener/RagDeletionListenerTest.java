@@ -64,6 +64,7 @@ import com.linagora.tmail.james.jmap.settings.JmapSettingsRepositoryJavaUtils;
 import com.linagora.tmail.james.jmap.settings.MemoryJmapSettingsRepository;
 import com.linagora.tmail.rag.httpclient.OpenRagClient;
 import com.linagora.tmail.rag.utils.Partition;
+import com.linagora.tmail.rag.utils.Workspace;
 
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -79,6 +80,8 @@ public class RagDeletionListenerTest {
     private MailboxSessionMapperFactory mapperFactory;
     private MailboxMapper mailboxMapper;
     private MessageIdMapper messageIdMapper;
+    private SessionProvider sessionProvider;
+    private OpenRagClient openRagClient;
 
     @BeforeEach
     void setUp() {
@@ -96,14 +99,14 @@ public class RagDeletionListenerTest {
         configuration.addProperty("openrag.ssl.trust.all.certs", "true");
         configuration.addProperty("openrag.partition.pattern", "{localPart}.twake.{domainName}");
         RagConfig ragConfig = RagConfig.from(configuration);
-        OpenRagClient openRagClient = new OpenRagClient(ragConfig);
+        openRagClient = new OpenRagClient(ragConfig);
         Partition.Factory partitionFactory = Partition.Factory.fromPattern(ragConfig.getPartitionPattern());
 
         jmapSettingsRepository = new MemoryJmapSettingsRepository();
         jmapSettingsRepositoryUtils = new JmapSettingsRepositoryJavaUtils(jmapSettingsRepository);
 
         MailboxSession session = mock(MailboxSession.class);
-        SessionProvider sessionProvider = mock(SessionProvider.class);
+        sessionProvider = mock(SessionProvider.class);
         mapperFactory = mock(MailboxSessionMapperFactory.class);
         mailboxMapper = mock(MailboxMapper.class);
         messageIdMapper = mock(MessageIdMapper.class);
@@ -273,5 +276,57 @@ public class RagDeletionListenerTest {
             .pollDelay(1, TimeUnit.SECONDS)
             .atMost(2, TimeUnit.SECONDS)
             .untilAsserted(() -> verify(0, deleteRequestedFor(urlMatching("/indexer/partition/.*/file/.*"))));
+    }
+
+    @Test
+    void shouldNotDeleteRagDocumentWhenAnotherUserOfTheSameWorkspaceStillReferencesMessage() {
+        wireMockRagServerExtension.setRagIndexerDeleteResponse(204, "");
+
+        Username username = Username.of("bob@domain.tld");
+        jmapSettingsRepositoryUtils.reset(username, ImmutableMap.of("ai.rag.enabled", "true"));
+        when(messageIdMapper.findMailboxesReactive(TestMessageId.of(1))).thenReturn(Flux.just(InMemoryId.of(2)));
+        Mailbox mailbox = mock(Mailbox.class);
+        when(mailboxMapper.findMailboxById(InMemoryId.of(2))).thenReturn(Mono.just(mailbox));
+        when(mailbox.getUser()).thenReturn(Username.of("alice@domain.tld"));
+
+        Mono.from(workspaceListener().reactiveEvent(contentDeletionEvent(username))).block();
+
+        verify(0, deleteRequestedFor(urlMatching("/indexer/partition/.*/file/.*")));
+    }
+
+    @Test
+    void shouldDeleteRagDocumentFromBothWorkspaceAndFallbackPartitions() {
+        wireMockRagServerExtension.setRagIndexerDeleteResponse(204, "");
+
+        Username username = Username.of("bob@domain.tld");
+        jmapSettingsRepositoryUtils.reset(username, ImmutableMap.of("ai.rag.enabled", "true"));
+
+        Mono.from(workspaceListener().reactiveEvent(contentDeletionEvent(username))).block();
+
+        verify(1, deleteRequestedFor(urlMatching("/indexer/partition/workplace\\.domain\\.tld/file/.*")));
+        verify(1, deleteRequestedFor(urlMatching("/indexer/partition/bob\\.twake\\.domain\\.tld/file/.*")));
+    }
+
+    private RagDeletionListener workspaceListener() {
+        Partition.Factory sharedWorkspacePartitionFactory = Partition.Factory.fromWorkspacePattern("{workspace}", "{localPart}.twake.{domainName}",
+            any -> Mono.justOrEmpty(Workspace.fromAttributeValue("https://workplace.domain.tld/")));
+        return new RagDeletionListener(jmapSettingsRepository, sessionProvider, mapperFactory, sharedWorkspacePartitionFactory, openRagClient);
+    }
+
+    private static MailboxEvents.MessageContentDeletionEvent contentDeletionEvent(Username username) {
+        return new MailboxEvents.MessageContentDeletionEvent(
+            Event.EventId.random(),
+            username,
+            InMemoryId.of(1),
+            MailboxACL.EMPTY,
+            TestMessageId.of(1),
+            123L,
+            Instant.now(),
+            new Flags(),
+            false,
+            Optional.of("headerBlobId"),
+            Optional.empty(),
+            "bodyBlobId",
+            Optional.empty());
     }
 }
