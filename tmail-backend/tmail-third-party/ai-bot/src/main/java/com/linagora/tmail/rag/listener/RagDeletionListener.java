@@ -84,22 +84,32 @@ public class RagDeletionListener implements EventListener.ReactiveGroupEventList
     @Override
     public Publisher<Void> reactiveEvent(Event event) {
         if (event instanceof MailboxEvents.MessageContentDeletionEvent contentDeletionEvent) {
-            return isUnreferencedByUser(contentDeletionEvent)
-                .filter(Boolean::booleanValue)
-                .filterWhen(any -> aiRagSettingEnabled(contentDeletionEvent.getUsername()))
+            return aiRagSettingEnabled(contentDeletionEvent.getUsername())
+                .flatMap(any -> partitionFactory.forUsername(contentDeletionEvent.getUsername()))
+                .filterWhen(partition -> isUnreferencedInPartition(contentDeletionEvent, partition))
                 .flatMap(any -> deleteRagDocument(contentDeletionEvent));
         }
 
         return Mono.empty();
     }
 
-    private Mono<Boolean> isUnreferencedByUser(MailboxEvents.MessageContentDeletionEvent contentDeletionEvent) {
+    private Mono<Boolean> isUnreferencedInPartition(MailboxEvents.MessageContentDeletionEvent contentDeletionEvent, Partition partition) {
         return mapperFactory.getMessageIdMapper(session)
             .findMailboxesReactive(contentDeletionEvent.messageId())
             .filter(mailboxId -> !mailboxId.equals(contentDeletionEvent.mailboxId()))
             .flatMap(this::retrieveMailboxUser)
-            .any(contentDeletionEvent.getUsername()::equals)
+            .distinct()
+            .filterWhen(owner -> sharesPartition(owner, contentDeletionEvent.getUsername(), partition))
+            .hasElements()
             .map(FunctionalUtils.negate());
+    }
+
+    private Mono<Boolean> sharesPartition(Username owner, Username deletingUser, Partition deletingUserPartition) {
+        if (owner.equals(deletingUser)) {
+            return Mono.just(true);
+        }
+        return partitionFactory.forUsername(owner)
+            .map(deletingUserPartition::equals);
     }
 
     private Mono<Username> retrieveMailboxUser(MailboxId mailboxId) {
@@ -116,8 +126,9 @@ public class RagDeletionListener implements EventListener.ReactiveGroupEventList
     }
 
     private Mono<Void> deleteRagDocument(MailboxEvents.MessageContentDeletionEvent contentDeletionEvent) {
-        return partitionFactory.forUsername(contentDeletionEvent.getUsername())
-            .flatMap(partition -> deleteRagDocument(contentDeletionEvent, partition));
+        return partitionFactory.candidatesForUsername(contentDeletionEvent.getUsername())
+            .flatMap(partition -> deleteRagDocument(contentDeletionEvent, partition))
+            .then();
     }
 
     private Mono<Void> deleteRagDocument(MailboxEvents.MessageContentDeletionEvent contentDeletionEvent, Partition partition) {

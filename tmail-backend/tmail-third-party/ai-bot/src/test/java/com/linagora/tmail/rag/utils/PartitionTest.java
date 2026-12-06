@@ -94,4 +94,30 @@ class PartitionTest {
         assertThatThrownBy(() -> Partition.Factory.fromWorkspacePattern("{workspace}", "{localPart}", ALICE_ONLY_WORKSPACE))
             .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void forUsernameShouldNotExpandPlaceholdersInsertedFromTheUsername() {
+        Partition.Factory factory = Partition.Factory.fromWorkspacePattern("{workspace}", ADDRESS_PATTERN, ALICE_ONLY_WORKSPACE);
+        Username username = Username.fromLocalPartWithDomain("bob{workspace}{domainName}", Domain.of("example.com"));
+
+        assertThat(factory.forUsername(username).block())
+            .isEqualTo(new Partition("bob{workspace}{domainname}.twake.example.com"));
+    }
+
+    @Test
+    void candidatesForUsernameShouldIncludeTheFallbackPartitionWhenWorkspaceResolved() {
+        Partition.Factory factory = Partition.Factory.fromWorkspacePattern("{workspace}", ADDRESS_PATTERN, ALICE_ONLY_WORKSPACE);
+
+        assertThat(factory.candidatesForUsername(ALICE).collectList().block())
+            .containsExactly(new Partition("jeanpierremartin.workplace.example"),
+                new Partition("jean-pierre.martin.twake.example.com"));
+    }
+
+    @Test
+    void candidatesForUsernameShouldNotDuplicateTheFallbackPartition() {
+        Partition.Factory factory = Partition.Factory.fromWorkspacePattern("{workspace}", ADDRESS_PATTERN, ALICE_ONLY_WORKSPACE);
+
+        assertThat(factory.candidatesForUsername(BOB).collectList().block())
+            .containsExactly(new Partition("bob.twake.example.com"));
+    }
 }

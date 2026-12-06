@@ -301,6 +301,11 @@ openrag.partition.workspace.ldap.attribute=twakeWorkspaceUrl
 the LDAP users repository (`usersrepository.xml`), which is thus required. Users whose entry has no such attribute are indexed
 in the partition given by `openrag.partition.fallback.pattern`.
 
+Upon deletion, documents are removed from both the workspace partition and the fallback partition, so that mails indexed
+before the user got a workspace are cleaned up as well. As users of a workspace share its partition, a document is kept
+while another user of the same partition still holds the message. Note that changing the workspace URL of a user does not
+migrate already indexed documents: those remain in the former workspace partition.
+
 The RagListener is responsible for processing mailbox events. It is designed to listen for messages being added to a mailbox, at which point it extracts the message content and sends it to the RAG database for indexing and future retrieval. It also listens for message deletion events to remove the corresponding content from the RAG database.
 
 The RagListener will process the text content of new incoming emails and update the RAG database accordingly.
