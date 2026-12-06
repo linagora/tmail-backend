@@ -291,7 +291,9 @@ public class RagDeletionListenerTest {
 
         Mono.from(workspaceListener().reactiveEvent(contentDeletionEvent(username))).block();
 
-        verify(0, deleteRequestedFor(urlMatching("/indexer/partition/.*/file/.*")));
+        verify(0, deleteRequestedFor(urlMatching("/indexer/partition/workplace\\.domain\\.tld/file/.*")));
+        // Alice does not use Bob's fallback partition: its copy of the document is cleaned
+        verify(1, deleteRequestedFor(urlMatching("/indexer/partition/bob\\.twake\\.domain\\.tld/file/.*")));
     }
 
     @Test
@@ -305,6 +307,29 @@ public class RagDeletionListenerTest {
 
         verify(1, deleteRequestedFor(urlMatching("/indexer/partition/workplace\\.domain\\.tld/file/.*")));
         verify(1, deleteRequestedFor(urlMatching("/indexer/partition/bob\\.twake\\.domain\\.tld/file/.*")));
+    }
+
+    @Test
+    void shouldPreserveRagDocumentInFallbackPartitionWhenAnotherUserOfThatPartitionStillReferencesMessage() {
+        wireMockRagServerExtension.setRagIndexerDeleteResponse(204, "");
+
+        Username bob = Username.of("bob@domain.tld");
+        Username alice = Username.of("alice@domain.tld");
+        jmapSettingsRepositoryUtils.reset(bob, ImmutableMap.of("ai.rag.enabled", "true"));
+        when(messageIdMapper.findMailboxesReactive(TestMessageId.of(1))).thenReturn(Flux.just(InMemoryId.of(2)));
+        Mailbox mailbox = mock(Mailbox.class);
+        when(mailboxMapper.findMailboxById(InMemoryId.of(2))).thenReturn(Mono.just(mailbox));
+        when(mailbox.getUser()).thenReturn(alice);
+
+        // Alice's workspace partition is Bob's fallback partition
+        Partition.Factory partitionFactory = Partition.Factory.fromWorkspacePattern("{workspace}", "{localPart}.twake.{domainName}",
+            username -> Mono.justOrEmpty(Workspace.fromAttributeValue(username.equals(alice) ? "https://bob.twake.domain.tld/" : "https://other.example/")));
+        RagDeletionListener listener = new RagDeletionListener(jmapSettingsRepository, sessionProvider, mapperFactory, partitionFactory, openRagClient);
+
+        Mono.from(listener.reactiveEvent(contentDeletionEvent(bob))).block();
+
+        verify(1, deleteRequestedFor(urlMatching("/indexer/partition/other\\.example/file/.*")));
+        verify(0, deleteRequestedFor(urlMatching("/indexer/partition/bob\\.twake\\.domain\\.tld/file/.*")));
     }
 
     private RagDeletionListener workspaceListener() {
