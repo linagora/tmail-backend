@@ -20,12 +20,19 @@ package com.linagora.tmail.common.httpclient;
 import java.net.URL;
 import java.util.Optional;
 
+import com.linagora.tmail.common.chatlanguagemodel.LlmConfig;
 import com.linagora.tmail.rag.configuration.RagConfig;
 import com.linagora.tmail.scribe.ScribeConfiguration;
 
 public record AiHttpClientConfiguration(String authorizationToken,
                                         Optional<URL> baseURLOpt,
                                         boolean trustAllCertificates) {
+
+    public static AiHttpClientConfiguration from(LlmConfig llmConfig) {
+        return new AiHttpClientConfiguration(llmConfig.getApiKey(),
+            Optional.of(llmConfig.getBaseURL()),
+            false);
+    }
 
     public static AiHttpClientConfiguration from(RagConfig ragConfig) {
         return new AiHttpClientConfiguration(ragConfig.getAuthorizationToken(),
