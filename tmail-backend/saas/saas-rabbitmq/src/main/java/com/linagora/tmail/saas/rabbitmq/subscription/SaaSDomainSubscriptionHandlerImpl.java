@@ -18,8 +18,6 @@
 
 package com.linagora.tmail.saas.rabbitmq.subscription;
 
-import java.util.Set;
-
 import jakarta.inject.Inject;
 
 import org.apache.james.core.Domain;
@@ -120,26 +118,20 @@ public class SaaSDomainSubscriptionHandlerImpl implements SaaSMessageHandler {
     }
 
     private Mono<Void> upsertDomainSaaSAccount(SaaSDomainSubscriptionMessage.SaaSDomainValidSubscriptionMessage message) {
-        if (message.canUpgrade().isEmpty() && message.isPaying().isEmpty()) {
+        if (message.canUpgrade().isEmpty() && message.isPaying().isEmpty() && message.features().flatMap(SaasFeatures::ai).isEmpty()) {
             return Mono.empty();
         }
         Domain domain = Domain.of(message.domain());
-        return features(domain, message)
-            .map(features -> new SaaSAccount(
-                message.canUpgrade().orElse(SaaSAccount.DEFAULT.canUpgrade()),
-                message.isPaying().orElse(SaaSAccount.DEFAULT.isPaying()),
-                features))
+        // A field absent from the message keeps its stored value.
+        return Mono.from(saasAccountRepository.getSaaSAccount(domain))
+            .defaultIfEmpty(SaaSAccount.DEFAULT)
+            .map(current -> new SaaSAccount(
+                message.canUpgrade().orElse(current.canUpgrade()),
+                message.isPaying().orElse(current.isPaying()),
+                message.features().map(SaasFeatures::enabledFeatures).orElse(current.features())))
             .flatMap(saaSAccount -> Mono.from(saasAccountRepository.upsertSaasAccount(domain, saaSAccount))
                 .then(ReactorUtils.logAsMono(() -> LOGGER.info("Updated SaaS account for domain: {}, canUpgrade: {}, isPaying: {}, features: {}",
                     domain, saaSAccount.canUpgrade(), saaSAccount.isPaying(), saaSAccount.features()))));
-    }
-
-    private Mono<Set<String>> features(Domain domain, SaaSDomainSubscriptionMessage.SaaSDomainValidSubscriptionMessage message) {
-        return message.features()
-            .map(features -> Mono.just(features.enabledFeatures()))
-            .orElseGet(() -> Mono.from(saasAccountRepository.getSaaSAccount(domain))
-                .map(SaaSAccount::features)
-                .defaultIfEmpty(SaaSAccount.DEFAULT.features()));
     }
 
     private Mono<Void> updateMailDnsStatus(SaaSDomainSubscriptionMessage.SaaSDomainValidSubscriptionMessage message) {

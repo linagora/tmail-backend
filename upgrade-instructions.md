@@ -32,7 +32,9 @@ Add a `features` column to the `user` and `domains` tables. It stores the featur
 such as `ai.scribe`, read by the `com.linagora.tmail.saas.filter.SaaSScribeEnabled` filter. Later features need no schema
 change.
 
-**IMPORTANT: These commands must be executed BEFORE deploying the new version.**
+**IMPORTANT: These commands must be executed BEFORE deploying the new version**, in the TMail keyspace for Cassandra
+(`USE <keyspace>;` first), and in the schema set by `database.schema` of `postgres.properties` for Postgres (`public`
+by default).
 
 #### Cassandra
 
