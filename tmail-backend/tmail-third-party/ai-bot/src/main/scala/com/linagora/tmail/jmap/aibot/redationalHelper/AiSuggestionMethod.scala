@@ -17,6 +17,7 @@
  * ****************************************************************** */
 package com.linagora.tmail.jmap.aibot.redationalHelper
 
+import com.linagora.tmail.common.quota.{AiQuotaExceededException, QuotaRefusal}
 import com.linagora.tmail.james.jmap.CheckedRefined.given
 import com.linagora.tmail.james.jmap.event.ApplyWhenFilter
 import com.linagora.tmail.jmap.aibot.CapabilityIdentifier.LINAGORA_AIBOT
@@ -82,6 +83,22 @@ class AiSuggestionMethod @Inject()(val aiBotService: AIRedactionalHelper,
           Arguments(AiBotSerializer.serializeResponse(response).as[JsObject]),
           invocation.invocation.methodCallId))
       .map(InvocationWithContext(_, invocation.processingContext)))
+      .onErrorResume {
+        case e: AiQuotaExceededException => SMono.just(quotaExceeded(invocation, e.refusal()))
+        case e => SMono.error(e)
+      }
+
+  // The error names the window that blocks and when it resets, so that the client words it for the user.
+  private def quotaExceeded(invocation: InvocationWithContext, refusal: QuotaRefusal): InvocationWithContext =
+    InvocationWithContext(
+      Invocation(Invocation.ERROR_METHOD_NAME,
+        Arguments(Json.obj(
+          "type" -> "ai_quota_exceeded",
+          "description" -> refusal.gatewayMessage(),
+          "window" -> refusal.window().jsonValue(),
+          "resets_at" -> refusal.resetsAt().toString)),
+        invocation.invocation.methodCallId),
+      invocation.processingContext)
 
   // With a delegated account, the session is the one of the account (getUser) but the person who asks is the one
   // who logged in: the suggestion is counted for them.

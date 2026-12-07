@@ -100,6 +100,39 @@ class AiSuggestionGatewayTest {
     }
 
     @Test
+    void suggestionShouldAnswerWithTheWindowAndTheResetTimeWhenTheUserHasUsedUpAQuota(GuiceJamesServer jamesServer) {
+        wireMock.setQuotaRefusalResponse("week", "2026-12-13T23:00:00Z", 291600);
+
+        given(buildJmapRequestSpecification(ALICE, PASSWORD, jamesServer))
+            .body(suggestRequest(getAccountId(ALICE, PASSWORD, jamesServer)))
+        .when()
+            .post()
+        .then()
+            .statusCode(SC_OK)
+            .body("methodResponses[0][0]", equalTo("error"))
+            .body("methodResponses[0][1].type", equalTo("ai_quota_exceeded"))
+            .body("methodResponses[0][1].window", equalTo("week"))
+            .body("methodResponses[0][1].resets_at", equalTo("2026-12-13T23:00:00Z"))
+            .body("methodResponses[0][1].description", equalTo("AI usage limit reached: week window. It resets at 2026-12-13T23:00:00Z."))
+            .body("methodResponses[0][2]", equalTo("0"));
+    }
+
+    @Test
+    void suggestionShouldStayAServerFailureWhenTheModelFailsForAnotherReason(GuiceJamesServer jamesServer) {
+        wireMock.setChatCompletionResponse(500, """
+            {"error": {"message": "The model is down"}}""");
+
+        given(buildJmapRequestSpecification(ALICE, PASSWORD, jamesServer))
+            .body(suggestRequest(getAccountId(ALICE, PASSWORD, jamesServer)))
+        .when()
+            .post()
+        .then()
+            .statusCode(SC_OK)
+            .body("methodResponses[0][0]", equalTo("error"))
+            .body("methodResponses[0][1].type", equalTo("serverFail"));
+    }
+
+    @Test
     void suggestionOnADelegatedAccountShouldNameTheUserWhoAsks(GuiceJamesServer jamesServer) {
         jamesServer.getProbe(DelegationProbe.class).addAuthorizedUser(ALICE, BOB);
         wireMock.setStreamingChatCompletionResponse("Boil it.");

@@ -50,4 +50,12 @@ public record QuotaRefusal(QuotaWindow window, Instant resetsAt) {
             return Optional.empty();
         }
     }
+
+    /**
+     * The message that the gateway gives to a refusal: {@code AI usage limit reached: <window> window. It resets at
+     * <instant>.}. Its wording is fixed so that it can be read back, and it is not meant for users.
+     */
+    public String gatewayMessage() {
+        return "AI usage limit reached: " + window.jsonValue() + " window. It resets at " + resetsAt + ".";
+    }
 }
