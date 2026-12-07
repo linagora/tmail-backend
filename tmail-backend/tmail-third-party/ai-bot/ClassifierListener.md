@@ -108,6 +108,13 @@ Users can enable or disable the AI label-categorization feature through JMAP set
 
 When disabled, the listener will not process any emails for that user, regardless of filter configuration.
 
+## Quota of AI usage
+
+When a quota service is configured (`quota.url` and `quota.token` in `ai.properties`, see
+[the quota of AI usage](README.md#quota-of-ai-usage)), the listener asks it whether the owner of the mailbox may still
+consume before it reads a mail. The mail stays unclassified when the quota service refuses. It is classified when the
+quota service is down, too slow or does not answer as expected. Without a quota service, the listener asks nobody.
+
 ## Best Practices
 
 ### Recommended Configurations

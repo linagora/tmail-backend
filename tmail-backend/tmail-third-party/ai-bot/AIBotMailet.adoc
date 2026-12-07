@@ -38,3 +38,11 @@ baseURL=https://chat.lucie.example.com
 * `baseURL`: Required. The URL of an LLM API compatible with OpenAI, e.g. https://ai.linagora.com/api (for OpenAI itself, https://api.openai.com/v1). The mail of the users and the API key are sent to it, so it must be an `https` URL: a blank value or an `http` URL fails the startup.
 * `baseURL.allowHttp`: Optional, defaults to `false`. Set it to `true` to accept an `http` `baseURL`, for instance a local LLM server on a trusted network.
 * `model`: The identifier of the LLM that generates the replies. Defaults to `gpt-4o-mini`.
+
+== When the sender has used up a quota
+
+When a gateway in front of the models counts the usage of each user and refuses the call because the sender of the mail
+has used up a quota, the mailet does not fail the mail. It replies to the sender, and only to the sender, that it cannot
+answer, which limit is reached (the 5-hour session, the week, the month, the year or the organization) and when it
+resets. The reply is in English and the time is in UTC, rounded up to the minute. The other failures of the model still
+fail the mail. See link:README.md#quota-of-ai-usage[the quota of AI usage].

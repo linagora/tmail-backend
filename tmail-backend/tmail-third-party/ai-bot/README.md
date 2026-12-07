@@ -376,6 +376,45 @@ scribe.token=<the key of Mail on the gateway>
 
 `baseURL` must be an `https` URL. To reach a gateway over `http` inside a trusted network, add `baseURL.allowHttp=true`.
 
+### Quota of AI usage
+
+A quota service next to the gateway counts what each user consumes and refuses a user who has used up a quota. Mail tells the user which limit is reached and when it resets, wherever a person is waiting. Without `quota.url` and `quota.token` in `ai.properties`, Mail asks nothing and nothing changes.
+
+The calls that a user starts go through the gateway, which answers a call it refuses with the status `429`, the header `Retry-After` and an error of type `ai_quota_exceeded`. The error names the window that blocks (`session`, `week`, `month`, `year` or `organization`) and the instant it resets, in UTC. Mail passes it on:
+
+| Call | What the user gets |
+|---|---|
+| Reply suggestion (`AiBot/Suggest`) | An `error` method response of type `ai_quota_exceeded`, with the `window`, the instant `resets_at` and a `description` in the fixed wording of the gateway, instead of a `serverFail`. The client words it for the user. |
+| Scribe (`/ai/v1/chat/completions`) | The answer of the gateway, as it is: the status `429`, `Retry-After` and the body. |
+| Reply-by-mail bot (`AIBotMailet`) | A reply to the sender, and only to the sender, that says which limit is reached and when it resets. It is in English, and the time is in UTC, rounded up to the minute: the bot knows neither the language nor the timezone of the sender. |
+
+For instance, `AiBot/Suggest` answers:
+
+```json
+["error", {
+  "type": "ai_quota_exceeded",
+  "description": "AI usage limit reached: week window. It resets at 2026-12-13T23:00:00Z.",
+  "window": "week",
+  "resets_at": "2026-12-13T23:00:00Z"
+}, "0"]
+```
+
+The window and the instant are read in the error of type `ai_quota_exceeded`, or in the fixed wording of its message (`AI usage limit reached: week window. It resets at 2026-12-13T23:00:00Z.`) on the routes of the gateway that keep nothing else. Any other failure of the model stays what it was: a `serverFail`, a failed mail, a `5xx`. A `429` that is not such a refusal, like the rate limit of a provider, is not a refusal for a quota.
+
+The label classifier is background work, which the gateway never refuses, so it asks the quota service for admission before it reads a mail:
+
+```properties
+# The address of the quota service, and the key of Mail on it (a service key with the role admission)
+quota.url=https://ai-quota.example.com
+quota.token=<the key of Mail on the quota service>
+# Optional, defaults to 500 ms. A number is in seconds, as for timeout: write the unit for less (800ms)
+quota.timeout=500ms
+```
+
+* When the quota service refuses, the mail stays unclassified and the model is not called. Mail shows nothing: the quota service tells the user.
+* When the quota service gives no usable answer (it is down, it is slower than `quota.timeout`, it answers with an error status or with something that is not an answer of its API), the classification goes on: the quota service is not a point of failure of Mail. Mail logs a warning and counts it in the metric `ai_quota_admission_unavailable`, which an alert can watch. Nothing is retried: each mail waits at most `quota.timeout` for the answer.
+* `quota.url` and `quota.token` go together: giving only one of them fails the startup. `quota.url` is an `http` or `https` URL. The key is sent in the header `Authorization`: prefer `https` outside a trusted network.
+
 ### With the demo server
 
 You can test the AIBot extension with the demo server.

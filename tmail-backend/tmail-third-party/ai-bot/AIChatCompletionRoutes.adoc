@@ -15,6 +15,11 @@ to the client. It only adds who the request is for and which feature makes it:
 A body that is not a JSON object, an empty body included, is answered with a `400` and is not forwarded. The numbers of
 the body are forwarded with the value the client gave them.
 
+When the gateway refuses the call because the user has used up a quota, it answers with the status `429`, a `Retry-After`
+header and an error of type `ai_quota_exceeded`, whose `provider_specific_fields` name the `window` that blocks
+(`session`, `week`, `month`, `year` or `organization`) and the instant `resets_at` in UTC. The route forwards that answer
+as it forwards any other: the client words the refusal for the user, in the language and the timezone of the user.
+
 == Additions to the capability object
 
 Servers supporting the JMAP AI Chat Completion extension need to advertise it through the session capabilities:

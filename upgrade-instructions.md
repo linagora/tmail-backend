@@ -38,6 +38,32 @@ provided must inject `AttributedStreamingChatModel` instead, and `StreamChatLang
 `AIRedactionalHelper#suggestContent` takes the user the suggestion is for as its first argument. The new client fails the
 call when the stream has a line of more than 1 MiB, or an event whose data is longer than 1 MiB.
 
+### AI features: quota of AI usage
+
+Concerned product: TMail with the AI module and an `ai.properties` file (AI bot, AI labelling, `AiBot/Suggest`, Scribe)
+
+When a quota service refuses a user who has used up a quota, Mail tells the user which limit is reached and when it
+resets, instead of failing:
+
+- `AiBot/Suggest` answers an `error` of type `ai_quota_exceeded`, with the `window`, `resets_at` and a `description`,
+  where it answered a `serverFail`.
+- The AI bot (`AIBotMailet`) replies to the sender, and only to the sender, which limit is reached and when it resets,
+  where it failed the mail.
+- The Scribe relay needs no change: it already forwards the answer of the gateway, the `429` with `Retry-After` and the
+  body included.
+
+The label classifier asks the quota service for admission before it reads a mail when `quota.url` and `quota.token` are
+set in `ai.properties` (`quota.timeout` is optional, 500 ms by default, and a number is in seconds like `timeout`).
+Without them, nothing changes. When the quota service gives no usable answer, the classification goes on and the metric
+`ai_quota_admission_unavailable` counts it. See the
+[AI bot documentation](tmail-backend/tmail-third-party/ai-bot/README.md#quota-of-ai-usage).
+
+Extensions: the constructors of `LlmMailBackendClassifierListener`, and of its deprecated twin in
+`com.linagora.tmail.listener.rag`, take a `QuotaAdmission` as their last argument. Pass `QuotaAdmission.DISABLED` to ask
+nobody. Listeners that Guice builds need nothing: `AIBaseModule` binds it. An answer of the gateway that refuses a user
+for a quota now fails the model call with an `AiQuotaExceededException`, a kind of `OpenAiHttpException` with the same
+status and the same message.
+
 ## 1.0.24-rc1
 
 Note: this section is in progress. It will be updated during all the development process until the release.
