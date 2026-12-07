@@ -73,6 +73,7 @@ import com.google.common.collect.ImmutableMap;
 import com.linagora.tmail.classifier.prompt.DefaultPromptRetrieverFactory;
 import com.linagora.tmail.classifier.prompt.PromptRetriever;
 import com.linagora.tmail.common.chatlanguagemodel.ChatModelProvider;
+import com.linagora.tmail.common.quota.AiAdmission;
 import com.linagora.tmail.james.jmap.event.ApplyWhenFilter;
 import com.linagora.tmail.james.jmap.event.IdentityCreationRequestBuilder;
 import com.linagora.tmail.james.jmap.label.LabelRepository;
@@ -159,7 +160,8 @@ class SaaSUserLabelCategorizationTest {
             new RecordingMetricFactory(),
             labelRepository,
             listenerConfig,
-            promptRetrieverFactory);
+            promptRetrieverFactory,
+            AiAdmission.ADMIT_ALL);
 
         mailboxManager.getEventBus().register(listener);
         tmailEventBus.register(backendListener);

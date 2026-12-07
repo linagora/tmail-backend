@@ -8,6 +8,9 @@ It only names the authenticated user the call is counted against (body field `us
 body `metadata`, headers `x-ai-call-kind` and `x-ai-call-initiator`). A request body that is not a JSON object is
 rejected with a `400` status.
 
+When the AI gateway refuses the call because the user used up an AI quota, its answer is passed on as it is: the
+status `429`, the `Retry-After` header and the error of type `ai_quota_exceeded` naming the window and its reset time.
+
 == Additions to the capability object
 
 Servers supporting the JMAP AI Chat Completion extension need to advertise it through the session capabilities:

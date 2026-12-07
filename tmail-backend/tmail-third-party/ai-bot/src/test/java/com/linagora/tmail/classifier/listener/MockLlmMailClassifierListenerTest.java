@@ -24,6 +24,7 @@ import static org.mockito.Mockito.mock;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -70,6 +71,10 @@ import com.linagora.tmail.classifier.prompt.DefaultPromptRetrieverFactory;
 import com.linagora.tmail.classifier.prompt.PromptRetriever;
 import com.linagora.tmail.common.chatlanguagemodel.AiCall;
 import com.linagora.tmail.common.chatlanguagemodel.ChatModelProvider;
+import com.linagora.tmail.common.quota.AiAdmission;
+import com.linagora.tmail.common.quota.Admission;
+import com.linagora.tmail.common.quota.QuotaRefusal;
+import com.linagora.tmail.common.quota.QuotaWindow;
 import com.linagora.tmail.james.jmap.event.ApplyWhenFilter;
 import com.linagora.tmail.james.jmap.event.IdentityCreationRequestBuilder;
 import com.linagora.tmail.james.jmap.label.LabelRepository;
@@ -106,6 +111,8 @@ public class MockLlmMailClassifierListenerTest implements LlmMailClassifierListe
     private MessageIdManager messageIdManager;
     private StubModel model;
     private final List<AiCall> aiCalls = new CopyOnWriteArrayList<>();
+    private final List<AiCall> admissionRequests = new CopyOnWriteArrayList<>();
+    private volatile Admission admission = Admission.ADMITTED;
     private MailboxSession aliceSession;
     private MessageManager aliceInbox;
     private MessageManager aliceSpam;
@@ -191,7 +198,8 @@ public class MockLlmMailClassifierListenerTest implements LlmMailClassifierListe
             metricFactory,
             labelRepository,
             listenerConfig,
-            promptRetrieverFactory);
+            promptRetrieverFactory,
+            recordingAdmission());
 
         jmapSettingsRepositoryUtils().reset(ALICE, ImmutableMap.of("ai.label-categorization.enabled", "true"));
     }
@@ -277,7 +285,8 @@ public class MockLlmMailClassifierListenerTest implements LlmMailClassifierListe
             new RecordingMetricFactory(),
             labelRepository,
             overrideConfig,
-            promptRetrieverFactory);
+            promptRetrieverFactory,
+            recordingAdmission());
     }
 
     @Override
@@ -296,6 +305,50 @@ public class MockLlmMailClassifierListenerTest implements LlmMailClassifierListe
             aiCalls.add(call);
             return model;
         };
+    }
+
+    private AiAdmission recordingAdmission() {
+        return call -> {
+            admissionRequests.add(call);
+            return Mono.just(admission);
+        };
+    }
+
+    private MessageId appendMailToAlice() throws Exception {
+        return aliceInbox.appendMessage(MessageManager.AppendCommand.builder()
+                .isDelivery(true)
+                .build(Message.Builder.of()
+                    .setSubject("Hello")
+                    .setFrom(BOB.asString())
+                    .setTo(ALICE.asString())
+                    .setBody("Can you answer me?", StandardCharsets.UTF_8)),
+            aliceSession).getId().getMessageId();
+    }
+
+    @Test
+    void classificationShouldAskTheQuotaServiceForAdmissionOfTheRecipient() throws Exception {
+        registerListenerToEventBus();
+        needActionsLlmHook();
+
+        appendMailToAlice();
+
+        CALMLY_AWAIT.atMost(Durations.TEN_SECONDS)
+            .untilAsserted(() -> assertThat(admissionRequests).containsExactly(AiCall.mailClassifier(ALICE)));
+    }
+
+    @Test
+    void refusedClassificationShouldNotCallTheModel() throws Exception {
+        admission = Admission.refused(new QuotaRefusal(QuotaWindow.BACKGROUND, Instant.parse("2027-01-01T00:00:00Z")));
+        registerListenerToEventBus();
+        needActionsLlmHook();
+
+        MessageId messageId = appendMailToAlice();
+
+        CALMLY_AWAIT.atMost(Durations.TEN_SECONDS)
+            .untilAsserted(() -> assertThat(admissionRequests).hasSize(1));
+        Thread.sleep(500);
+        assertThat(aiCalls).isEmpty();
+        assertThat(readFlags(messageId, aliceSession).block().getUserFlags()).isEmpty();
     }
 
     @Test

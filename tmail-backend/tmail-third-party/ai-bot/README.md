@@ -74,6 +74,43 @@ The Scribe relay also writes the kind and the initiator in the `metadata` object
 `user` the client sent. The other calls can not set the body `metadata` yet (langchain4j 0.36), hence the headers.
 The AI bot ignores mails without sender.
 
+#### Per-user AI quotas
+
+The gateway refuses a call that a person started once that person has used up a quota: status 429, a `Retry-After`
+header and an error of type `ai_quota_exceeded` naming the window that blocks (`session`, `week`, `month`, `year` or
+`organization`) and the instant it resets, in UTC (or only the fixed message `AI usage limit reached: <window> window.
+It resets at <instant>.`). Twake Mail tells such a refusal apart from the other errors, the rate limit of a provider
+included:
+
+* `AiBot/Suggest` answers an error of type `ai_quota_exceeded`, with the `window`, `resetsAt` and a `description`, for
+  the client to word the refusal in the language and the timezone of the user:
+
+```json
+["error", {
+  "type": "ai_quota_exceeded",
+  "window": "week",
+  "resetsAt": "2026-12-13T23:00:00Z",
+  "description": "AI usage limit reached: week window. It resets at 2026-12-13T23:00:00Z."
+}, "c1"]
+```
+
+* the AI bot replies to the sender, and only to the sender, which limit is reached and when it resets, in English and
+  in UTC;
+* the Scribe relay passes the refusal of the gateway on as it is.
+
+The gateway never refuses background work: before reading a mail to classify, the label classifier asks the deployment's
+AI quota service (`POST /v1/admission`) for the admission of the recipient (service `mail`, service detail
+`mail.classifier`, initiator `system`). A refused mail stays unclassified, and the model is not called. When the quota
+service is down, slower than the timeout or answers something unexpected, the classification goes on: a warning is
+logged and the `ai-quota-admission-failures` metric is incremented, for an alert to watch. Nothing is retried.
+
+The quota service is optional, and configured in `ai.properties`. With neither its address nor its key, nothing is asked:
+
+* `quotaService.url`: the address of the quota service. Must be https, unless `quotaService.url.allowHttp=true`.
+* `quotaService.apiKey`: a service key of the quota service with the role `admission`.
+* `quotaService.timeout`: Optional, defaults to `500ms`. Time after which the classification goes on without the
+  answer. Defaults to milliseconds when no unit is given.
+
 For testing purposes only, you can use the langchain4j demo API with `baseURL=http://langchain4j.dev/demo/openai/v1`, `baseURL.allowHttp=true`, the `gpt-4o-mini` model and the `demo` API key. Never point real mail to it: it is a third party server, reached in clear text.
 
 #### Sanity check

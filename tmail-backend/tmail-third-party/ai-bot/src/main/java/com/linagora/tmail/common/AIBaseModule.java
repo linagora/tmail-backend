@@ -33,6 +33,7 @@ import org.apache.commons.configuration2.tree.ImmutableNode;
 import org.apache.james.events.EventListener;
 import org.apache.james.events.EventSerializer;
 import org.apache.james.events.Group;
+import org.apache.james.metrics.api.MetricFactory;
 import org.apache.james.modules.mailbox.ListenerConfiguration;
 import org.apache.james.modules.mailbox.ListenersConfiguration;
 import org.apache.james.user.ldap.LdapRepositoryConfiguration;
@@ -59,6 +60,9 @@ import com.linagora.tmail.common.chatlanguagemodel.CachingChatModelProvider;
 import com.linagora.tmail.common.chatlanguagemodel.ChatModelProvider;
 import com.linagora.tmail.common.chatlanguagemodel.LlmConfig;
 import com.linagora.tmail.common.chatlanguagemodel.StreamChatLanguageModelFactory;
+import com.linagora.tmail.common.quota.AiAdmission;
+import com.linagora.tmail.common.quota.QuotaServiceAdmission;
+import com.linagora.tmail.common.quota.QuotaServiceConfiguration;
 import com.linagora.tmail.james.jmap.event.ApplyWhenFilter;
 import com.linagora.tmail.rag.configuration.RagConfig;
 import com.linagora.tmail.rag.httpclient.OpenRagClient;
@@ -170,6 +174,14 @@ public class AIBaseModule extends AbstractModule {
     @Singleton
     public ChatModelProvider provideChatModelProvider(LlmConfig config, StreamChatLanguageModelFactory chatLanguageModelFactory) {
         return new CachingChatModelProvider(config, chatLanguageModelFactory);
+    }
+
+    @Provides
+    @Singleton
+    public AiAdmission provideAiAdmission(@Named("ai") Configuration configuration, MetricFactory metricFactory) {
+        return QuotaServiceConfiguration.from(configuration)
+            .<AiAdmission>map(quotaServiceConfiguration -> new QuotaServiceAdmission(quotaServiceConfiguration, metricFactory))
+            .orElse(AiAdmission.ADMIT_ALL);
     }
 
     @Provides

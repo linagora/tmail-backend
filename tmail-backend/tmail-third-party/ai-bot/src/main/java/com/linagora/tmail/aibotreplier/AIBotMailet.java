@@ -57,6 +57,8 @@ import com.google.common.collect.ImmutableList;
 import com.linagora.tmail.common.chatlanguagemodel.AiCall;
 import com.linagora.tmail.common.chatlanguagemodel.ChatModelProvider;
 import com.linagora.tmail.common.chatlanguagemodel.LlmConfig;
+import com.linagora.tmail.common.quota.AiQuotaExceededException;
+import com.linagora.tmail.common.quota.QuotaRefusal;
 
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
@@ -165,7 +167,37 @@ public class AIBotMailet extends GenericMailet {
 
             getMailetContext()
                 .sendMail(botAddress, evaluateRecipients(mail), replyMimeMessage);
+        } catch (ExecutionException e) {
+            replyQuotaExceededOrFail(mail, sender, e);
         } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    private void replyQuotaExceededOrFail(Mail mail, MailAddress sender, ExecutionException failure) {
+        if (failure.getCause() instanceof AiQuotaExceededException quotaExceeded) {
+            replyQuotaExceeded(mail, sender, quotaExceeded.refusal());
+            return;
+        }
+        throw new RuntimeException(failure);
+    }
+
+    /**
+     * Only the sender, whose quota is used up, is told: the language and the timezone of the sender are unknown,
+     * hence English and UTC.
+     */
+    private void replyQuotaExceeded(Mail mail, MailAddress sender, QuotaRefusal refusal) {
+        LOGGER.info("The AI bot can not answer mail {} of {}: {}", mail.getName(), sender.asString(), refusal.description());
+        try {
+            MimeMessage reply = (MimeMessage) mail.getMessage().reply(false);
+            reply.setRecipients(Message.RecipientType.TO, sender.asString());
+            reply.setRecipients(Message.RecipientType.CC, new Address[0]);
+            reply.setSentDate(new Date());
+            reply.setFrom(botAddress.asString());
+            reply.setText(refusal.englishDescription());
+
+            getMailetContext().sendMail(botAddress, ImmutableList.of(sender), reply);
+        } catch (MessagingException e) {
             throw new RuntimeException(e);
         }
     }
