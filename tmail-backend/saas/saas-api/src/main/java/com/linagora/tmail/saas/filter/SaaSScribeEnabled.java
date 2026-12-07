@@ -20,25 +20,13 @@ package com.linagora.tmail.saas.filter;
 
 import jakarta.inject.Inject;
 
-import org.apache.james.core.Username;
-
-import com.linagora.tmail.james.jmap.event.ApplyWhenFilter;
 import com.linagora.tmail.saas.api.SaaSAccountRepository;
-import com.linagora.tmail.saas.model.SaaSAccount;
 
-import reactor.core.publisher.Mono;
-
-public class SaaSScribeEnabled implements ApplyWhenFilter {
-    private final SaaSAccountRepository saaSAccountRepository;
+public class SaaSScribeEnabled extends SaaSFeatureEnabled {
+    public static final String FEATURE = "ai.scribe";
 
     @Inject
     public SaaSScribeEnabled(SaaSAccountRepository saaSAccountRepository) {
-        this.saaSAccountRepository = saaSAccountRepository;
-    }
-
-    @Override
-    public Mono<Boolean> isEligible(Username username) {
-        return Mono.from(saaSAccountRepository.getSaaSAccount(username))
-            .map(SaaSAccount::scribe);
+        super(saaSAccountRepository, FEATURE);
     }
 }

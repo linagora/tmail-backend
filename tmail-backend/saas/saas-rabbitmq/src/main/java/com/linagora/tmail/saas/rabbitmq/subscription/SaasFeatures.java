@@ -18,7 +18,10 @@
 
 package com.linagora.tmail.saas.rabbitmq.subscription;
 
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -28,16 +31,16 @@ import com.linagora.tmail.rate.limiter.api.model.LimitUpdate;
 import com.linagora.tmail.rate.limiter.api.model.RateLimitingDefinition;
 
 public record SaasFeatures(@JsonProperty("mail") Optional<MailLimitation> mail,
-                           @JsonProperty("ai") Optional<AiFeatures> ai) {
-    public record AiFeatures(@JsonProperty("scribe") Optional<Boolean> scribe) {
-        @JsonCreator
-        public AiFeatures {
-        }
-    }
+                           @JsonProperty("ai") Optional<Map<String, Boolean>> ai) {
+    private static final String AI_PREFIX = "ai.";
 
-    // A plan without AI omits the ai block, so its absence turns Scribe off.
-    public boolean scribeEnabled() {
-        return ai.flatMap(AiFeatures::scribe).orElse(false);
+    // Named `ai.<key>` for each key of the ai block set to true: a plan without AI omits the block, turning them all off.
+    public Set<String> enabledFeatures() {
+        return ai.stream()
+            .flatMap(aiFeatures -> aiFeatures.entrySet().stream())
+            .filter(entry -> Boolean.TRUE.equals(entry.getValue()))
+            .map(entry -> AI_PREFIX + entry.getKey())
+            .collect(Collectors.toUnmodifiableSet());
     }
 
     public record MailLimitation(

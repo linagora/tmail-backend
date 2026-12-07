@@ -18,10 +18,24 @@
 
 package com.linagora.tmail.saas.model;
 
-public record SaaSAccount(boolean canUpgrade, boolean isPaying, boolean scribe) {
-    public static SaaSAccount DEFAULT = new SaaSAccount(true, false, false);
+import java.util.Set;
+
+/**
+ * @param features names of the features the subscription grants, e.g. {@code ai.scribe}: gating a new feature needs
+ *                 no schema change.
+ */
+public record SaaSAccount(boolean canUpgrade, boolean isPaying, Set<String> features) {
+    public static SaaSAccount DEFAULT = new SaaSAccount(true, false, Set.of());
+
+    public SaaSAccount {
+        features = Set.copyOf(features);
+    }
 
     public SaaSAccount(boolean canUpgrade, boolean isPaying) {
-        this(canUpgrade, isPaying, false);
+        this(canUpgrade, isPaying, Set.of());
+    }
+
+    public boolean hasFeature(String feature) {
+        return features.contains(feature);
     }
 }

@@ -36,7 +36,7 @@ public interface CassandraSaaSDataDefinition {
     CqlIdentifier USER = TMailCassandraUsersRepositoryDataDefinition.USER;
     CqlIdentifier CAN_UPGRADE = CqlIdentifier.fromCql("can_upgrade");
     CqlIdentifier IS_PAYING = CqlIdentifier.fromCql("is_paying");
-    CqlIdentifier SCRIBE_ENABLED = CqlIdentifier.fromCql("scribe_enabled");
+    CqlIdentifier FEATURES = CqlIdentifier.fromCql("features");
 
     @VisibleForTesting
     CassandraDataDefinition MODULE = createUserTableDefinition(userTableWithSaaSSupport());
@@ -45,6 +45,6 @@ public interface CassandraSaaSDataDefinition {
         return statement -> TMailCassandraUsersRepositoryDataDefinition.defaultCreateUserTableStatement(statement)
             .withColumn(CAN_UPGRADE, DataTypes.BOOLEAN)
             .withColumn(IS_PAYING, DataTypes.BOOLEAN)
-            .withColumn(SCRIBE_ENABLED, DataTypes.BOOLEAN);
+            .withColumn(FEATURES, DataTypes.setOf(DataTypes.TEXT));
     }
 }

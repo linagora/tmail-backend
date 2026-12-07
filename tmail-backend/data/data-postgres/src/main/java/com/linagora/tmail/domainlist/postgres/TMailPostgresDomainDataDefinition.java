@@ -56,7 +56,7 @@ public interface TMailPostgresDomainDataDefinition {
         Field<Boolean> ACTIVATED = DSL.field("activated", SQLDataType.BOOLEAN);
         Field<Boolean> CAN_UPGRADE = DSL.field("can_upgrade", SQLDataType.BOOLEAN);
         Field<Boolean> IS_PAYING = DSL.field("is_paying", SQLDataType.BOOLEAN);
-        Field<Boolean> SCRIBE_ENABLED = DSL.field("scribe_enabled", SQLDataType.BOOLEAN);
+        Field<String[]> FEATURES = DSL.field("features", SQLDataType.VARCHAR.getArrayDataType());
         Field<JSONB> SIGNATURE_TEMPLATES = DSL.field("signature_templates", SQLDataType.JSONB);
         Field<String> DKIM_SELECTOR = DSL.field("dkim_selector", SQLDataType.VARCHAR);
         Field<String> DKIM_PRIVATE_KEY = DSL.field("dkim_private_key", SQLDataType.VARCHAR);
@@ -78,7 +78,7 @@ public interface TMailPostgresDomainDataDefinition {
                 .column(MAIL_DNS_CONFIGURATION_VALIDATED)
                 .column(CAN_UPGRADE)
                 .column(IS_PAYING)
-                .column(SCRIBE_ENABLED)
+                .column(FEATURES)
                 .column(SIGNATURE_TEMPLATES)
                 .column(DKIM_SELECTOR)
                 .column(DKIM_PRIVATE_KEY)
