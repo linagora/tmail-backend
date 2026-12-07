@@ -31,8 +31,9 @@ import static org.hamcrest.Matchers.hasKey;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.apache.james.GuiceJamesServer;
 import org.apache.james.JamesServerBuilder;
@@ -73,7 +74,7 @@ class AiBotCapabilitySaaSFilterIntegrationTest {
 
     static class CountingAIRedactionalHelper implements AIRedactionalHelper {
         private final AIRedactionalHelper delegate;
-        private final AtomicInteger suggestContentCalls = new AtomicInteger();
+        private final List<Username> suggestContentUsers = new CopyOnWriteArrayList<>();
 
         CountingAIRedactionalHelper(AIRedactionalHelper delegate) {
             this.delegate = delegate;
@@ -81,16 +82,16 @@ class AiBotCapabilitySaaSFilterIntegrationTest {
 
         @Override
         public Mono<String> suggestContent(Username user, String userInput, Optional<String> mailContent) throws IOException {
-            suggestContentCalls.incrementAndGet();
+            suggestContentUsers.add(user);
             return delegate.suggestContent(user, userInput, mailContent);
         }
 
-        int suggestContentCalls() {
-            return suggestContentCalls.get();
+        List<Username> suggestContentUsers() {
+            return suggestContentUsers;
         }
 
         void reset() {
-            suggestContentCalls.set(0);
+            suggestContentUsers.clear();
         }
     }
 
@@ -183,7 +184,7 @@ class AiBotCapabilitySaaSFilterIntegrationTest {
             .body("methodResponses[0][0]", equalTo("AiBot/Suggest"))
             .body("methodResponses[0][1].suggestion", org.hamcrest.Matchers.notNullValue());
 
-        assertThat(AI_REDACTIONAL_HELPER.suggestContentCalls()).isEqualTo(1);
+        assertThat(AI_REDACTIONAL_HELPER.suggestContentUsers()).containsExactly(PAYING_USER);
     }
 
     @Test
@@ -198,7 +199,7 @@ class AiBotCapabilitySaaSFilterIntegrationTest {
             .body("methodResponses[0][1].type", equalTo("forbidden"))
             .body("methodResponses[0][1].description", equalTo("User is not eligible for AI features"));
 
-        assertThat(AI_REDACTIONAL_HELPER.suggestContentCalls()).isZero();
+        assertThat(AI_REDACTIONAL_HELPER.suggestContentUsers()).isEmpty();
     }
 
     @Test
@@ -216,7 +217,7 @@ class AiBotCapabilitySaaSFilterIntegrationTest {
             .body("methodResponses[0][0]", equalTo("error"))
             .body("methodResponses[0][1].type", equalTo("forbidden"));
 
-        assertThat(AI_REDACTIONAL_HELPER.suggestContentCalls()).isZero();
+        assertThat(AI_REDACTIONAL_HELPER.suggestContentUsers()).isEmpty();
     }
 
     private static RequestSpecification jmapSpec(GuiceJamesServer jamesServer, Username username) {

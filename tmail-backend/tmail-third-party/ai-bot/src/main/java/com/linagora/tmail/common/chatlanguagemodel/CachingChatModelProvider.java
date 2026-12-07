@@ -38,16 +38,25 @@ import dev.langchain4j.model.chat.StreamingChatLanguageModel;
  */
 public class CachingChatModelProvider implements ChatModelProvider {
     private static final Duration EXPIRE_AFTER_ACCESS = Duration.ofMinutes(10);
+    private static final int MAX_CALL_DURATION_TIMEOUT_FACTOR = 3;
 
     private final LoadingCache<AiCall, StreamingChatLanguageModel> models;
 
     @Inject
     public CachingChatModelProvider(LlmConfig config, StreamChatLanguageModelFactory factory) {
-        ModelCallLimiter limiter = new ModelCallLimiter(config.getMaxConcurrentCalls());
+        ModelCallLimiter limiter = new ModelCallLimiter(config.getMaxConcurrentCalls(), maxCallDuration(config));
         this.models = CacheBuilder.newBuilder()
             .maximumSize(config.getModelCacheSize())
             .expireAfterAccess(EXPIRE_AFTER_ACCESS)
             .build(CacheLoader.from(call -> limiter.limit(factory.createChatLanguageModel(config, call))));
+    }
+
+    /**
+     * The HTTP client bounds a call in flight by {@code timeout}: the remaining margin is the time a call may wait
+     * for a permit.
+     */
+    private static Duration maxCallDuration(LlmConfig config) {
+        return config.getTimeout().multipliedBy(MAX_CALL_DURATION_TIMEOUT_FACTOR);
     }
 
     @Override

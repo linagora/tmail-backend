@@ -37,6 +37,6 @@ baseURL=https://chat.lucie.example.com
 * `apiKey`: The API key for accessing the LLM API service.
 * `baseURL`: Required. The URL of an LLM API compatible with OpenAI, e.g. https://ai.linagora.com/api (for OpenAI itself, https://api.openai.com/v1). The mail of the users and the API key are sent to it, so it must be an `https` URL: a blank value or an `http` URL fails the startup.
 * `baseURL.allowHttp`: Optional, defaults to `false`. Set it to `true` to accept an `http` `baseURL`, for instance a local LLM server on a trusted network.
-* `maxConcurrentCalls`: Optional, defaults to `5`. Maximum number of model calls in flight on a node, all kinds of calls and users together. The calls beyond it wait for a call in flight to end.
+* `maxConcurrentCalls`: Optional, defaults to `5`. Maximum number of model calls in flight on a node, users together: label classification, reply suggestions and AI bot replies. Scribe relay requests (`/ai/v1/chat/completions`) are not counted. The calls beyond it wait for a call in flight to end. A call not ended three times `timeout` after being made, time waiting included, fails and frees its place.
 * `modelCacheSize`: Optional, defaults to `1000`. A model, and its HTTP client, is built per user and kind of call: number of them kept to reuse their connections.
 * `model`: The identifier of the LLM that generates the replies. Defaults to `gpt-4o-mini`.

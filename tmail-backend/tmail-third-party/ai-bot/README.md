@@ -48,7 +48,7 @@ ai.jmap.capability.applyWhen=com.linagora.tmail.saas.filter.SaaSPayingUser
 * `baseURL.allowHttp`: Optional, defaults to `false`. Set it to `true` to accept an `http` `baseURL`, for instance a local LLM server on a trusted network.
 * `model`: The identifier of the LLM that generates the replies. Defaults to `gpt-4o-mini`.
 * `timeout`: Optional, duration, defaults to 10 seconds. Timeout for LLM requests.
-* `maxConcurrentCalls`: Optional, defaults to `5`. Maximum number of model calls in flight on a node, all kinds of calls and users together. The calls beyond it wait for a call in flight to end.
+* `maxConcurrentCalls`: Optional, defaults to `5`. Maximum number of model calls in flight on a node, users together: label classification, reply suggestions and AI bot replies. Scribe relay requests (`/ai/v1/chat/completions`) are not counted. The calls beyond it wait for a call in flight to end. A call not ended three times `timeout` after being made, time waiting included, fails and frees its place.
 * `modelCacheSize`: Optional, defaults to `1000`. A model, and its HTTP client, is built per user and kind of call: number of them kept to reuse their connections.
 * `ai.jmap.capability.applyWhen`: Optional, fully qualified class name of an `ApplyWhenFilter` implementation that determines which users are eligible for the AI bot JMAP capability and ChatCompletion route. If not set, defaults to `com.linagora.tmail.james.jmap.event.ApplyWhenFilter$Always` (all authenticated users are eligible). For SaaS deployments, use `com.linagora.tmail.saas.filter.SaaSPayingUser` to restrict access to paying users only. Custom implementations must implement the `com.linagora.tmail.james.jmap.event.ApplyWhenFilter` interface.
 
@@ -60,7 +60,7 @@ as `apiKey` (and `scribe.token`) is all it takes.
 
 Each request sent to the model carries:
 
-* the body field `user` and the header `x-litellm-customer-id`: `email:<the address of the user>`;
+* the body field `user` and the header `x-litellm-customer-id`: `email:<the address of the user>`. HTTP header values must be ASCII: for an internationalized address, the header is omitted and only the body field `user` names the user;
 * the headers `x-ai-call-kind` and `x-ai-call-initiator`, telling which kind of call it is and whether a person asked for it:
 
 | Call | Kind | Initiator | User |

@@ -18,12 +18,16 @@
 
 package com.linagora.tmail.common.chatlanguagemodel;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Semaphore;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import com.google.common.base.Preconditions;
 
@@ -32,6 +36,9 @@ import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.model.StreamingResponseHandler;
 import dev.langchain4j.model.chat.StreamingChatLanguageModel;
 import dev.langchain4j.model.output.Response;
+import reactor.core.Disposable;
+import reactor.core.Disposables;
+import reactor.core.scheduler.Schedulers;
 
 /**
  * Bounds the model calls in flight across all the models it limits: each model has its own HTTP client, hence its own
@@ -39,23 +46,39 @@ import dev.langchain4j.model.output.Response;
  *
  * <p>A call beyond the limit is queued, without blocking the caller, and is sent once a call in flight completes
  * or fails.</p>
+ *
+ * <p>A call not ended within the maximum call duration after being made, time in the queue included, fails with a
+ * {@link TimeoutException} and returns its permit: a stream closed without terminal callback can not hold a permit
+ * forever. A callback received after the end of a call is ignored.</p>
  */
 public class ModelCallLimiter {
-    private final Semaphore availablePermits;
-    private final Queue<Runnable> pendingCalls;
+    private enum CallState {
+        QUEUED,
+        SENT,
+        ENDED
+    }
 
-    public ModelCallLimiter(int maxConcurrentCalls) {
+    private final Semaphore availablePermits;
+    private final Queue<LimitedCall> pendingCalls;
+    private final AtomicInteger drainRequests;
+    private final Duration maxCallDuration;
+
+    public ModelCallLimiter(int maxConcurrentCalls, Duration maxCallDuration) {
         Preconditions.checkArgument(maxConcurrentCalls > 0, "'maxConcurrentCalls' must be strictly positive");
+        Preconditions.checkArgument(maxCallDuration.isPositive(), "'maxCallDuration' must be strictly positive");
         this.availablePermits = new Semaphore(maxConcurrentCalls);
         this.pendingCalls = new ConcurrentLinkedQueue<>();
+        this.drainRequests = new AtomicInteger();
+        this.maxCallDuration = maxCallDuration;
     }
 
     public StreamingChatLanguageModel limit(StreamingChatLanguageModel model) {
-        return new LimitedModel(model);
+        return (messages, handler) -> submit(new LimitedCall(model, messages, handler));
     }
 
-    private void submit(Runnable call) {
+    private void submit(LimitedCall call) {
         pendingCalls.add(call);
+        call.startWatchdog();
         drain();
     }
 
@@ -64,69 +87,102 @@ public class ModelCallLimiter {
         drain();
     }
 
+    /**
+     * Not reentrant: a call ending while the queue is drained, for instance by failing synchronously, only requests
+     * another pass of the active drain, so that the stack does not grow with the number of queued calls.
+     */
     private void drain() {
+        if (drainRequests.getAndIncrement() == 0) {
+            drainWhileRequested();
+        }
+    }
+
+    private void drainWhileRequested() {
+        int handledRequests = 1;
+        do {
+            sendPendingCallsWithinLimit();
+            handledRequests = drainRequests.addAndGet(-handledRequests);
+        } while (handledRequests != 0);
+    }
+
+    private void sendPendingCallsWithinLimit() {
         while (!pendingCalls.isEmpty() && availablePermits.tryAcquire()) {
             Optional.ofNullable(pendingCalls.poll())
-                .ifPresentOrElse(Runnable::run, availablePermits::release);
+                .filter(LimitedCall::markSent)
+                .ifPresentOrElse(LimitedCall::send, availablePermits::release);
         }
     }
 
-    private class LimitedModel implements StreamingChatLanguageModel {
-        private final StreamingChatLanguageModel delegate;
+    private class LimitedCall implements StreamingResponseHandler<AiMessage> {
+        private final StreamingChatLanguageModel model;
+        private final List<ChatMessage> messages;
+        private final StreamingResponseHandler<AiMessage> handler;
+        private final AtomicReference<CallState> state;
+        private final Disposable.Swap watchdog;
 
-        LimitedModel(StreamingChatLanguageModel delegate) {
-            this.delegate = delegate;
+        LimitedCall(StreamingChatLanguageModel model, List<ChatMessage> messages, StreamingResponseHandler<AiMessage> handler) {
+            this.model = model;
+            this.messages = messages;
+            this.handler = handler;
+            this.state = new AtomicReference<>(CallState.QUEUED);
+            this.watchdog = Disposables.swap();
         }
 
-        @Override
-        public void generate(List<ChatMessage> messages, StreamingResponseHandler<AiMessage> handler) {
-            submit(() -> send(messages, new ReleasingHandler(handler)));
+        void startWatchdog() {
+            watchdog.update(Schedulers.boundedElastic()
+                .schedule(this::timeOut, maxCallDuration.toMillis(), TimeUnit.MILLISECONDS));
         }
 
-        private void send(List<ChatMessage> messages, ReleasingHandler handler) {
+        boolean markSent() {
+            return state.compareAndSet(CallState.QUEUED, CallState.SENT);
+        }
+
+        void send() {
             try {
-                delegate.generate(messages, handler);
-            } catch (RuntimeException e) {
-                handler.onError(e);
+                model.generate(messages, this);
+            } catch (Throwable e) {
+                onError(e);
             }
-        }
-    }
-
-    private class ReleasingHandler implements StreamingResponseHandler<AiMessage> {
-        private final StreamingResponseHandler<AiMessage> delegate;
-        private final AtomicBoolean released;
-
-        ReleasingHandler(StreamingResponseHandler<AiMessage> delegate) {
-            this.delegate = delegate;
-            this.released = new AtomicBoolean(false);
         }
 
         @Override
         public void onNext(String token) {
-            delegate.onNext(token);
+            if (state.get() != CallState.ENDED) {
+                handler.onNext(token);
+            }
         }
 
         @Override
         public void onComplete(Response<AiMessage> response) {
-            try {
-                delegate.onComplete(response);
-            } finally {
-                releaseOnce();
-            }
+            end(() -> handler.onComplete(response));
         }
 
         @Override
         public void onError(Throwable error) {
-            try {
-                delegate.onError(error);
-            } finally {
-                releaseOnce();
+            end(() -> handler.onError(error));
+        }
+
+        private void timeOut() {
+            onError(new TimeoutException("The model call did not end within " + maxCallDuration));
+        }
+
+        private void end(Runnable notification) {
+            CallState previousState = state.getAndSet(CallState.ENDED);
+            if (previousState != CallState.ENDED) {
+                watchdog.dispose();
+                notifyThenRelease(notification, previousState);
             }
         }
 
-        private void releaseOnce() {
-            if (released.compareAndSet(false, true)) {
-                release();
+        private void notifyThenRelease(Runnable notification, CallState previousState) {
+            try {
+                notification.run();
+            } finally {
+                if (previousState == CallState.SENT) {
+                    release();
+                } else {
+                    pendingCalls.remove(this);
+                }
             }
         }
     }
