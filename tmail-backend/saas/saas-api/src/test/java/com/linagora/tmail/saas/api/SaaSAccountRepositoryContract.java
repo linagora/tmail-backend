@@ -18,6 +18,8 @@
 
 package com.linagora.tmail.saas.api;
 
+import java.util.Set;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 import org.apache.james.core.Domain;
@@ -185,43 +187,70 @@ public interface SaaSAccountRepositoryContract {
     }
 
     @Test
-    default void upsertSaasAccountShouldStoreScribe() {
-        SaaSAccount scribeAccount = new SaaSAccount(false, true, true);
-        Mono.from(testee().upsertSaasAccount(BOB, scribeAccount)).block();
+    default void upsertSaasAccountShouldStoreFeatures() {
+        SaaSAccount account = new SaaSAccount(false, true, Set.of("ai.scribe", "any.feature"));
+        Mono.from(testee().upsertSaasAccount(BOB, account)).block();
 
         assertThat(Mono.from(testee().getSaaSAccount(BOB)).block())
-            .isEqualTo(scribeAccount);
+            .isEqualTo(account);
     }
 
     @Test
-    default void upsertSaasAccountShouldDisableScribe() {
-        Mono.from(testee().upsertSaasAccount(BOB, new SaaSAccount(false, true, true))).block();
-        Mono.from(testee().upsertSaasAccount(BOB, new SaaSAccount(false, true, false))).block();
+    default void upsertSaasAccountShouldReplaceFeatures() {
+        Mono.from(testee().upsertSaasAccount(BOB, new SaaSAccount(false, true, Set.of("ai.scribe", "any.feature")))).block();
+        Mono.from(testee().upsertSaasAccount(BOB, new SaaSAccount(false, true, Set.of("other.feature")))).block();
 
-        assertThat(Mono.from(testee().getSaaSAccount(BOB)).block().scribe())
-            .isFalse();
+        assertThat(Mono.from(testee().getSaaSAccount(BOB)).block().features())
+            .containsOnly("other.feature");
     }
 
     @Test
-    default void upsertDomainSaasAccountShouldStoreScribe() {
-        SaaSAccount scribeAccount = new SaaSAccount(false, true, true);
-        Mono.from(testee().upsertSaasAccount(DOMAIN_TLD, scribeAccount)).block();
+    default void upsertSaasAccountShouldRemoveAllFeatures() {
+        Mono.from(testee().upsertSaasAccount(BOB, new SaaSAccount(false, true, Set.of("ai.scribe")))).block();
+        Mono.from(testee().upsertSaasAccount(BOB, new SaaSAccount(false, true, Set.of()))).block();
+
+        assertThat(Mono.from(testee().getSaaSAccount(BOB)).block())
+            .isEqualTo(new SaaSAccount(false, true, Set.of()));
+    }
+
+    @Test
+    default void upsertDomainSaasAccountShouldStoreFeatures() {
+        SaaSAccount account = new SaaSAccount(false, true, Set.of("ai.scribe", "any.feature"));
+        Mono.from(testee().upsertSaasAccount(DOMAIN_TLD, account)).block();
 
         assertThat(Mono.from(testee().getSaaSAccount(DOMAIN_TLD)).block())
-            .isEqualTo(scribeAccount);
+            .isEqualTo(account);
     }
 
     @Test
-    default void getSaaSAccountForUsernameShouldInheritDomainScribe() {
-        Mono.from(testee().upsertSaasAccount(DOMAIN_TLD, new SaaSAccount(false, true, true))).block();
+    default void upsertDomainSaasAccountShouldReplaceFeatures() {
+        Mono.from(testee().upsertSaasAccount(DOMAIN_TLD, new SaaSAccount(false, true, Set.of("ai.scribe", "any.feature")))).block();
+        Mono.from(testee().upsertSaasAccount(DOMAIN_TLD, new SaaSAccount(false, true, Set.of("other.feature")))).block();
 
-        assertThat(Mono.from(testee().getSaaSAccount(BOB)).block().scribe())
-            .isTrue();
+        assertThat(Mono.from(testee().getSaaSAccount(DOMAIN_TLD)).block().features())
+            .containsOnly("other.feature");
     }
 
     @Test
-    default void deleteDomainSaaSAccountShouldClearScribe() {
-        Mono.from(testee().upsertSaasAccount(DOMAIN_TLD, new SaaSAccount(false, true, true))).block();
+    default void getSaaSAccountForUsernameShouldInheritDomainFeatures() {
+        Mono.from(testee().upsertSaasAccount(DOMAIN_TLD, new SaaSAccount(false, true, Set.of("ai.scribe")))).block();
+
+        assertThat(Mono.from(testee().getSaaSAccount(BOB)).block().features())
+            .containsOnly("ai.scribe");
+    }
+
+    @Test
+    default void deleteSaaSAccountShouldClearFeatures() {
+        Mono.from(testee().upsertSaasAccount(BOB, new SaaSAccount(false, true, Set.of("ai.scribe")))).block();
+        Mono.from(testee().deleteSaaSAccount(BOB)).block();
+
+        assertThat(Mono.from(testee().getSaaSAccount(BOB)).block())
+            .isEqualTo(SaaSAccount.DEFAULT);
+    }
+
+    @Test
+    default void deleteDomainSaaSAccountShouldClearFeatures() {
+        Mono.from(testee().upsertSaasAccount(DOMAIN_TLD, new SaaSAccount(false, true, Set.of("ai.scribe")))).block();
         Mono.from(testee().deleteSaaSAccount(DOMAIN_TLD)).block();
 
         assertThat(Mono.from(testee().getSaaSAccount(BOB)).block())

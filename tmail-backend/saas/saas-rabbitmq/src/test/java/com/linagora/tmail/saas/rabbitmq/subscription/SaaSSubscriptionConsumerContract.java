@@ -29,6 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import org.apache.james.backends.rabbitmq.RabbitMQExtension;
@@ -46,6 +47,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import com.linagora.tmail.rate.limiter.api.RateLimitingRepository;
 import com.linagora.tmail.rate.limiter.api.model.RateLimitingDefinition;
 import com.linagora.tmail.saas.api.SaaSAccountRepository;
+import com.linagora.tmail.saas.filter.SaaSScribeEnabled;
 import com.linagora.tmail.saas.model.SaaSAccount;
 
 import reactor.core.publisher.Mono;
@@ -122,7 +124,7 @@ public interface SaaSSubscriptionConsumerContract {
             assertThat(saaSAccount).isNotNull();
             assertThat(saaSAccount.isPaying()).isTrue();
             assertThat(saaSAccount.canUpgrade()).isTrue();
-            assertThat(saaSAccount.scribe()).isFalse();
+            assertThat(saaSAccount.features()).isEmpty();
         });
     }
 
@@ -143,13 +145,36 @@ public interface SaaSSubscriptionConsumerContract {
 
         publishAmqpSaaSSubscriptionMessage(validMessage);
 
-        await.untilAsserted(() -> assertThat(Mono.from(saasAccountRepository().getSaaSAccount(ALICE)).block().scribe())
-            .isTrue());
+        await.untilAsserted(() -> assertThat(Mono.from(saasAccountRepository().getSaaSAccount(ALICE)).block().features())
+            .containsOnly(SaaSScribeEnabled.FEATURE));
+    }
+
+    @Test
+    default void shouldStoreEveryEnabledAiFeature() {
+        String validMessage = String.format("""
+            {
+                "internalEmail": "%s",
+                "isPaying": true,
+                "canUpgrade": false,
+                "features": {
+                    "ai": {
+                        "scribe": true,
+                        "summary": true,
+                        "translation": false
+                    }
+                }
+            }
+            """, ALICE.asString());
+
+        publishAmqpSaaSSubscriptionMessage(validMessage);
+
+        await.untilAsserted(() -> assertThat(Mono.from(saasAccountRepository().getSaaSAccount(ALICE)).block().features())
+            .containsOnly("ai.scribe", "ai.summary"));
     }
 
     @Test
     default void shouldDisableScribeWhenAiFeatureIsGone() {
-        Mono.from(saasAccountRepository().upsertSaasAccount(ALICE, new SaaSAccount(false, true, true))).block();
+        Mono.from(saasAccountRepository().upsertSaasAccount(ALICE, new SaaSAccount(false, true, Set.of(SaaSScribeEnabled.FEATURE)))).block();
 
         String validMessage = String.format("""
             {
@@ -165,7 +190,7 @@ public interface SaaSSubscriptionConsumerContract {
         await.untilAsserted(() -> {
             SaaSAccount saaSAccount = Mono.from(saasAccountRepository().getSaaSAccount(ALICE)).block();
             assertThat(saaSAccount.isPaying()).isFalse();
-            assertThat(saaSAccount.scribe()).isFalse();
+            assertThat(saaSAccount.features()).isEmpty();
         });
     }
 

@@ -38,13 +38,13 @@ public interface PostgresSaaSDataDefinition {
     Field<String> USERNAME = TMailPostgresUserDataDefinition.PostgresUserTable.USERNAME;
     Field<Boolean> CAN_UPGRADE = DSL.field("can_upgrade", SQLDataType.BOOLEAN);
     Field<Boolean> IS_PAYING = DSL.field("is_paying", SQLDataType.BOOLEAN);
-    Field<Boolean> SCRIBE_ENABLED = DSL.field("scribe_enabled", SQLDataType.BOOLEAN);
+    Field<String[]> FEATURES = DSL.field("features", SQLDataType.VARCHAR.getArrayDataType());
 
     static PostgresTable.CreateTableFunction userTableWithSaaSSupport() {
         return (DSLContext dsl, String tableName) -> defaultUserTableStatement(dsl, tableName)
             .column(CAN_UPGRADE)
             .column(IS_PAYING)
-            .column(SCRIBE_ENABLED);
+            .column(FEATURES);
     }
 
     @VisibleForTesting

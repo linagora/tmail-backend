@@ -20,12 +20,15 @@ package com.linagora.tmail.saas.api.postgres;
 
 import static com.linagora.tmail.domainlist.postgres.TMailPostgresDomainDataDefinition.PostgresDomainTable.MAIL_DNS_CONFIGURATION_VALIDATED;
 import static com.linagora.tmail.saas.api.postgres.PostgresSaaSDataDefinition.CAN_UPGRADE;
+import static com.linagora.tmail.saas.api.postgres.PostgresSaaSDataDefinition.FEATURES;
 import static com.linagora.tmail.saas.api.postgres.PostgresSaaSDataDefinition.IS_PAYING;
-import static com.linagora.tmail.saas.api.postgres.PostgresSaaSDataDefinition.SCRIBE_ENABLED;
 import static com.linagora.tmail.saas.api.postgres.PostgresSaaSDataDefinition.TABLE_NAME;
 import static com.linagora.tmail.saas.api.postgres.PostgresSaaSDataDefinition.USERNAME;
 
+import java.util.Arrays;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import jakarta.inject.Inject;
 
@@ -77,20 +80,28 @@ public class PostgresSaaSAccountRepository implements SaaSAccountRepository {
     }
 
     private Mono<SaaSAccount> getUserSaaSAccount(Username username) {
-        return Mono.from(executor.executeRow(dsl -> Mono.from(dsl.select(CAN_UPGRADE, IS_PAYING, SCRIBE_ENABLED)
+        return Mono.from(executor.executeRow(dsl -> Mono.from(dsl.select(CAN_UPGRADE, IS_PAYING, FEATURES)
                 .from(TABLE_NAME)
                 .where(USERNAME.eq(username.asString())))))
-            .flatMap(row -> toSaaSAccount(row.get(CAN_UPGRADE), row.get(IS_PAYING), row.get(SCRIBE_ENABLED)));
+            .flatMap(row -> toSaaSAccount(row.get(CAN_UPGRADE), row.get(IS_PAYING), row.get(FEATURES)));
     }
 
-    private static Mono<SaaSAccount> toSaaSAccount(Boolean canUpgrade, Boolean isPaying, Boolean scribe) {
-        if (canUpgrade == null && isPaying == null && scribe == null) {
+    private static Mono<SaaSAccount> toSaaSAccount(Boolean canUpgrade, Boolean isPaying, String[] features) {
+        if (canUpgrade == null && isPaying == null && features == null) {
             return Mono.empty();
         }
         return Mono.just(new SaaSAccount(
             Optional.ofNullable(canUpgrade).orElse(SaaSAccount.DEFAULT.canUpgrade()),
             Optional.ofNullable(isPaying).orElse(SaaSAccount.DEFAULT.isPaying()),
-            Optional.ofNullable(scribe).orElse(SaaSAccount.DEFAULT.scribe())));
+            Optional.ofNullable(features).map(PostgresSaaSAccountRepository::asSet).orElse(SaaSAccount.DEFAULT.features())));
+    }
+
+    private static Set<String> asSet(String[] features) {
+        return Arrays.stream(features).collect(Collectors.toUnmodifiableSet());
+    }
+
+    private static String[] asArray(Set<String> features) {
+        return features.toArray(String[]::new);
     }
 
     @Override
@@ -99,12 +110,12 @@ public class PostgresSaaSAccountRepository implements SaaSAccountRepository {
             .set(USERNAME, username.asString())
             .set(CAN_UPGRADE, saaSAccount.canUpgrade())
             .set(IS_PAYING, saaSAccount.isPaying())
-            .set(SCRIBE_ENABLED, saaSAccount.scribe())
+            .set(FEATURES, asArray(saaSAccount.features()))
             .onConflict(USERNAME)
             .doUpdate()
             .set(CAN_UPGRADE, saaSAccount.canUpgrade())
             .set(IS_PAYING, saaSAccount.isPaying())
-            .set(SCRIBE_ENABLED, saaSAccount.scribe())));
+            .set(FEATURES, asArray(saaSAccount.features()))));
     }
 
     @Override
@@ -112,7 +123,7 @@ public class PostgresSaaSAccountRepository implements SaaSAccountRepository {
         return executor.executeVoid(dsl -> Mono.from(dsl.update(TABLE_NAME)
             .set(CAN_UPGRADE, (Boolean) null)
             .set(IS_PAYING, (Boolean) null)
-            .set(SCRIBE_ENABLED, (Boolean) null)
+            .set(FEATURES, (String[]) null)
             .where(USERNAME.eq(username.asString()))));
     }
 
@@ -121,13 +132,13 @@ public class PostgresSaaSAccountRepository implements SaaSAccountRepository {
         return Mono.from(executor.executeRow(dsl -> Mono.from(dsl
                 .select(TMailPostgresDomainDataDefinition.PostgresDomainTable.CAN_UPGRADE,
                     TMailPostgresDomainDataDefinition.PostgresDomainTable.IS_PAYING,
-                    TMailPostgresDomainDataDefinition.PostgresDomainTable.SCRIBE_ENABLED)
+                    TMailPostgresDomainDataDefinition.PostgresDomainTable.FEATURES)
                 .from(TMailPostgresDomainDataDefinition.PostgresDomainTable.TABLE_NAME)
                 .where(TMailPostgresDomainDataDefinition.PostgresDomainTable.DOMAIN.eq(domain.asString())))))
             .flatMap(row -> toSaaSAccount(
                 row.get(TMailPostgresDomainDataDefinition.PostgresDomainTable.CAN_UPGRADE),
                 row.get(TMailPostgresDomainDataDefinition.PostgresDomainTable.IS_PAYING),
-                row.get(TMailPostgresDomainDataDefinition.PostgresDomainTable.SCRIBE_ENABLED)));
+                row.get(TMailPostgresDomainDataDefinition.PostgresDomainTable.FEATURES)));
     }
 
     @Override
@@ -137,12 +148,12 @@ public class PostgresSaaSAccountRepository implements SaaSAccountRepository {
             .set(TMailPostgresDomainDataDefinition.PostgresDomainTable.DOMAIN, domain.asString())
             .set(TMailPostgresDomainDataDefinition.PostgresDomainTable.CAN_UPGRADE, saaSAccount.canUpgrade())
             .set(TMailPostgresDomainDataDefinition.PostgresDomainTable.IS_PAYING, saaSAccount.isPaying())
-            .set(TMailPostgresDomainDataDefinition.PostgresDomainTable.SCRIBE_ENABLED, saaSAccount.scribe())
+            .set(TMailPostgresDomainDataDefinition.PostgresDomainTable.FEATURES, asArray(saaSAccount.features()))
             .onConflict(TMailPostgresDomainDataDefinition.PostgresDomainTable.DOMAIN)
             .doUpdate()
             .set(TMailPostgresDomainDataDefinition.PostgresDomainTable.CAN_UPGRADE, saaSAccount.canUpgrade())
             .set(TMailPostgresDomainDataDefinition.PostgresDomainTable.IS_PAYING, saaSAccount.isPaying())
-            .set(TMailPostgresDomainDataDefinition.PostgresDomainTable.SCRIBE_ENABLED, saaSAccount.scribe())));
+            .set(TMailPostgresDomainDataDefinition.PostgresDomainTable.FEATURES, asArray(saaSAccount.features()))));
     }
 
     @Override
@@ -152,7 +163,7 @@ public class PostgresSaaSAccountRepository implements SaaSAccountRepository {
             .set(MAIL_DNS_CONFIGURATION_VALIDATED, (Boolean) null)
             .set(TMailPostgresDomainDataDefinition.PostgresDomainTable.CAN_UPGRADE, (Boolean) null)
             .set(TMailPostgresDomainDataDefinition.PostgresDomainTable.IS_PAYING, (Boolean) null)
-            .set(TMailPostgresDomainDataDefinition.PostgresDomainTable.SCRIBE_ENABLED, (Boolean) null)
+            .set(TMailPostgresDomainDataDefinition.PostgresDomainTable.FEATURES, (String[]) null)
             .where(TMailPostgresDomainDataDefinition.PostgresDomainTable.DOMAIN.eq(domain.asString()))));
     }
 }

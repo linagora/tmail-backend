@@ -26,12 +26,13 @@ import static com.datastax.oss.driver.api.querybuilder.QueryBuilder.selectFrom;
 import static com.datastax.oss.driver.api.querybuilder.QueryBuilder.update;
 import static com.linagora.tmail.domainlist.cassandra.TMailCassandraDomainListDataDefinition.MAIL_DNS_CONFIGURATION_VALIDATED;
 import static com.linagora.tmail.saas.api.cassandra.CassandraSaaSDataDefinition.CAN_UPGRADE;
+import static com.linagora.tmail.saas.api.cassandra.CassandraSaaSDataDefinition.FEATURES;
 import static com.linagora.tmail.saas.api.cassandra.CassandraSaaSDataDefinition.IS_PAYING;
-import static com.linagora.tmail.saas.api.cassandra.CassandraSaaSDataDefinition.SCRIBE_ENABLED;
 import static com.linagora.tmail.saas.api.cassandra.CassandraSaaSDataDefinition.TABLE_NAME;
 import static com.linagora.tmail.saas.api.cassandra.CassandraSaaSDataDefinition.USER;
 
 import java.util.Optional;
+import java.util.Set;
 
 import jakarta.inject.Inject;
 
@@ -43,6 +44,7 @@ import org.reactivestreams.Publisher;
 import com.datastax.oss.driver.api.core.CqlIdentifier;
 import com.datastax.oss.driver.api.core.CqlSession;
 import com.datastax.oss.driver.api.core.cql.PreparedStatement;
+import com.datastax.oss.driver.api.core.type.codec.TypeCodec;
 import com.datastax.oss.driver.api.core.type.codec.TypeCodecs;
 import com.linagora.tmail.domainlist.cassandra.TMailCassandraDomainListDataDefinition;
 import com.linagora.tmail.saas.api.SaaSAccountRepository;
@@ -64,7 +66,8 @@ public class CassandraSaaSAccountRepository implements SaaSAccountRepository {
     private static final CqlIdentifier DOMAIN_ID = TMailCassandraDomainListDataDefinition.DOMAIN;
     private static final CqlIdentifier DOMAIN_CAN_UPGRADE = TMailCassandraDomainListDataDefinition.CAN_UPGRADE;
     private static final CqlIdentifier DOMAIN_IS_PAYING = TMailCassandraDomainListDataDefinition.IS_PAYING;
-    private static final CqlIdentifier DOMAIN_SCRIBE_ENABLED = TMailCassandraDomainListDataDefinition.SCRIBE_ENABLED;
+    private static final CqlIdentifier DOMAIN_FEATURES = TMailCassandraDomainListDataDefinition.FEATURES;
+    private static final TypeCodec<Set<String>> SET_OF_TEXT = TypeCodecs.setOf(TEXT);
     private static final String DOMAIN_TABLE = TMailCassandraDomainListDataDefinition.TABLE_NAME;
 
     @Inject
@@ -82,33 +85,33 @@ public class CassandraSaaSAccountRepository implements SaaSAccountRepository {
             .value(USER, bindMarker(USER))
             .value(CAN_UPGRADE, bindMarker(CAN_UPGRADE))
             .value(IS_PAYING, bindMarker(IS_PAYING))
-            .value(SCRIBE_ENABLED, bindMarker(SCRIBE_ENABLED))
+            .value(FEATURES, bindMarker(FEATURES))
             .build());
         this.selectPlanStatement = session.prepare(selectFrom(TABLE_NAME)
-            .columns(IS_PAYING, CAN_UPGRADE, SCRIBE_ENABLED)
+            .columns(IS_PAYING, CAN_UPGRADE, FEATURES)
             .whereColumn(USER).isEqualTo(bindMarker(USER))
             .build());
         this.clearSaaSAccountStatement = session.prepare(update(TABLE_NAME)
             .setColumn(CAN_UPGRADE, bindMarker(CAN_UPGRADE))
             .setColumn(IS_PAYING, bindMarker(IS_PAYING))
-            .setColumn(SCRIBE_ENABLED, bindMarker(SCRIBE_ENABLED))
+            .setColumn(FEATURES, bindMarker(FEATURES))
             .whereColumn(USER).isEqualTo(bindMarker(USER))
             .build());
         this.insertDomainPlanStatement = session.prepare(insertInto(DOMAIN_TABLE)
             .value(DOMAIN_ID, bindMarker(DOMAIN_ID))
             .value(DOMAIN_CAN_UPGRADE, bindMarker(DOMAIN_CAN_UPGRADE))
             .value(DOMAIN_IS_PAYING, bindMarker(DOMAIN_IS_PAYING))
-            .value(DOMAIN_SCRIBE_ENABLED, bindMarker(DOMAIN_SCRIBE_ENABLED))
+            .value(DOMAIN_FEATURES, bindMarker(DOMAIN_FEATURES))
             .build());
         this.selectDomainPlanStatement = session.prepare(selectFrom(DOMAIN_TABLE)
-            .columns(DOMAIN_CAN_UPGRADE, DOMAIN_IS_PAYING, DOMAIN_SCRIBE_ENABLED)
+            .columns(DOMAIN_CAN_UPGRADE, DOMAIN_IS_PAYING, DOMAIN_FEATURES)
             .whereColumn(DOMAIN_ID).isEqualTo(bindMarker(DOMAIN_ID))
             .build());
         this.clearDomainSaaSAccountStatement = session.prepare(update(DOMAIN_TABLE)
             .setColumn(MAIL_DNS_CONFIGURATION_VALIDATED, bindMarker(MAIL_DNS_CONFIGURATION_VALIDATED))
             .setColumn(DOMAIN_CAN_UPGRADE, bindMarker(DOMAIN_CAN_UPGRADE))
             .setColumn(DOMAIN_IS_PAYING, bindMarker(DOMAIN_IS_PAYING))
-            .setColumn(DOMAIN_SCRIBE_ENABLED, bindMarker(DOMAIN_SCRIBE_ENABLED))
+            .setColumn(DOMAIN_FEATURES, bindMarker(DOMAIN_FEATURES))
             .whereColumn(DOMAIN_ID).isEqualTo(bindMarker(DOMAIN_ID))
             .build());
     }
@@ -142,19 +145,20 @@ public class CassandraSaaSAccountRepository implements SaaSAccountRepository {
             .flatMap(row -> {
                 Boolean canUpgrade = row.get(CAN_UPGRADE, Boolean.class);
                 Boolean isPaying = row.get(IS_PAYING, Boolean.class);
-                Boolean scribe = row.get(SCRIBE_ENABLED, Boolean.class);
-                return toSaaSAccount(canUpgrade, isPaying, scribe);
+                Set<String> features = row.getSet(FEATURES, String.class);
+                return toSaaSAccount(canUpgrade, isPaying, features);
             });
     }
 
-    private static Mono<SaaSAccount> toSaaSAccount(Boolean canUpgrade, Boolean isPaying, Boolean scribe) {
-        if (canUpgrade == null && isPaying == null && scribe == null) {
+    // Cassandra reads a null set as an empty one.
+    private static Mono<SaaSAccount> toSaaSAccount(Boolean canUpgrade, Boolean isPaying, Set<String> features) {
+        if (canUpgrade == null && isPaying == null && features.isEmpty()) {
             return Mono.empty();
         }
         return Mono.just(new SaaSAccount(
             Optional.ofNullable(canUpgrade).orElse(SaaSAccount.DEFAULT.canUpgrade()),
             Optional.ofNullable(isPaying).orElse(SaaSAccount.DEFAULT.isPaying()),
-            Optional.ofNullable(scribe).orElse(SaaSAccount.DEFAULT.scribe())));
+            features));
     }
 
     @Override
@@ -163,7 +167,7 @@ public class CassandraSaaSAccountRepository implements SaaSAccountRepository {
             .set(USER, username.asString(), TEXT)
             .set(CAN_UPGRADE, saaSAccount.canUpgrade(), BOOLEAN)
             .set(IS_PAYING, saaSAccount.isPaying(), BOOLEAN)
-            .set(SCRIBE_ENABLED, saaSAccount.scribe(), BOOLEAN)));
+            .set(FEATURES, saaSAccount.features(), SET_OF_TEXT)));
     }
 
     @Override
@@ -172,7 +176,7 @@ public class CassandraSaaSAccountRepository implements SaaSAccountRepository {
             .set(USER, username.asString(), TypeCodecs.TEXT)
             .setToNull(CAN_UPGRADE)
             .setToNull(IS_PAYING)
-            .setToNull(SCRIBE_ENABLED)));
+            .setToNull(FEATURES)));
     }
 
     @Override
@@ -182,8 +186,8 @@ public class CassandraSaaSAccountRepository implements SaaSAccountRepository {
             .flatMap(row -> {
                 Boolean canUpgrade = row.get(DOMAIN_CAN_UPGRADE, Boolean.class);
                 Boolean isPaying = row.get(DOMAIN_IS_PAYING, Boolean.class);
-                Boolean scribe = row.get(DOMAIN_SCRIBE_ENABLED, Boolean.class);
-                return toSaaSAccount(canUpgrade, isPaying, scribe);
+                Set<String> features = row.getSet(DOMAIN_FEATURES, String.class);
+                return toSaaSAccount(canUpgrade, isPaying, features);
             });
     }
 
@@ -193,7 +197,7 @@ public class CassandraSaaSAccountRepository implements SaaSAccountRepository {
             .set(DOMAIN_ID, domain.asString(), TEXT)
             .set(DOMAIN_CAN_UPGRADE, saaSAccount.canUpgrade(), BOOLEAN)
             .set(DOMAIN_IS_PAYING, saaSAccount.isPaying(), BOOLEAN)
-            .set(DOMAIN_SCRIBE_ENABLED, saaSAccount.scribe(), BOOLEAN)));
+            .set(DOMAIN_FEATURES, saaSAccount.features(), SET_OF_TEXT)));
     }
 
     @Override
@@ -203,6 +207,6 @@ public class CassandraSaaSAccountRepository implements SaaSAccountRepository {
             .setToNull(MAIL_DNS_CONFIGURATION_VALIDATED)
             .setToNull(DOMAIN_CAN_UPGRADE)
             .setToNull(DOMAIN_IS_PAYING)
-            .setToNull(DOMAIN_SCRIBE_ENABLED)));
+            .setToNull(DOMAIN_FEATURES)));
     }
 }

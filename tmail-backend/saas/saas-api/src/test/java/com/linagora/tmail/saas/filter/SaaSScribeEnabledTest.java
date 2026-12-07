@@ -21,6 +21,8 @@ package com.linagora.tmail.saas.filter;
 import static com.linagora.tmail.saas.api.SaaSAccountRepositoryContract.BOB;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.Set;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -41,21 +43,21 @@ class SaaSScribeEnabledTest {
 
     @Test
     void shouldReturnTrueWhenScribeIsEnabledForTheUser() {
-        Mono.from(saaSAccountRepository.upsertSaasAccount(BOB, new SaaSAccount(false, true, true))).block();
+        Mono.from(saaSAccountRepository.upsertSaasAccount(BOB, new SaaSAccount(false, true, Set.of(SaaSScribeEnabled.FEATURE)))).block();
 
         assertThat(testee.isEligible(BOB).block()).isTrue();
     }
 
     @Test
     void shouldReturnFalseWhenScribeIsDisabledForAPayingUser() {
-        Mono.from(saaSAccountRepository.upsertSaasAccount(BOB, new SaaSAccount(false, true, false))).block();
+        Mono.from(saaSAccountRepository.upsertSaasAccount(BOB, new SaaSAccount(false, true, Set.of("other.feature")))).block();
 
         assertThat(testee.isEligible(BOB).block()).isFalse();
     }
 
     @Test
     void shouldFallBackToTheDomainAccount() {
-        Mono.from(saaSAccountRepository.upsertSaasAccount(BOB.getDomainPart().get(), new SaaSAccount(false, true, true))).block();
+        Mono.from(saaSAccountRepository.upsertSaasAccount(BOB.getDomainPart().get(), new SaaSAccount(false, true, Set.of(SaaSScribeEnabled.FEATURE)))).block();
 
         assertThat(testee.isEligible(BOB).block()).isTrue();
     }

@@ -18,6 +18,8 @@
 
 package com.linagora.tmail.saas.rabbitmq.subscription;
 
+import java.util.Set;
+
 import jakarta.inject.Inject;
 
 import org.apache.james.core.Domain;
@@ -122,22 +124,22 @@ public class SaaSDomainSubscriptionHandlerImpl implements SaaSMessageHandler {
             return Mono.empty();
         }
         Domain domain = Domain.of(message.domain());
-        return scribeEnabled(domain, message)
-            .map(scribe -> new SaaSAccount(
+        return features(domain, message)
+            .map(features -> new SaaSAccount(
                 message.canUpgrade().orElse(SaaSAccount.DEFAULT.canUpgrade()),
                 message.isPaying().orElse(SaaSAccount.DEFAULT.isPaying()),
-                scribe))
+                features))
             .flatMap(saaSAccount -> Mono.from(saasAccountRepository.upsertSaasAccount(domain, saaSAccount))
-                .then(ReactorUtils.logAsMono(() -> LOGGER.info("Updated SaaS account for domain: {}, canUpgrade: {}, isPaying: {}, scribe: {}",
-                    domain, saaSAccount.canUpgrade(), saaSAccount.isPaying(), saaSAccount.scribe()))));
+                .then(ReactorUtils.logAsMono(() -> LOGGER.info("Updated SaaS account for domain: {}, canUpgrade: {}, isPaying: {}, features: {}",
+                    domain, saaSAccount.canUpgrade(), saaSAccount.isPaying(), saaSAccount.features()))));
     }
 
-    private Mono<Boolean> scribeEnabled(Domain domain, SaaSDomainSubscriptionMessage.SaaSDomainValidSubscriptionMessage message) {
+    private Mono<Set<String>> features(Domain domain, SaaSDomainSubscriptionMessage.SaaSDomainValidSubscriptionMessage message) {
         return message.features()
-            .map(features -> Mono.just(features.scribeEnabled()))
+            .map(features -> Mono.just(features.enabledFeatures()))
             .orElseGet(() -> Mono.from(saasAccountRepository.getSaaSAccount(domain))
-                .map(SaaSAccount::scribe)
-                .defaultIfEmpty(SaaSAccount.DEFAULT.scribe()));
+                .map(SaaSAccount::features)
+                .defaultIfEmpty(SaaSAccount.DEFAULT.features()));
     }
 
     private Mono<Void> updateMailDnsStatus(SaaSDomainSubscriptionMessage.SaaSDomainValidSubscriptionMessage message) {
