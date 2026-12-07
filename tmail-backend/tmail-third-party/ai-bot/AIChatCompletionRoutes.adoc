@@ -4,9 +4,10 @@ This extension allows to call the RAG (that calls the LLM) to do some chat compl
 
 The route is a proxy: it forwards the request to the RAG and then forwards the response back to the client.
 It only names the authenticated user the call is counted against (body field `user` and header `x-litellm-customer-id`,
-`email:<address>`, replacing any `user` the client sent) and the kind of call (`kind: scribe`, `initiator: user` in the
-body `metadata`, headers `x-ai-call-kind` and `x-ai-call-initiator`). A request body that is not a JSON object is
-rejected with a `400` status.
+`email:<address>`, replacing any `user` the client sent) and the kind of call (`service_detail: mail.scribe` and
+`initiator: user` in the body `metadata`, replacing the values the client sent for these keys; headers
+`x-twake-service-detail` and `x-twake-initiator`). A request body that is not a JSON object is rejected with a `400`
+status.
 
 == Additions to the capability object
 

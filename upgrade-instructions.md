@@ -19,11 +19,18 @@ You can also find more detailed instructions for releases under the respective s
 Concerned product: all TMail products running the AI features (`ai.properties`)
 
 Every model call (label classifier, reply suggestion, Scribe relay, AI bot) now names the user it is counted against
-(`user` body field and `x-litellm-customer-id` header, `email:<address>`) and its kind (`x-ai-call-kind` and
-`x-ai-call-initiator` headers), for the per-user quotas of the deployment's AI gateway (LiteLLM). To go through the
+(`user` body field and `x-litellm-customer-id` header, `email:<address>`) and its kind (`x-twake-service-detail` and
+`x-twake-initiator` headers), for the per-user quotas of the deployment's AI gateway (LiteLLM). To go through the
 gateway, set `baseURL` / `scribe.url` to it and `apiKey` / `scribe.token` to the key it issued to Twake Mail.
 
+The kinds are `mail.classifier` (initiator `system`), `mail.suggestion`, `mail.scribe` and `mail.bot` (initiator `user`).
+The Scribe relay also writes the kind and the initiator in the `metadata` of the request body, as `service_detail` and
+`initiator`.
+
 Behaviour changes:
+- Earlier builds of this feature used other names: the headers `x-ai-call-kind` and `x-ai-call-initiator`, the `metadata`
+key `kind` (now `service_detail`), and the kinds `mail-classifier`, `reply-suggestion`, `scribe` and `bot`. Whatever
+reads them, such as the gateway, must use the names above.
 - The Scribe relay rejects request bodies that are not a JSON object with a `400` status instead of forwarding them.
 - The AI bot mailet no longer answers mails without sender.
 - Extensions injecting the shared `StreamingChatLanguageModel` must inject `ChatModelProvider` and get the model of each call
