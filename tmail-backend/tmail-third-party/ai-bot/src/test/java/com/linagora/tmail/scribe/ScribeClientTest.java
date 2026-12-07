@@ -105,7 +105,7 @@ public class ScribeClientTest {
                    ],
                    "metadata": {
                      "action": "translate",
-                     "kind": "scribe",
+                     "service_detail": "mail.scribe",
                      "initiator": "user"
                    },
                    "stream": false,
@@ -128,8 +128,8 @@ public class ScribeClientTest {
 
         verify(postRequestedFor(urlMatching(CHAT_COMPLETIONS_ENDPOINT))
             .withHeader("x-litellm-customer-id", equalTo("email:bob@domain.tld"))
-            .withHeader("x-ai-call-kind", equalTo("scribe"))
-            .withHeader("x-ai-call-initiator", equalTo("user")));
+            .withHeader("x-twake-service-detail", equalTo("mail.scribe"))
+            .withHeader("x-twake-initiator", equalTo("user")));
     }
 
     @Test
@@ -140,7 +140,7 @@ public class ScribeClientTest {
             {
                "messages" : [{"role": "user", "content": "Hello"}],
                "user": "email:alice@domain.tld",
-               "metadata": {"initiator": "system", "kind": "mail-classifier"}
+               "metadata": {"initiator": "system", "service_detail": "mail.classifier"}
             }""";
 
         client.proxyChatCompletions(BOB, incomingPayload.getBytes(StandardCharsets.UTF_8)).block();
@@ -150,7 +150,7 @@ public class ScribeClientTest {
                 {
                    "messages" : [{"role": "user", "content": "Hello"}],
                    "user": "email:bob@domain.tld",
-                   "metadata": {"initiator": "user", "kind": "scribe"}
+                   "metadata": {"initiator": "user", "service_detail": "mail.scribe"}
                 }""")));
     }
 
@@ -168,7 +168,7 @@ public class ScribeClientTest {
                 {
                    "messages" : [],
                    "user": "email:bob@domain.tld",
-                   "metadata": {"initiator": "user", "kind": "scribe"}
+                   "metadata": {"initiator": "user", "service_detail": "mail.scribe"}
                 }""")));
     }
 

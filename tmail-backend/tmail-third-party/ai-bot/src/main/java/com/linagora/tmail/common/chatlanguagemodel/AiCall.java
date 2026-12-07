@@ -33,11 +33,11 @@ import com.google.common.collect.ImmutableMap;
  */
 public record AiCall(Username user, Kind kind) {
     public static final String CUSTOMER_ID_HEADER = "x-litellm-customer-id";
-    public static final String KIND_HEADER = "x-ai-call-kind";
-    public static final String INITIATOR_HEADER = "x-ai-call-initiator";
+    public static final String SERVICE_DETAIL_HEADER = "x-twake-service-detail";
+    public static final String INITIATOR_HEADER = "x-twake-initiator";
     public static final String USER_FIELD = "user";
     public static final String METADATA_FIELD = "metadata";
-    public static final String KIND_METADATA_KEY = "kind";
+    public static final String SERVICE_DETAIL_METADATA_KEY = "service_detail";
     public static final String INITIATOR_METADATA_KEY = "initiator";
 
     private static final String EMAIL_CUSTOMER_PREFIX = "email:";
@@ -58,11 +58,14 @@ public record AiCall(Username user, Kind kind) {
         }
     }
 
+    /**
+     * The value of a kind is the service detail the gateway counts the call under: {@code mail.<feature>}.
+     */
     public enum Kind {
-        MAIL_CLASSIFIER("mail-classifier", Initiator.SYSTEM),
-        REPLY_SUGGESTION("reply-suggestion", Initiator.USER),
-        SCRIBE("scribe", Initiator.USER),
-        BOT("bot", Initiator.USER);
+        MAIL_CLASSIFIER("mail.classifier", Initiator.SYSTEM),
+        REPLY_SUGGESTION("mail.suggestion", Initiator.USER),
+        SCRIBE("mail.scribe", Initiator.USER),
+        BOT("mail.bot", Initiator.USER);
 
         private final String value;
         private final Initiator initiator;
@@ -108,7 +111,7 @@ public record AiCall(Username user, Kind kind) {
 
     public Map<String, String> metadata() {
         return ImmutableMap.of(
-            KIND_METADATA_KEY, kind.value(),
+            SERVICE_DETAIL_METADATA_KEY, kind.value(),
             INITIATOR_METADATA_KEY, kind.initiator().value());
     }
 
@@ -123,7 +126,7 @@ public record AiCall(Username user, Kind kind) {
         ImmutableMap.Builder<String, String> headers = ImmutableMap.builder();
         customerIdHeaderValue().ifPresent(customerId -> headers.put(CUSTOMER_ID_HEADER, customerId));
         return headers
-            .put(KIND_HEADER, kind.value())
+            .put(SERVICE_DETAIL_HEADER, kind.value())
             .put(INITIATOR_HEADER, kind.initiator().value())
             .build();
     }

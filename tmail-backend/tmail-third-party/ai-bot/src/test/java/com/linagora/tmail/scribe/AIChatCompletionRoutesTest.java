@@ -184,7 +184,8 @@ class AIChatCompletionRoutesTest {
         wireMockRagServerExtension.setChatCompletionResponse(200, "{}");
 
         given()
-            .body("{\"messages\": [], \"user\": \"email:someone-else@domain.tld\"}")
+            .body("{\"messages\": [], \"user\": \"email:someone-else@domain.tld\", "
+                + "\"metadata\": {\"service_detail\": \"mail.classifier\", \"initiator\": \"system\"}}")
         .when()
             .post()
         .then()
@@ -192,8 +193,10 @@ class AIChatCompletionRoutesTest {
 
         WireMock.verify(WireMock.postRequestedFor(WireMock.urlPathMatching("/v1/chat/completions"))
             .withHeader("x-litellm-customer-id", WireMock.equalTo("email:" + PAYING_USER.asString()))
+            .withHeader("x-twake-service-detail", WireMock.equalTo("mail.scribe"))
+            .withHeader("x-twake-initiator", WireMock.equalTo("user"))
             .withRequestBody(WireMock.matchingJsonPath("$.user", WireMock.equalTo("email:" + PAYING_USER.asString())))
-            .withRequestBody(WireMock.matchingJsonPath("$.metadata.kind", WireMock.equalTo("scribe")))
+            .withRequestBody(WireMock.matchingJsonPath("$.metadata.service_detail", WireMock.equalTo("mail.scribe")))
             .withRequestBody(WireMock.matchingJsonPath("$.metadata.initiator", WireMock.equalTo("user"))));
     }
 
