@@ -33,6 +33,7 @@ import org.apache.commons.configuration2.tree.ImmutableNode;
 import org.apache.james.events.EventListener;
 import org.apache.james.events.EventSerializer;
 import org.apache.james.events.Group;
+import org.apache.james.metrics.api.MetricFactory;
 import org.apache.james.modules.mailbox.ListenerConfiguration;
 import org.apache.james.modules.mailbox.ListenersConfiguration;
 import org.apache.james.utils.ClassName;
@@ -55,6 +56,9 @@ import com.linagora.tmail.classifier.prompt.PromptRetriever;
 import com.linagora.tmail.common.chatlanguagemodel.AttributedStreamingChatModel;
 import com.linagora.tmail.common.chatlanguagemodel.LlmConfig;
 import com.linagora.tmail.common.chatlanguagemodel.OpenAiCompatibleStreamingChatModel;
+import com.linagora.tmail.common.quota.HttpQuotaAdmission;
+import com.linagora.tmail.common.quota.QuotaAdmission;
+import com.linagora.tmail.common.quota.QuotaServiceConfiguration;
 import com.linagora.tmail.james.jmap.event.ApplyWhenFilter;
 import com.linagora.tmail.rag.configuration.RagConfig;
 import com.linagora.tmail.rag.httpclient.OpenRagClient;
@@ -164,6 +168,20 @@ public class AIBaseModule extends AbstractModule {
     @Singleton
     public AttributedStreamingChatModel provideStreamingChatModel(LlmConfig config) {
         return new OpenAiCompatibleStreamingChatModel(config);
+    }
+
+    @Provides
+    @Singleton
+    public Optional<QuotaServiceConfiguration> provideQuotaServiceConfiguration(@Named("ai") Configuration configuration) {
+        return QuotaServiceConfiguration.from(configuration);
+    }
+
+    @Provides
+    @Singleton
+    public QuotaAdmission provideQuotaAdmission(Optional<QuotaServiceConfiguration> quotaServiceConfiguration, MetricFactory metricFactory) {
+        return quotaServiceConfiguration
+            .<QuotaAdmission>map(quotaService -> new HttpQuotaAdmission(quotaService, metricFactory))
+            .orElse(QuotaAdmission.DISABLED);
     }
 
     @Provides

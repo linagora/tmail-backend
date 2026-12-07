@@ -63,6 +63,7 @@ import com.linagora.tmail.common.chatlanguagemodel.LlmConfig;
 import com.linagora.tmail.common.chatlanguagemodel.AttributedStreamingChatModel;
 import com.linagora.tmail.common.chatlanguagemodel.LlmModel;
 import com.linagora.tmail.common.chatlanguagemodel.OpenAiCompatibleStreamingChatModel;
+import com.linagora.tmail.common.quota.QuotaAdmission;
 import com.linagora.tmail.james.jmap.event.ApplyWhenFilter;
 import com.linagora.tmail.james.jmap.label.LabelRepository;
 import com.linagora.tmail.james.jmap.label.MemoryLabelRepository;
@@ -175,7 +176,8 @@ public class LinagoraLlmMailClassifierListenerTest implements LlmMailClassifierL
             metricFactory,
             labelRepository,
             listenerConfig,
-            promptRetrieverFactory);
+            promptRetrieverFactory,
+            QuotaAdmission.DISABLED);
 
         jmapSettingsRepositoryUtils().reset(ALICE, ImmutableMap.of("ai.label-categorization.enabled", "true"));
         System.setProperty("tmail.ai.label.relevance.audit.track", "true");
@@ -230,7 +232,8 @@ public class LinagoraLlmMailClassifierListenerTest implements LlmMailClassifierL
             new RecordingMetricFactory(),
             labelRepository,
             overrideConfig,
-            new DefaultPromptRetrieverFactory());
+            new DefaultPromptRetrieverFactory(),
+            QuotaAdmission.DISABLED);
     }
 
     @Override

@@ -65,6 +65,9 @@ import com.linagora.tmail.classifier.prompt.PromptRetriever;
 import com.linagora.tmail.common.chatlanguagemodel.AiService;
 import com.linagora.tmail.common.chatlanguagemodel.AttributedStreamingChatModel;
 import com.linagora.tmail.common.chatlanguagemodel.GatewayAttribution;
+import com.linagora.tmail.common.quota.AdmissionDecision;
+import com.linagora.tmail.common.quota.QuotaAdmission;
+import com.linagora.tmail.common.quota.QuotaRefusal;
 import com.linagora.tmail.james.jmap.label.LabelRepository;
 import com.linagora.tmail.james.jmap.model.Color;
 import com.linagora.tmail.james.jmap.model.DisplayName;
@@ -121,6 +124,7 @@ public class LlmMailBackendClassifierListener implements EventListener.ReactiveG
     private final int maxBodyLength;
     private final LabelRepository labelRepository;
     private final boolean reviewModeEnabled;
+    private final QuotaAdmission quotaAdmission;
 
     @Inject
     public LlmMailBackendClassifierListener(MailboxManager mailboxManager,
@@ -131,7 +135,8 @@ public class LlmMailBackendClassifierListener implements EventListener.ReactiveG
                                             MetricFactory metricFactory,
                                             LabelRepository labelRepository,
                                             @Named(LLM_MAIL_CLASSIFIER_CONFIGURATION) HierarchicalConfiguration<ImmutableNode> configuration,
-                                            PromptRetriever.Factory promptRetrieverFactory) {
+                                            PromptRetriever.Factory promptRetrieverFactory,
+                                            QuotaAdmission quotaAdmission) {
 
         this.mailboxManager = mailboxManager;
         this.messageIdManager = messageIdManager;
@@ -140,6 +145,7 @@ public class LlmMailBackendClassifierListener implements EventListener.ReactiveG
         this.identityRepository = identityRepository;
         this.metricFactory = metricFactory;
         this.labelRepository = labelRepository;
+        this.quotaAdmission = quotaAdmission;
         this.maxBodyLength = configuration.getInt(MAX_BODY_LENGTH_PARAM, DEFAULT_MAX_BODY_LENGTH);
         Preconditions.checkArgument(maxBodyLength > 0, "'maxBodyLength' must be strictly positive");
         this.reviewModeEnabled = Boolean.parseBoolean(System.getProperty("tmail.ai.needsaction.relevance.review", "false"));
@@ -169,6 +175,20 @@ public class LlmMailBackendClassifierListener implements EventListener.ReactiveG
     }
 
     private Mono<Void> aiAnalysis(AIAnalysisNeeded event) {
+        return quotaAdmission.admit(GatewayAttribution.of(AiService.CLASSIFIER, event.getUsername()))
+            .flatMap(decision -> switch (decision) {
+                case AdmissionDecision.Admitted() -> classify(event);
+                case AdmissionDecision.Refused(QuotaRefusal refusal) -> leaveUnclassified(event, refusal);
+            });
+    }
+
+    private Mono<Void> leaveUnclassified(AIAnalysisNeeded event, QuotaRefusal refusal) {
+        LOGGER.debug("Message {} of {} is not classified: the {} quota is used up until {}",
+            event.messageId().serialize(), event.getUsername().asString(), refusal.window().jsonValue(), refusal.resetsAt());
+        return Mono.empty();
+    }
+
+    private Mono<Void> classify(AIAnalysisNeeded event) {
         MailboxSession session = mailboxManager.createSystemSession(event.getUsername());
 
         return Flux.from(messageIdManager.getMessagesReactive(List.of(event.messageId()), FetchGroup.FULL_CONTENT, session))

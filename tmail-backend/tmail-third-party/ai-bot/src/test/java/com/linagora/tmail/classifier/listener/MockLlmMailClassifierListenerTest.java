@@ -18,6 +18,9 @@
 
 package com.linagora.tmail.classifier.listener;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static net.javacrumbs.jsonunit.assertj.JsonAssertions.assertThatJson;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -37,6 +40,7 @@ import org.apache.commons.configuration2.BaseHierarchicalConfiguration;
 import org.apache.commons.configuration2.HierarchicalConfiguration;
 import org.apache.commons.configuration2.tree.ImmutableNode;
 import org.apache.james.core.MailAddress;
+import org.apache.james.events.Event;
 import org.apache.james.events.EventBus;
 import org.apache.james.events.InVMEventBus;
 import org.apache.james.events.MemoryEventDeadLetters;
@@ -52,6 +56,7 @@ import org.apache.james.mailbox.MailboxSession;
 import org.apache.james.mailbox.MessageIdManager;
 import org.apache.james.mailbox.MessageManager;
 import org.apache.james.mailbox.inmemory.manager.InMemoryIntegrationResources;
+import org.apache.james.mailbox.model.ComposedMessageId;
 import org.apache.james.mailbox.model.FetchGroup;
 import org.apache.james.mailbox.model.MailboxPath;
 import org.apache.james.mailbox.model.MessageId;
@@ -65,14 +70,20 @@ import org.apache.james.util.html.HtmlTextExtractor;
 import org.awaitility.Durations;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.mockito.Mockito;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableMap;
+import com.linagora.tmail.classifier.event.AIAnalysisNeeded;
 import com.linagora.tmail.classifier.prompt.DefaultPromptRetrieverFactory;
 import com.linagora.tmail.classifier.prompt.PromptRetriever;
 import com.linagora.tmail.common.chatlanguagemodel.AttributedStreamingChatModel;
 import com.linagora.tmail.common.chatlanguagemodel.GatewayAttribution;
+import com.linagora.tmail.common.quota.HttpQuotaAdmission;
+import com.linagora.tmail.common.quota.QuotaAdmission;
+import com.linagora.tmail.common.quota.QuotaServiceConfiguration;
+import com.linagora.tmail.extension.WireMockQuotaServiceExtension;
 import com.linagora.tmail.james.jmap.event.ApplyWhenFilter;
 import com.linagora.tmail.james.jmap.event.IdentityCreationRequestBuilder;
 import com.linagora.tmail.james.jmap.label.LabelRepository;
@@ -106,6 +117,9 @@ public class MockLlmMailClassifierListenerTest implements LlmMailClassifierListe
             handler.onComplete(Response.from(AiMessage.from(llOutput)));
         }
     }
+
+    @RegisterExtension
+    static WireMockQuotaServiceExtension quotaService = new WireMockQuotaServiceExtension();
 
     private MessageIdManager messageIdManager;
     private StubModel model;
@@ -194,7 +208,8 @@ public class MockLlmMailClassifierListenerTest implements LlmMailClassifierListe
             metricFactory,
             labelRepository,
             listenerConfig,
-            promptRetrieverFactory);
+            promptRetrieverFactory,
+            QuotaAdmission.DISABLED);
 
         jmapSettingsRepositoryUtils().reset(ALICE, ImmutableMap.of("ai.label-categorization.enabled", "true"));
     }
@@ -280,7 +295,8 @@ public class MockLlmMailClassifierListenerTest implements LlmMailClassifierListe
             new RecordingMetricFactory(),
             labelRepository,
             overrideConfig,
-            promptRetrieverFactory);
+            promptRetrieverFactory,
+            QuotaAdmission.DISABLED);
     }
 
     @Override
@@ -359,5 +375,98 @@ public class MockLlmMailClassifierListenerTest implements LlmMailClassifierListe
                 "initiator": "system"
               }
             }""");
+    }
+
+    private LlmMailBackendClassifierListener listenerAskingAdmissionTo(QuotaServiceConfiguration quotaServiceConfiguration) {
+        return new LlmMailBackendClassifierListener(
+            mailboxManager,
+            messageIdManager,
+            model,
+            new JsoupHtmlTextExtractor(),
+            identityRepository,
+            new RecordingMetricFactory(),
+            labelRepository,
+            listenerConfig,
+            promptRetrieverFactory,
+            new HttpQuotaAdmission(quotaServiceConfiguration, new RecordingMetricFactory()));
+    }
+
+    private ComposedMessageId aMailForAlice() throws Exception {
+        return aliceInbox.appendMessage(MessageManager.AppendCommand.builder()
+                .build(Message.Builder.of()
+                    .setSubject("URGENT - Production API Failure")
+                    .setMessageId("Message-ID")
+                    .setFrom(BOB.asString())
+                    .setTo(ALICE.asString())
+                    .setBody("Please acknowledge as soon as possible.", StandardCharsets.UTF_8)),
+            aliceSession).getId();
+    }
+
+    private void classify(LlmMailBackendClassifierListener listener, ComposedMessageId mail) {
+        Mono.from(listener.reactiveEvent(new AIAnalysisNeeded(Event.EventId.random(), ALICE, mail.getMailboxId(), mail.getMessageId())))
+            .block(Duration.ofSeconds(30));
+    }
+
+    @Test
+    void classificationShouldAskTheQuotaServiceAboutTheOwnerOfTheMailbox() throws Exception {
+        quotaService.admits();
+        needActionsLlmHook();
+        ComposedMessageId mail = aMailForAlice();
+
+        classify(listenerAskingAdmissionTo(quotaService.configuration(Duration.ofSeconds(10))), mail);
+
+        quotaService.verify(postRequestedFor(urlEqualTo("/v1/admission"))
+            .withRequestBody(equalToJson("""
+                {"user":"email:alice@example.com","service":"mail","service_detail":"mail.classifier","initiator":"system"}""")));
+    }
+
+    @Test
+    void classificationShouldLeaveTheMailUnclassifiedWhenTheQuotaServiceRefuses() throws Exception {
+        quotaService.refuses("month", "2026-12-31T23:00:00Z", 1000800);
+        needActionsLlmHook();
+        ComposedMessageId mail = aMailForAlice();
+
+        classify(listenerAskingAdmissionTo(quotaService.configuration(Duration.ofSeconds(10))), mail);
+
+        assertThat(model.attributions).isEmpty();
+        assertThat(readFlags(mail.getMessageId(), aliceSession).block().getUserFlags()).isEmpty();
+    }
+
+    @Test
+    void classificationShouldGoOnWhenTheQuotaServiceAdmits() throws Exception {
+        quotaService.admits();
+        needActionsLlmHook();
+        ComposedMessageId mail = aMailForAlice();
+
+        classify(listenerAskingAdmissionTo(quotaService.configuration(Duration.ofSeconds(10))), mail);
+
+        assertThat(model.attributions).hasSize(1);
+        assertThat(readFlags(mail.getMessageId(), aliceSession).block().getUserFlags())
+            .contains(NEEDS_ACTION_FLAG, label1Id, label2Id);
+    }
+
+    @Test
+    void classificationShouldGoOnWhenTheQuotaServiceIsTooSlow() throws Exception {
+        quotaService.answersAfter(Duration.ofSeconds(5), """
+            {"admitted":false,"refusal":{"window":"month","resets_at":"2026-12-31T23:00:00Z","retry_after_seconds":1000800,"timezone":"Europe/Paris"}}""");
+        needActionsLlmHook();
+        ComposedMessageId mail = aMailForAlice();
+
+        classify(listenerAskingAdmissionTo(quotaService.configuration(Duration.ofMillis(300))), mail);
+
+        assertThat(readFlags(mail.getMessageId(), aliceSession).block().getUserFlags())
+            .contains(NEEDS_ACTION_FLAG, label1Id, label2Id);
+    }
+
+    @Test
+    void classificationShouldGoOnWhenTheQuotaServiceIsDown() throws Exception {
+        needActionsLlmHook();
+        ComposedMessageId mail = aMailForAlice();
+
+        classify(listenerAskingAdmissionTo(new QuotaServiceConfiguration(WireMockQuotaServiceExtension.addressWhereNobodyListens(),
+            WireMockQuotaServiceExtension.ADMISSION_KEY, Duration.ofSeconds(10))), mail);
+
+        assertThat(readFlags(mail.getMessageId(), aliceSession).block().getUserFlags())
+            .contains(NEEDS_ACTION_FLAG, label1Id, label2Id);
     }
 }
