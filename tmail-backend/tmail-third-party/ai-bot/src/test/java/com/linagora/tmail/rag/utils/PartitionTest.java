@@ -27,12 +27,19 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import reactor.core.publisher.Mono;
+
 class PartitionTest {
-    private static final Partition.Factory FACTORY = Partition.Factory.fromPattern("{localPart}.twake.{domainName}");
+    private static final String ADDRESS_PATTERN = "{localPart}.twake.{domainName}";
+    private static final Partition.Factory FACTORY = Partition.Factory.fromPattern(ADDRESS_PATTERN);
+    private static final Username ALICE = Username.of("jean-pierre.martin@example.com");
+    private static final Username BOB = Username.of("bob@example.com");
+    private static final WorkspaceResolver ALICE_ONLY_WORKSPACE = username -> Mono.justOrEmpty(
+        Workspace.fromAttributeValue(username.equals(ALICE) ? "https://jeanpierremartin.workplace.example/" : null));
 
     @Test
     void forUsernameShouldSubstituteLocalPartAndDomain() {
-        assertThat(FACTORY.forUsername(Username.of("bob@example.com")))
+        assertThat(FACTORY.forUsername(BOB).block())
             .isEqualTo(new Partition("bob.twake.example.com"));
     }
 
@@ -41,7 +48,7 @@ class PartitionTest {
     void forUsernameShouldRejectPathDelimitingCharacters(String localPart) {
         Username username = Username.fromLocalPartWithDomain(localPart, Domain.of("example.com"));
 
-        assertThatThrownBy(() -> FACTORY.forUsername(username))
+        assertThatThrownBy(() -> FACTORY.forUsername(username).block())
             .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -49,5 +56,78 @@ class PartitionTest {
     void constructorShouldRejectControlCharacters() {
         assertThatThrownBy(() -> new Partition("bob\n.twake.example.com"))
             .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void fromPatternShouldRejectWorkspacePattern() {
+        assertThatThrownBy(() -> Partition.Factory.fromPattern("{workspace}"))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void forUsernameShouldUseTheWorkspaceWhenResolved() {
+        Partition.Factory factory = Partition.Factory.fromWorkspacePattern("{workspace}", ADDRESS_PATTERN, ALICE_ONLY_WORKSPACE);
+
+        assertThat(factory.forUsername(ALICE).block())
+            .isEqualTo(new Partition("jeanpierremartin.workplace.example"));
+    }
+
+    @Test
+    void forUsernameShouldFallBackToTheAddressPatternWhenNoWorkspace() {
+        Partition.Factory factory = Partition.Factory.fromWorkspacePattern("{workspace}", ADDRESS_PATTERN, ALICE_ONLY_WORKSPACE);
+
+        assertThat(factory.forUsername(BOB).block())
+            .isEqualTo(new Partition("bob.twake.example.com"));
+    }
+
+    @Test
+    void forUsernameShouldPropagateWorkspaceResolutionFailures() {
+        Partition.Factory factory = Partition.Factory.fromWorkspacePattern("{workspace}", ADDRESS_PATTERN,
+            username -> Mono.error(new RuntimeException("LDAP is down")));
+
+        assertThatThrownBy(() -> factory.forUsername(BOB).block())
+            .hasMessageContaining("LDAP is down");
+    }
+
+    @Test
+    void fromWorkspacePatternShouldRejectFallbackWithoutAddressPlaceholders() {
+        assertThatThrownBy(() -> Partition.Factory.fromWorkspacePattern("{workspace}", "{localPart}", ALICE_ONLY_WORKSPACE))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void forUsernameShouldNotExpandPlaceholdersInsertedFromTheUsername() {
+        Partition.Factory factory = Partition.Factory.fromWorkspacePattern("{workspace}", ADDRESS_PATTERN, ALICE_ONLY_WORKSPACE);
+        Username username = Username.fromLocalPartWithDomain("bob{workspace}{domainName}", Domain.of("example.com"));
+
+        assertThat(factory.forUsername(username).block())
+            .isEqualTo(new Partition("bob{workspace}{domainname}.twake.example.com"));
+    }
+
+    @Test
+    void candidatesForUsernameShouldIncludeTheFallbackPartitionWhenWorkspaceResolved() {
+        Partition.Factory factory = Partition.Factory.fromWorkspacePattern("{workspace}", ADDRESS_PATTERN, ALICE_ONLY_WORKSPACE);
+
+        assertThat(factory.candidatesForUsername(ALICE).collectList().block())
+            .containsExactly(new Partition("jeanpierremartin.workplace.example"),
+                new Partition("jean-pierre.martin.twake.example.com"));
+    }
+
+    @Test
+    void candidatesForUsernameShouldNotDuplicateTheFallbackPartition() {
+        Partition.Factory factory = Partition.Factory.fromWorkspacePattern("{workspace}", ADDRESS_PATTERN, ALICE_ONLY_WORKSPACE);
+
+        assertThat(factory.candidatesForUsername(BOB).collectList().block())
+            .containsExactly(new Partition("bob.twake.example.com"));
+    }
+
+    @Test
+    void candidatesForUsernameShouldOmitAFallbackTheUsernameCannotForm() {
+        Partition.Factory factory = Partition.Factory.fromWorkspacePattern("{workspace}", ADDRESS_PATTERN,
+            any -> Mono.justOrEmpty(Workspace.fromAttributeValue("https://workplace.example/")));
+        Username username = Username.fromLocalPartWithDomain("bob%tag", Domain.of("example.com"));
+
+        assertThat(factory.candidatesForUsername(username).collectList().block())
+            .containsExactly(new Partition("workplace.example"));
     }
 }

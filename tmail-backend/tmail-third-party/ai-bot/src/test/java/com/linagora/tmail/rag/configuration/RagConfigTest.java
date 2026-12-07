@@ -115,8 +115,72 @@ public class RagConfigTest {
         configuration.addProperty("openrag.ssl.trust.all.certs", "true");
         configuration.addProperty("openrag.partition.pattern", "{locart}.twake.{domame}");
         assertThatThrownBy(() -> RagConfig.from(configuration)).isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("The partition pattern must contain {domainName} and {localPart} placeholders. " +
-                "Current pattern: " + configuration.getProperty("openrag.partition.pattern"));
+            .hasMessageContaining("The partition pattern must contain either the {workspace} placeholder or both " +
+                "{domainName} and {localPart} placeholders. Current pattern: " + configuration.getProperty("openrag.partition.pattern"));
+    }
+
+    @Test
+    void shouldAcceptWorkspacePartitionPattern() {
+        PropertiesConfiguration configuration = new PropertiesConfiguration();
+        configuration.addProperty("openrag.url", "https://ragondin.linagora.com");
+        configuration.addProperty("openrag.token", "fake-token");
+        configuration.addProperty("openrag.partition.pattern", "{workspace}");
+
+        RagConfig actual = RagConfig.from(configuration);
+
+        assertThat(actual.usesWorkspacePartition()).isTrue();
+    }
+
+    @Test
+    void shouldDefaultWorkspaceAttributeAndFallbackPattern() {
+        PropertiesConfiguration configuration = new PropertiesConfiguration();
+        configuration.addProperty("openrag.url", "https://ragondin.linagora.com");
+        configuration.addProperty("openrag.token", "fake-token");
+        configuration.addProperty("openrag.partition.pattern", "{workspace}");
+
+        RagConfig actual = RagConfig.from(configuration);
+
+        assertThat(actual.getPartitionWorkspaceAttribute()).isEqualTo("twakeWorkspaceUrl");
+        assertThat(actual.getPartitionFallbackPattern()).isEqualTo(RagConfig.DEFAULT_PARTITION_PATTERN);
+    }
+
+    @Test
+    void shouldReadWorkspaceAttributeAndFallbackPattern() {
+        PropertiesConfiguration configuration = new PropertiesConfiguration();
+        configuration.addProperty("openrag.url", "https://ragondin.linagora.com");
+        configuration.addProperty("openrag.token", "fake-token");
+        configuration.addProperty("openrag.partition.pattern", "{workspace}");
+        configuration.addProperty("openrag.partition.fallback.pattern", "{localPart}.{domainName}");
+        configuration.addProperty("openrag.partition.workspace.ldap.attribute", "workspaceUrl");
+
+        RagConfig actual = RagConfig.from(configuration);
+
+        assertThat(actual.getPartitionWorkspaceAttribute()).isEqualTo("workspaceUrl");
+        assertThat(actual.getPartitionFallbackPattern()).isEqualTo("{localPart}.{domainName}");
+    }
+
+    @Test
+    void shouldRejectFallbackPatternWithWorkspacePlaceholder() {
+        PropertiesConfiguration configuration = new PropertiesConfiguration();
+        configuration.addProperty("openrag.url", "https://ragondin.linagora.com");
+        configuration.addProperty("openrag.token", "fake-token");
+        configuration.addProperty("openrag.partition.pattern", "{workspace}");
+        configuration.addProperty("openrag.partition.fallback.pattern", "{workspace}.{localPart}.{domainName}");
+
+        assertThatThrownBy(() -> RagConfig.from(configuration))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("The partition fallback pattern must contain {domainName} and {localPart} placeholders but not {workspace}");
+    }
+
+    @Test
+    void addressPatternShouldNotUseWorkspacePartition() {
+        PropertiesConfiguration configuration = new PropertiesConfiguration();
+        configuration.addProperty("openrag.url", "https://ragondin.linagora.com");
+        configuration.addProperty("openrag.token", "fake-token");
+
+        RagConfig actual = RagConfig.from(configuration);
+
+        assertThat(actual.usesWorkspacePartition()).isFalse();
     }
     
     @Test
