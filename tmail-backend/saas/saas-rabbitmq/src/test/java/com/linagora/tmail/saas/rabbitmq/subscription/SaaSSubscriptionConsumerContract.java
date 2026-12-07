@@ -47,6 +47,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import com.linagora.tmail.rate.limiter.api.RateLimitingRepository;
 import com.linagora.tmail.rate.limiter.api.model.RateLimitingDefinition;
 import com.linagora.tmail.saas.api.SaaSAccountRepository;
+import com.linagora.tmail.saas.filter.SaaSRagEnabled;
 import com.linagora.tmail.saas.filter.SaaSScribeEnabled;
 import com.linagora.tmail.saas.model.SaaSAccount;
 
@@ -147,6 +148,28 @@ public interface SaaSSubscriptionConsumerContract {
 
         await.untilAsserted(() -> assertThat(Mono.from(saasAccountRepository().getSaaSAccount(ALICE)).block().features())
             .containsOnly(SaaSScribeEnabled.FEATURE));
+    }
+
+    @Test
+    default void shouldEnableRagWhenAiFeatureAnnouncesIt() {
+        String validMessage = String.format("""
+            {
+                "internalEmail": "%s",
+                "isPaying": true,
+                "canUpgrade": false,
+                "features": {
+                    "ai": {
+                        "scribe": true,
+                        "rag": true
+                    }
+                }
+            }
+            """, ALICE.asString());
+
+        publishAmqpSaaSSubscriptionMessage(validMessage);
+
+        await.untilAsserted(() -> assertThat(Mono.from(saasAccountRepository().getSaaSAccount(ALICE)).block().features())
+            .containsOnly(SaaSScribeEnabled.FEATURE, SaaSRagEnabled.FEATURE));
     }
 
     @Test
