@@ -61,18 +61,19 @@ as `apiKey` (and `scribe.token`) is all it takes.
 Each request sent to the model carries:
 
 * the body field `user` and the header `x-litellm-customer-id`: `email:<the address of the user>`. HTTP header values must be ASCII: for an internationalized address, the header is omitted and only the body field `user` names the user;
-* the headers `x-ai-call-kind` and `x-ai-call-initiator`, telling which kind of call it is and whether a person asked for it:
+* the headers `x-twake-service-detail` (the kind of call) and `x-twake-initiator` (whether a person asked for it):
 
 | Call | Kind | Initiator | User |
 |------|------|-----------|------|
-| Label classification of a delivered mail | `mail-classifier` | `system` | the recipient |
-| JMAP reply suggestion (`AiBot/Suggest`) | `reply-suggestion` | `user` | the JMAP user |
-| Scribe relay (`/ai/v1/chat/completions`) | `scribe` | `user` | the JMAP user |
-| AI bot mailet | `bot` | `user` | the sender of the mail |
+| Label classification of a delivered mail | `mail.classifier` | `system` | the recipient |
+| JMAP reply suggestion (`AiBot/Suggest`) | `mail.suggestion` | `user` | the JMAP user |
+| Scribe relay (`/ai/v1/chat/completions`) | `mail.scribe` | `user` | the JMAP user |
+| AI bot mailet | `mail.bot` | `user` | the sender of the mail |
 
-The Scribe relay also writes the kind and the initiator in the `metadata` object of the request body, and replaces any
-`user` the client sent. The other calls can not set the body `metadata` yet (langchain4j 0.36), hence the headers.
-The AI bot ignores mails without sender.
+The Scribe relay also writes the kind and the initiator in the `metadata` object of the request body, as `service_detail`
+and `initiator`, replacing the ones the client sent, and replaces any `user` the client sent. The gateway takes the
+`metadata` of the body over the headers when it gets both. The other calls can not set the body `metadata` yet
+(langchain4j 0.36), hence the headers. The AI bot ignores mails without sender.
 
 #### Per-user AI quotas
 
