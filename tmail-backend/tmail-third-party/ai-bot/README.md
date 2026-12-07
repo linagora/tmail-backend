@@ -311,6 +311,10 @@ To enable RAG, you need to mount a configuration file called listeners.xml, whic
 </listeners>
 ```
 
+An optional `<configuration><applyWhen>` element restricts indexing to the users an `ApplyWhenFilter` accepts, on top of
+their `ai.rag.enabled` setting. For SaaS deployments, `com.linagora.tmail.saas.filter.SaaSRagEnabled` requires the
+`ai.rag` feature in the user's (or else its domain's) SaaS subscription.
+
 To enable Rag deletions add the following guice module in `extensions.properties`:
 
 ```properties
