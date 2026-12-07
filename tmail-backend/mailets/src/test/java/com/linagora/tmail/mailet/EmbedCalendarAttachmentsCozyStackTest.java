@@ -95,7 +95,7 @@ class EmbedCalendarAttachmentsCozyStackTest {
         .waitingFor(Wait.forHttp("/_up").forPort(5984).forStatusCode(200))
         .withStartupTimeout(Duration.ofMinutes(1));
     private static final GenericContainer<?> COZY_STACK = new GenericContainer<>(
-        DockerImageName.parse("cozy/cozy-stack@sha256:b1c463121ab4da3dad4608e2e7195e89235defb504229b029cff61478b768d11"))
+        DockerImageName.parse("cozy/cozy-stack@sha256:76c6d961d8183943d55d6e123322d6e7dac7e0587fbc8d0175626f4427a7655b"))
         .withNetwork(NETWORK)
         .dependsOn(COUCHDB)
         .withEnv("COUCHDB_USER", "admin")
