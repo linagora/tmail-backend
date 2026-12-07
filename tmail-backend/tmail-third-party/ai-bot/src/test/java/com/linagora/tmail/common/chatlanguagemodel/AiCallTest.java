@@ -36,25 +36,25 @@ class AiCallTest {
     @Test
     void mailClassifierShouldBeASystemCall() {
         assertThat(AiCall.mailClassifier(BOB).metadata())
-            .isEqualTo(Map.of("kind", "mail-classifier", "initiator", "system"));
+            .isEqualTo(Map.of("service_detail", "mail.classifier", "initiator", "system"));
     }
 
     @Test
     void replySuggestionShouldBeAUserCall() {
         assertThat(AiCall.replySuggestion(BOB).metadata())
-            .isEqualTo(Map.of("kind", "reply-suggestion", "initiator", "user"));
+            .isEqualTo(Map.of("service_detail", "mail.suggestion", "initiator", "user"));
     }
 
     @Test
     void scribeShouldBeAUserCall() {
         assertThat(AiCall.scribe(BOB).metadata())
-            .isEqualTo(Map.of("kind", "scribe", "initiator", "user"));
+            .isEqualTo(Map.of("service_detail", "mail.scribe", "initiator", "user"));
     }
 
     @Test
     void botShouldBeAUserCall() {
         assertThat(AiCall.bot(BOB).metadata())
-            .isEqualTo(Map.of("kind", "bot", "initiator", "user"));
+            .isEqualTo(Map.of("service_detail", "mail.bot", "initiator", "user"));
     }
 
     @Test
@@ -62,15 +62,15 @@ class AiCallTest {
         assertThat(AiCall.mailClassifier(BOB).headers())
             .isEqualTo(Map.of(
                 "x-litellm-customer-id", "email:bob@domain.tld",
-                "x-ai-call-kind", "mail-classifier",
-                "x-ai-call-initiator", "system"));
+                "x-twake-service-detail", "mail.classifier",
+                "x-twake-initiator", "system"));
     }
 
     @Test
     void headersShouldNotNameAUserWhoseAddressIsNotAscii() {
         assertThat(AiCall.bot(Username.of("bob@grå.example")).headers())
             .isEqualTo(Map.of(
-                "x-ai-call-kind", "bot",
-                "x-ai-call-initiator", "user"));
+                "x-twake-service-detail", "mail.bot",
+                "x-twake-initiator", "user"));
     }
 }

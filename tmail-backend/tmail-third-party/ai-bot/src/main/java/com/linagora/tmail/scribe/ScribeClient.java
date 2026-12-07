@@ -55,7 +55,8 @@ public class ScribeClient {
 
     /**
      * Relays the chat completion request of a user: the request is counted against this user, replacing
-     * any user the client sent.
+     * any user the client sent. The service detail and the initiator of the call replace those the client sent in
+     * its {@code metadata}, as the gateway takes the body's over the headers.
      *
      * @throws IllegalArgumentException (in the returned Mono) when the payload is not a JSON object
      */

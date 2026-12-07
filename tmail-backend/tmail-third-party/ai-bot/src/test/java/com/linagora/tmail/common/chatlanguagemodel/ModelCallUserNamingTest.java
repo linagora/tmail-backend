@@ -106,8 +106,8 @@ class ModelCallUserNamingTest {
 
         wireMockExtension.verify(postRequestedFor(urlPathMatching(CHAT_COMPLETIONS_ENDPOINT))
             .withHeader("x-litellm-customer-id", absent())
-            .withHeader("x-ai-call-kind", equalTo(call.kind().value()))
-            .withHeader("x-ai-call-initiator", equalTo(call.kind().initiator().value()))
+            .withHeader("x-twake-service-detail", equalTo(call.kind().value()))
+            .withHeader("x-twake-initiator", equalTo(call.kind().initiator().value()))
             .withRequestBody(matchingJsonPath("$.user", equalTo(call.customerId()))));
     }
 
@@ -188,8 +188,8 @@ class ModelCallUserNamingTest {
     private RequestPatternBuilder calledFor(AiCall call) {
         return postRequestedFor(urlPathMatching(CHAT_COMPLETIONS_ENDPOINT))
             .withHeader("x-litellm-customer-id", equalTo(call.customerId()))
-            .withHeader("x-ai-call-kind", equalTo(call.kind().value()))
-            .withHeader("x-ai-call-initiator", equalTo(call.kind().initiator().value()))
+            .withHeader("x-twake-service-detail", equalTo(call.kind().value()))
+            .withHeader("x-twake-initiator", equalTo(call.kind().initiator().value()))
             .withRequestBody(matchingJsonPath("$.user", equalTo(call.customerId())));
     }
 
