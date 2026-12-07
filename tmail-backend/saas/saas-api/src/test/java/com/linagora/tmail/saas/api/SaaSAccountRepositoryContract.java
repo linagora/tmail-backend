@@ -183,4 +183,48 @@ public interface SaaSAccountRepositoryContract {
         assertThat(Mono.from(testee().getSaaSAccount(BOB)).block())
             .isEqualTo(SaaSAccount.DEFAULT);
     }
+
+    @Test
+    default void upsertSaasAccountShouldStoreScribe() {
+        SaaSAccount scribeAccount = new SaaSAccount(false, true, true);
+        Mono.from(testee().upsertSaasAccount(BOB, scribeAccount)).block();
+
+        assertThat(Mono.from(testee().getSaaSAccount(BOB)).block())
+            .isEqualTo(scribeAccount);
+    }
+
+    @Test
+    default void upsertSaasAccountShouldDisableScribe() {
+        Mono.from(testee().upsertSaasAccount(BOB, new SaaSAccount(false, true, true))).block();
+        Mono.from(testee().upsertSaasAccount(BOB, new SaaSAccount(false, true, false))).block();
+
+        assertThat(Mono.from(testee().getSaaSAccount(BOB)).block().scribe())
+            .isFalse();
+    }
+
+    @Test
+    default void upsertDomainSaasAccountShouldStoreScribe() {
+        SaaSAccount scribeAccount = new SaaSAccount(false, true, true);
+        Mono.from(testee().upsertSaasAccount(DOMAIN_TLD, scribeAccount)).block();
+
+        assertThat(Mono.from(testee().getSaaSAccount(DOMAIN_TLD)).block())
+            .isEqualTo(scribeAccount);
+    }
+
+    @Test
+    default void getSaaSAccountForUsernameShouldInheritDomainScribe() {
+        Mono.from(testee().upsertSaasAccount(DOMAIN_TLD, new SaaSAccount(false, true, true))).block();
+
+        assertThat(Mono.from(testee().getSaaSAccount(BOB)).block().scribe())
+            .isTrue();
+    }
+
+    @Test
+    default void deleteDomainSaaSAccountShouldClearScribe() {
+        Mono.from(testee().upsertSaasAccount(DOMAIN_TLD, new SaaSAccount(false, true, true))).block();
+        Mono.from(testee().deleteSaaSAccount(DOMAIN_TLD)).block();
+
+        assertThat(Mono.from(testee().getSaaSAccount(BOB)).block())
+            .isEqualTo(SaaSAccount.DEFAULT);
+    }
 }

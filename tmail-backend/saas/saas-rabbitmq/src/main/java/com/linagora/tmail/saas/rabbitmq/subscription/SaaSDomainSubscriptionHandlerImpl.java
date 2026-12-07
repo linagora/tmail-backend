@@ -122,12 +122,22 @@ public class SaaSDomainSubscriptionHandlerImpl implements SaaSMessageHandler {
             return Mono.empty();
         }
         Domain domain = Domain.of(message.domain());
-        SaaSAccount saaSAccount = new SaaSAccount(
-            message.canUpgrade().orElse(SaaSAccount.DEFAULT.canUpgrade()),
-            message.isPaying().orElse(SaaSAccount.DEFAULT.isPaying()));
-        return Mono.from(saasAccountRepository.upsertSaasAccount(domain, saaSAccount))
-            .then(ReactorUtils.logAsMono(() -> LOGGER.info("Updated SaaS account for domain: {}, canUpgrade: {}, isPaying: {}",
-                domain, saaSAccount.canUpgrade(), saaSAccount.isPaying())));
+        return scribeEnabled(domain, message)
+            .map(scribe -> new SaaSAccount(
+                message.canUpgrade().orElse(SaaSAccount.DEFAULT.canUpgrade()),
+                message.isPaying().orElse(SaaSAccount.DEFAULT.isPaying()),
+                scribe))
+            .flatMap(saaSAccount -> Mono.from(saasAccountRepository.upsertSaasAccount(domain, saaSAccount))
+                .then(ReactorUtils.logAsMono(() -> LOGGER.info("Updated SaaS account for domain: {}, canUpgrade: {}, isPaying: {}, scribe: {}",
+                    domain, saaSAccount.canUpgrade(), saaSAccount.isPaying(), saaSAccount.scribe()))));
+    }
+
+    private Mono<Boolean> scribeEnabled(Domain domain, SaaSDomainSubscriptionMessage.SaaSDomainValidSubscriptionMessage message) {
+        return message.features()
+            .map(features -> Mono.just(features.scribeEnabled()))
+            .orElseGet(() -> Mono.from(saasAccountRepository.getSaaSAccount(domain))
+                .map(SaaSAccount::scribe)
+                .defaultIfEmpty(SaaSAccount.DEFAULT.scribe()));
     }
 
     private Mono<Void> updateMailDnsStatus(SaaSDomainSubscriptionMessage.SaaSDomainValidSubscriptionMessage message) {

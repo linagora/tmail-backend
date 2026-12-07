@@ -57,13 +57,14 @@ public class SaaSSubscriptionHandlerImpl implements SaaSMessageHandler {
     }
 
     public Mono<Void> handleMessage(SaaSSubscriptionMessage subscriptionMessage) {
-        SaaSAccount saaSAccount = new SaaSAccount(subscriptionMessage.canUpgrade(), subscriptionMessage.isPaying());
+        SaaSAccount saaSAccount = new SaaSAccount(subscriptionMessage.canUpgrade(), subscriptionMessage.isPaying(),
+            subscriptionMessage.features().scribeEnabled());
         Username username = Username.of(subscriptionMessage.internalEmail());
         return Mono.from(saasAccountRepository.upsertSaasAccount(username, saaSAccount))
             .then(updateStorageQuota(username, subscriptionMessage.features()))
             .then(updateRateLimiting(username, subscriptionMessage.features()))
-            .doOnSuccess(success -> LOGGER.info("Updated SaaS subscription for user: {}, isPaying: {}, canUpgrade: {}, mail features: {}",
-                username, subscriptionMessage.isPaying(), subscriptionMessage.canUpgrade(), subscriptionMessage.features().mail()));
+            .doOnSuccess(success -> LOGGER.info("Updated SaaS subscription for user: {}, isPaying: {}, canUpgrade: {}, scribe: {}, mail features: {}",
+                username, subscriptionMessage.isPaying(), subscriptionMessage.canUpgrade(), saaSAccount.scribe(), subscriptionMessage.features().mail()));
     }
 
     private Mono<Void> updateStorageQuota(Username username, SaasFeatures saasFeatures) {
