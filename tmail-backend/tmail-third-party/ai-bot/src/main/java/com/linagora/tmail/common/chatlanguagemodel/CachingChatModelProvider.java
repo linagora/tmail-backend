@@ -38,13 +38,13 @@ import dev.langchain4j.model.chat.StreamingChatLanguageModel;
  */
 public class CachingChatModelProvider implements ChatModelProvider {
     private static final Duration EXPIRE_AFTER_ACCESS = Duration.ofMinutes(10);
-    private static final int MAX_CALL_DURATION_TIMEOUT_FACTOR = 3;
+    private static final int MAX_IDLE_DURATION_TIMEOUT_FACTOR = 3;
 
     private final LoadingCache<AiCall, StreamingChatLanguageModel> models;
 
     @Inject
     public CachingChatModelProvider(LlmConfig config, StreamChatLanguageModelFactory factory) {
-        ModelCallLimiter limiter = new ModelCallLimiter(config.getMaxConcurrentCalls(), maxCallDuration(config));
+        ModelCallLimiter limiter = new ModelCallLimiter(config.getMaxConcurrentCalls(), maxIdleDuration(config));
         this.models = CacheBuilder.newBuilder()
             .maximumSize(config.getModelCacheSize())
             .expireAfterAccess(EXPIRE_AFTER_ACCESS)
@@ -52,11 +52,12 @@ public class CachingChatModelProvider implements ChatModelProvider {
     }
 
     /**
-     * The HTTP client bounds a call in flight by {@code timeout}: exceeding it guarantees that a sent call timed out
-     * by the limiter no longer has a request in flight when its permit is returned.
+     * The HTTP client fails a call in flight receiving no data for {@code timeout}: exceeding it guarantees that a sent
+     * call timed out by the limiter no longer has a request in flight when its permit is returned, while a streamed
+     * answer is not bounded as long as tokens keep coming.
      */
-    private static Duration maxCallDuration(LlmConfig config) {
-        return config.getTimeout().multipliedBy(MAX_CALL_DURATION_TIMEOUT_FACTOR);
+    private static Duration maxIdleDuration(LlmConfig config) {
+        return config.getTimeout().multipliedBy(MAX_IDLE_DURATION_TIMEOUT_FACTOR);
     }
 
     @Override

@@ -42,8 +42,8 @@ import dev.langchain4j.model.chat.StreamingChatLanguageModel;
 import dev.langchain4j.model.output.Response;
 
 class ModelCallLimiterTest {
-    private static final Duration MAX_CALL_DURATION = Duration.ofSeconds(30);
-    private static final Duration SHORT_MAX_CALL_DURATION = Duration.ofMillis(200);
+    private static final Duration MAX_IDLE_DURATION = Duration.ofSeconds(30);
+    private static final Duration SHORT_MAX_IDLE_DURATION = Duration.ofMillis(200);
     private static final StreamingResponseHandler<AiMessage> IGNORING_HANDLER = new StreamingResponseHandler<>() {
         @Override
         public void onNext(String token) {
@@ -70,6 +70,10 @@ class ModelCallLimiterTest {
             callsInFlight.get(callIndex).onComplete(Response.from(AiMessage.from("ok")));
         }
 
+        void stream(int callIndex, String token) {
+            callsInFlight.get(callIndex).onNext(token);
+        }
+
         void fail(int callIndex) {
             callsInFlight.get(callIndex).onError(new RuntimeException("failure"));
         }
@@ -81,7 +85,7 @@ class ModelCallLimiterTest {
 
     @BeforeEach
     void setUp() {
-        limiter = new ModelCallLimiter(2, MAX_CALL_DURATION);
+        limiter = new ModelCallLimiter(2, MAX_IDLE_DURATION);
         firstModel = new PendingCallsModel();
         secondModel = new PendingCallsModel();
     }
@@ -164,19 +168,19 @@ class ModelCallLimiterTest {
 
     @Test
     void shouldRejectANonPositiveLimit() {
-        assertThatThrownBy(() -> new ModelCallLimiter(0, MAX_CALL_DURATION))
+        assertThatThrownBy(() -> new ModelCallLimiter(0, MAX_IDLE_DURATION))
             .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
-    void shouldRejectANonPositiveMaxCallDuration() {
+    void shouldRejectANonPositiveMaxIdleDuration() {
         assertThatThrownBy(() -> new ModelCallLimiter(2, Duration.ZERO))
             .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
     void shouldFailAndReleaseACallThatNeverEnds() {
-        ModelCallLimiter shortLimiter = new ModelCallLimiter(1, SHORT_MAX_CALL_DURATION);
+        ModelCallLimiter shortLimiter = new ModelCallLimiter(1, SHORT_MAX_IDLE_DURATION);
         RecordingHandler neverEndingCall = new RecordingHandler();
 
         shortLimiter.limit(firstModel).generate("1", neverEndingCall);
@@ -189,7 +193,7 @@ class ModelCallLimiterTest {
 
     @Test
     void shouldIgnoreTheCallbacksOfACallThatTimedOut() {
-        ModelCallLimiter shortLimiter = new ModelCallLimiter(1, SHORT_MAX_CALL_DURATION);
+        ModelCallLimiter shortLimiter = new ModelCallLimiter(1, SHORT_MAX_IDLE_DURATION);
         RecordingHandler timedOutCall = new RecordingHandler();
         shortLimiter.limit(firstModel).generate("1", timedOutCall);
         await().atMost(Duration.ofSeconds(5)).until(() -> !timedOutCall.errors().isEmpty());
@@ -206,7 +210,7 @@ class ModelCallLimiterTest {
 
     @Test
     void shouldNotSendNorReleaseForAQueuedCallThatTimedOut() {
-        ModelCallLimiter shortLimiter = new ModelCallLimiter(1, SHORT_MAX_CALL_DURATION);
+        ModelCallLimiter shortLimiter = new ModelCallLimiter(1, SHORT_MAX_IDLE_DURATION);
         CountDownLatch queuedCallTimedOut = new CountDownLatch(1);
         RecordingHandler queuedCall = new RecordingHandler(queuedCallTimedOut::countDown);
         RecordingHandler callInFlight = new RecordingHandler(() -> awaitQuietly(queuedCallTimedOut));
@@ -224,22 +228,54 @@ class ModelCallLimiterTest {
     }
 
     @Test
-    void shouldCountTheMaxCallDurationOfASentCallFromItsSending() {
-        Duration maxCallDuration = Duration.ofSeconds(1);
-        ModelCallLimiter shortLimiter = new ModelCallLimiter(1, maxCallDuration);
+    void shouldCountTheMaxIdleDurationOfASentCallFromItsSending() {
+        Duration maxIdleDuration = Duration.ofSeconds(1);
+        ModelCallLimiter shortLimiter = new ModelCallLimiter(1, maxIdleDuration);
         RecordingHandler longQueuedCall = new RecordingHandler();
         shortLimiter.limit(firstModel).generate("1", IGNORING_HANDLER);
         shortLimiter.limit(secondModel).generate("2", longQueuedCall);
-        await().pollDelay(maxCallDuration.multipliedBy(6).dividedBy(10)).until(() -> true);
+        await().pollDelay(maxIdleDuration.multipliedBy(6).dividedBy(10)).until(() -> true);
 
         firstModel.complete(0);
 
         assertThat(secondModel.sentCalls()).isEqualTo(1);
-        await().during(maxCallDuration.multipliedBy(6).dividedBy(10))
-            .atMost(maxCallDuration)
+        await().during(maxIdleDuration.multipliedBy(6).dividedBy(10))
+            .atMost(maxIdleDuration)
             .until(() -> longQueuedCall.errors().isEmpty());
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
             assertThat(longQueuedCall.errors()).singleElement().isInstanceOf(TimeoutException.class));
+    }
+
+    @Test
+    void shouldNotTimeOutACallStreamingTokensBeyondTheMaxIdleDuration() {
+        Duration maxIdleDuration = Duration.ofMillis(500);
+        ModelCallLimiter shortLimiter = new ModelCallLimiter(1, maxIdleDuration);
+        RecordingHandler streamingCall = new RecordingHandler();
+        shortLimiter.limit(firstModel).generate("1", streamingCall);
+
+        IntStream.range(0, 10).forEach(i -> {
+            await().pollDelay(maxIdleDuration.dividedBy(5)).until(() -> true);
+            firstModel.stream(0, "token");
+        });
+        firstModel.complete(0);
+
+        assertThat(streamingCall.errors()).isEmpty();
+        assertThat(streamingCall.completions()).isEqualTo(1);
+    }
+
+    @Test
+    void shouldTimeOutAStreamingCallReceivingNoMoreTokens() {
+        Duration maxIdleDuration = Duration.ofMillis(500);
+        ModelCallLimiter shortLimiter = new ModelCallLimiter(1, maxIdleDuration);
+        RecordingHandler stalledCall = new RecordingHandler();
+        shortLimiter.limit(firstModel).generate("1", stalledCall);
+
+        firstModel.stream(0, "token");
+
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+            assertThat(stalledCall.errors()).singleElement().isInstanceOf(TimeoutException.class));
+        shortLimiter.limit(secondModel).generate("2", IGNORING_HANDLER);
+        awaitSentCalls(secondModel, 1);
     }
 
     private static void awaitSentCalls(PendingCallsModel model, int expectedSentCalls) {

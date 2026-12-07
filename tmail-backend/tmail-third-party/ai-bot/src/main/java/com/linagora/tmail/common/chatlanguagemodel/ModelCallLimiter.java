@@ -27,6 +27,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.google.common.base.Preconditions;
@@ -47,10 +48,11 @@ import reactor.core.scheduler.Schedulers;
  * <p>A call beyond the limit is queued, without blocking the caller, and is sent once a call in flight completes
  * or fails.</p>
  *
- * <p>A call waiting in the queue for the maximum call duration, or not ended within the maximum call duration after
- * being sent, fails with a {@link TimeoutException}: a stream closed without terminal callback can not hold a permit
- * forever. The maximum call duration must exceed the time the HTTP client lets a request run, so that a permit is
- * not returned while its request may still be in flight. A callback received after the end of a call is ignored.</p>
+ * <p>A call waiting in the queue for the maximum idle duration, or sent and receiving no token for the maximum idle
+ * duration, fails with a {@link TimeoutException}: a stream closed without terminal callback can not hold a permit
+ * forever, while a call streaming its answer can last as long as tokens keep coming. The maximum idle duration must
+ * exceed the time the HTTP client waits for data, so that a permit is not returned while its request may still be in
+ * flight. A callback received after the end of a call is ignored.</p>
  */
 public class ModelCallLimiter {
     private enum CallState {
@@ -62,15 +64,15 @@ public class ModelCallLimiter {
     private final Semaphore availablePermits;
     private final Queue<LimitedCall> pendingCalls;
     private final AtomicInteger drainRequests;
-    private final Duration maxCallDuration;
+    private final Duration maxIdleDuration;
 
-    public ModelCallLimiter(int maxConcurrentCalls, Duration maxCallDuration) {
+    public ModelCallLimiter(int maxConcurrentCalls, Duration maxIdleDuration) {
         Preconditions.checkArgument(maxConcurrentCalls > 0, "'maxConcurrentCalls' must be strictly positive");
-        Preconditions.checkArgument(maxCallDuration.isPositive(), "'maxCallDuration' must be strictly positive");
+        Preconditions.checkArgument(maxIdleDuration.isPositive(), "'maxIdleDuration' must be strictly positive");
         this.availablePermits = new Semaphore(maxConcurrentCalls);
         this.pendingCalls = new ConcurrentLinkedQueue<>();
         this.drainRequests = new AtomicInteger();
-        this.maxCallDuration = maxCallDuration;
+        this.maxIdleDuration = maxIdleDuration;
     }
 
     public StreamingChatLanguageModel limit(StreamingChatLanguageModel model) {
@@ -120,6 +122,7 @@ public class ModelCallLimiter {
         private final StreamingResponseHandler<AiMessage> handler;
         private final AtomicReference<CallState> state;
         private final Disposable.Swap watchdog;
+        private final AtomicLong lastActivityNanos;
 
         LimitedCall(StreamingChatLanguageModel model, List<ChatMessage> messages, StreamingResponseHandler<AiMessage> handler) {
             this.model = model;
@@ -127,11 +130,34 @@ public class ModelCallLimiter {
             this.handler = handler;
             this.state = new AtomicReference<>(CallState.QUEUED);
             this.watchdog = Disposables.swap();
+            this.lastActivityNanos = new AtomicLong();
         }
 
         void startWatchdog() {
+            recordActivity();
+            scheduleWatchdog(maxIdleDuration);
+        }
+
+        private void recordActivity() {
+            lastActivityNanos.set(System.nanoTime());
+        }
+
+        private void scheduleWatchdog(Duration delay) {
             watchdog.update(Schedulers.boundedElastic()
-                .schedule(this::timeOut, maxCallDuration.toMillis(), TimeUnit.MILLISECONDS));
+                .schedule(this::checkActivity, delay.toNanos(), TimeUnit.NANOSECONDS));
+        }
+
+        /**
+         * A token only records the activity, the watchdog re-arms itself for the remaining idle time: a call does not
+         * schedule a task per token.
+         */
+        private void checkActivity() {
+            Duration remainingIdleDuration = maxIdleDuration.minusNanos(System.nanoTime() - lastActivityNanos.get());
+            if (remainingIdleDuration.isPositive()) {
+                scheduleWatchdog(remainingIdleDuration);
+            } else {
+                timeOut();
+            }
         }
 
         boolean markSent() {
@@ -157,6 +183,7 @@ public class ModelCallLimiter {
         @Override
         public void onNext(String token) {
             if (state.get() != CallState.ENDED) {
+                recordActivity();
                 handler.onNext(token);
             }
         }
@@ -172,7 +199,7 @@ public class ModelCallLimiter {
         }
 
         private void timeOut() {
-            onError(new TimeoutException("The model call did not end within " + maxCallDuration));
+            onError(new TimeoutException("The model call received nothing within " + maxIdleDuration));
         }
 
         private void end(Runnable notification) {
