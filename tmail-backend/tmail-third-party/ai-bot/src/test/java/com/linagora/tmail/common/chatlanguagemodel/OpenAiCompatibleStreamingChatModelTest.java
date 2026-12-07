@@ -34,20 +34,27 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.stream.Stream;
 
 import org.apache.james.core.Username;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
+import com.linagora.tmail.common.quota.AiQuotaExceededException;
+import com.linagora.tmail.common.quota.QuotaRefusal;
+import com.linagora.tmail.common.quota.QuotaWindow;
 import com.linagora.tmail.extension.WireMockAiServerExtension;
 
 import dev.ai4j.openai4j.OpenAiHttpException;
@@ -218,6 +225,95 @@ class OpenAiCompatibleStreamingChatModelTest {
                 assertThat(error).hasMessageContaining("Quota exceeded");
             });
         assertThat(handler.tokens).isEmpty();
+    }
+
+    /**
+     * One refusal for each window that a refusal of the gateway can name, with when it resets and the seconds to wait.
+     */
+    static Stream<Arguments> refusalsOfTheGateway() {
+        return Stream.of(
+            Arguments.of("session", "2026-12-07T10:30:12Z", 7212L, new QuotaRefusal(QuotaWindow.SESSION, Instant.parse("2026-12-07T10:30:12Z"))),
+            Arguments.of("week", "2026-12-13T23:00:00Z", 291600L, new QuotaRefusal(QuotaWindow.WEEK, Instant.parse("2026-12-13T23:00:00Z"))),
+            Arguments.of("month", "2026-12-31T23:00:00Z", 1000800L, new QuotaRefusal(QuotaWindow.MONTH, Instant.parse("2026-12-31T23:00:00Z"))),
+            Arguments.of("year", "2027-03-01T23:00:00Z", 6184800L, new QuotaRefusal(QuotaWindow.YEAR, Instant.parse("2027-03-01T23:00:00Z"))),
+            Arguments.of("organization", "2026-12-31T23:00:00Z", 1000800L, new QuotaRefusal(QuotaWindow.ORGANIZATION, Instant.parse("2026-12-31T23:00:00Z"))));
+    }
+
+    @ParameterizedTest
+    @MethodSource("refusalsOfTheGateway")
+    void generateShouldFailWithTheWindowAndTheResetTimeWhenTheGatewayRefusesForAQuota(String window, String resetsAt, long retryAfterSeconds, QuotaRefusal expectedRefusal) {
+        wireMock.setQuotaRefusalResponse(window, resetsAt, retryAfterSeconds);
+
+        RecordingHandler handler = generate(ALICE_ASKS_FOR_A_SUGGESTION, TIMEOUT);
+
+        assertThatThrownBy(handler::await)
+            .isInstanceOf(ExecutionException.class)
+            .cause()
+            .isInstanceOfSatisfying(AiQuotaExceededException.class, error -> {
+                assertThat(error.refusal()).isEqualTo(expectedRefusal);
+                assertThat(error.code()).isEqualTo(429);
+                assertThat(error).hasMessageContaining("AI usage limit reached: " + window + " window");
+            });
+        assertThat(handler.tokens).isEmpty();
+    }
+
+    /**
+     * Some routes of the gateway keep only the message of the refusal, whose wording is fixed: the window and the instant
+     * are read from it.
+     */
+    static Stream<String> refusalsThatKeepOnlyTheMessage() {
+        return Stream.of("""
+            {"error":{"message":"AI usage limit reached: week window. It resets at 2026-12-13T23:00:00Z."}}""",
+            """
+            {"error":{"message":"AI usage limit reached: week window. It resets at 2026-12-13T23:00:00Z.","type":"ai_quota_exceeded","param":null,"code":"429"}}""");
+    }
+
+    @ParameterizedTest
+    @MethodSource("refusalsThatKeepOnlyTheMessage")
+    void generateShouldReadTheWindowAndTheResetTimeFromTheMessageWhenTheGatewayKeepsNothingElse(String body) {
+        wireMock.setChatCompletionResponse(429, body);
+
+        RecordingHandler handler = generate(ALICE_ASKS_FOR_A_SUGGESTION, TIMEOUT);
+
+        assertThatThrownBy(handler::await)
+            .isInstanceOf(ExecutionException.class)
+            .cause()
+            .isInstanceOfSatisfying(AiQuotaExceededException.class, error ->
+                assertThat(error.refusal()).isEqualTo(new QuotaRefusal(QuotaWindow.WEEK, Instant.parse("2026-12-13T23:00:00Z"))));
+    }
+
+    static Stream<Arguments> answersThatAreNotAQuotaRefusalOfTheGateway() {
+        return Stream.of(
+            Arguments.of(429, """
+                {"error":{"message":"Rate limit reached","type":"rate_limit_exceeded"}}"""),
+            Arguments.of(429, """
+                {"error":{"message":"AI usage limit reached","type":"ai_quota_exceeded","provider_specific_fields":{"window":"quarter","resets_at":"2026-12-31T23:00:00Z"}}}"""),
+            Arguments.of(429, """
+                {"error":{"message":"AI usage limit reached","type":"ai_quota_exceeded","provider_specific_fields":{"window":"week","resets_at":"tomorrow"}}}"""),
+            Arguments.of(429, """
+                {"error":{"message":"AI usage limit reached","type":"ai_quota_exceeded"}}"""),
+            Arguments.of(429, "not json"),
+            // the gateway never refuses background work: that window is only in the answers of the admission
+            Arguments.of(429, """
+                {"error":{"message":"AI usage limit reached: background window. It resets at 2026-12-31T23:00:00Z.","type":"ai_quota_exceeded","param":null,"code":"429","provider_specific_fields":{"window":"background","resets_at":"2026-12-31T23:00:00Z"}}}"""),
+            Arguments.of(500, """
+                {"error":{"message":"AI usage limit reached","type":"ai_quota_exceeded","provider_specific_fields":{"window":"week","resets_at":"2026-12-13T23:00:00Z"}}}"""));
+    }
+
+    @ParameterizedTest
+    @MethodSource("answersThatAreNotAQuotaRefusalOfTheGateway")
+    void generateShouldFailWithAPlainErrorWhenTheAnswerIsNotAQuotaRefusalOfTheGateway(int status, String body) {
+        wireMock.setChatCompletionResponse(status, body);
+
+        RecordingHandler handler = generate(ALICE_ASKS_FOR_A_SUGGESTION, TIMEOUT);
+
+        assertThatThrownBy(handler::await)
+            .isInstanceOf(ExecutionException.class)
+            .cause()
+            .isInstanceOfSatisfying(OpenAiHttpException.class, error -> {
+                assertThat(error).isNotInstanceOf(AiQuotaExceededException.class);
+                assertThat(error.code()).isEqualTo(status);
+            });
     }
 
     @Test

@@ -34,6 +34,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.linagora.tmail.common.httpclient.AiHttpClientConfiguration;
 import com.linagora.tmail.common.httpclient.AiHttpClientFactory;
+import com.linagora.tmail.common.quota.AiQuotaExceededException;
 
 import dev.ai4j.openai4j.OpenAiHttpException;
 import dev.langchain4j.data.message.AiMessage;
@@ -59,7 +60,9 @@ import reactor.netty.http.client.HttpClient;
  *
  * <p>What the replaced model did is kept: the request (the {@code stream_options} that ask for the token usage and the
  * temperature of 0.7 included), the URL (the base URL, then {@code chat/completions}), the proxy of the JVM, a timeout
- * that bounds the whole call, and {@link OpenAiHttpException} for the answers that are not a success.</p>
+ * that bounds the whole call, and {@link OpenAiHttpException} for the answers that are not a success. The answer of the
+ * gateway to a user who has used up a quota is an {@link AiQuotaExceededException}, a kind of {@link OpenAiHttpException}
+ * that carries the window that blocks and the instant it resets.</p>
  *
  * <p>{@code ServerSentEvents} reads the stream. It refuses a line, or the data of an event, that is too long: the call
  * then fails with an {@link IllegalStateException}. A call that ends before the end of the stream, for that reason or
@@ -162,11 +165,22 @@ public class OpenAiCompatibleStreamingChatModel implements AttributedStreamingCh
                 if (status < 200 || status >= 300) {
                     return content.aggregate().asString(UTF_8)
                         .defaultIfEmpty("")
-                        .flatMap(errorBody -> Mono.<ByteBuffer>error(new OpenAiHttpException(status, errorBody)));
+                        .flatMap(errorBody -> Mono.<ByteBuffer>error(errorOf(status, errorBody)));
                 }
                 // the bytes are copied: the buffer of the HTTP client is released as soon as its chunk has been handed over
                 return content.asByteArray().map(ByteBuffer::wrap);
             });
+    }
+
+    /**
+     * The answer of the gateway to a user who has used up a quota says which window blocks and when it resets: it is an
+     * {@link AiQuotaExceededException}, so that the user can be told. Any other answer that is not a success is an
+     * {@link OpenAiHttpException}.
+     */
+    private static OpenAiHttpException errorOf(int status, String errorBody) {
+        return AiQuotaExceededException.from(status, errorBody)
+            .<OpenAiHttpException>map(refusal -> refusal)
+            .orElseGet(() -> new OpenAiHttpException(status, errorBody));
     }
 
     /**

@@ -126,6 +126,25 @@ public class WireMockAiServerExtension extends WireMockExtension implements Guic
     }
 
     /**
+     * What the gateway answers to a chat completion whose user has used up a quota: the status 429, the seconds to wait in
+     * {@code Retry-After}, and the window and the instant it resets, in the error and in its message.
+     */
+    public static ResponseDefinitionBuilder quotaRefusal(String window, String resetsAt, long retryAfterSeconds) {
+        return aResponse()
+            .withStatus(429)
+            .withHeader("Retry-After", String.valueOf(retryAfterSeconds))
+            .withHeader("Content-Type", "application/json")
+            .withBody("""
+                {"error":{"message":"AI usage limit reached: %1$s window. It resets at %2$s.","type":"ai_quota_exceeded","param":null,"code":"429","provider_specific_fields":{"window":"%1$s","resets_at":"%2$s"}}}"""
+                .formatted(window, resetsAt));
+    }
+
+    public void setQuotaRefusalResponse(String window, String resetsAt, long retryAfterSeconds) {
+        stubFor(post(urlPathMatching(CHAT_COMPLETIONS_ENDPOINT))
+            .willReturn(quotaRefusal(window, resetsAt, retryAfterSeconds)));
+    }
+
+    /**
      * The answer the model streams: one event per token, then the finish reason, the usage and the end marker.
      * The keys of the events are always written in the same order, so that the bytes of the answer do not change from
      * a run to the other.
