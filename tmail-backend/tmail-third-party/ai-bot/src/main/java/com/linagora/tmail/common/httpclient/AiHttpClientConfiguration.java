@@ -17,10 +17,13 @@
  ********************************************************************/
 package com.linagora.tmail.common.httpclient;
 
+import java.net.MalformedURLException;
+import java.net.URI;
 import java.net.URL;
 import java.util.Optional;
 
 import com.linagora.tmail.common.chatlanguagemodel.LlmConfig;
+import com.linagora.tmail.common.quota.QuotaServiceConfiguration;
 import com.linagora.tmail.rag.configuration.RagConfig;
 import com.linagora.tmail.scribe.ScribeConfiguration;
 
@@ -44,5 +47,19 @@ public record AiHttpClientConfiguration(String authorizationToken,
         return new AiHttpClientConfiguration(scribeConfig.authorizationToken(),
             scribeConfig.baseURLOpt(),
             scribeConfig.trustAllCertificates());
+    }
+
+    public static AiHttpClientConfiguration from(QuotaServiceConfiguration quotaServiceConfig) {
+        return new AiHttpClientConfiguration(quotaServiceConfig.token(),
+            Optional.of(toURL(quotaServiceConfig.url())),
+            false);
+    }
+
+    private static URL toURL(URI url) {
+        try {
+            return url.toURL();
+        } catch (MalformedURLException | IllegalArgumentException e) {
+            throw new IllegalArgumentException("Invalid URL: " + url, e);
+        }
     }
 }
