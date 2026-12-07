@@ -22,6 +22,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -29,6 +31,12 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import java.time.Duration;
+import java.util.List;
+import java.util.stream.Stream;
+
+import jakarta.mail.Message;
+import jakarta.mail.internet.InternetAddress;
+import jakarta.mail.internet.MimeMessage;
 
 import org.apache.james.core.MailAddress;
 import org.apache.james.core.MaybeSender;
@@ -42,6 +50,10 @@ import org.apache.mailet.base.test.FakeMailetConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.mockito.ArgumentCaptor;
 
 import com.linagora.tmail.common.chatlanguagemodel.LlmConfig;
 import com.linagora.tmail.common.chatlanguagemodel.OpenAiCompatibleStreamingChatModel;
@@ -91,6 +103,62 @@ class AIBotMailetGatewayTest {
                   }
                 }""")));
         verify(mailetContext).sendMail(eq(BOT_ADDRESS), any(), any());
+    }
+
+    /**
+     * One refusal for each window that a refusal of the gateway can name. The session resets 12 seconds after a minute:
+     * the sender is told the minute after, so that trying again then is not refused again.
+     */
+    static Stream<Arguments> refusalsAndWhatTheSenderIsTold() {
+        return Stream.of(
+            Arguments.of("session", "2026-12-07T10:30:12Z",
+                "I cannot answer this message now. Your 5-hour session AI usage limit is reached. It resets at 2026-12-07 10:31 UTC."),
+            Arguments.of("week", "2026-12-13T23:00:00Z",
+                "I cannot answer this message now. Your weekly AI usage limit is reached. It resets at 2026-12-13 23:00 UTC."),
+            Arguments.of("month", "2026-12-31T23:00:00Z",
+                "I cannot answer this message now. Your monthly AI usage limit is reached. It resets at 2026-12-31 23:00 UTC."),
+            Arguments.of("year", "2027-03-01T23:00:00Z",
+                "I cannot answer this message now. Your yearly AI usage limit is reached. It resets at 2027-03-01 23:00 UTC."),
+            Arguments.of("organization", "2026-12-31T23:00:00Z",
+                "I cannot answer this message now. Your organization AI usage limit is reached. It resets at 2026-12-31 23:00 UTC."));
+    }
+
+    @ParameterizedTest
+    @MethodSource("refusalsAndWhatTheSenderIsTold")
+    void serviceShouldTellTheSenderWhichLimitIsReachedAndWhenItResets(String window, String resetsAt, String expectedText) throws Exception {
+        wireMock.setQuotaRefusalResponse(window, resetsAt, 3600);
+
+        testee.service(mailFrom(MaybeSender.of(ASKING_SENDER)));
+
+        ArgumentCaptor<MimeMessage> reply = ArgumentCaptor.forClass(MimeMessage.class);
+        verify(mailetContext).sendMail(eq(BOT_ADDRESS), any(), reply.capture());
+        assertThat(reply.getValue().getContent()).isEqualTo(expectedText);
+    }
+
+    @Test
+    void serviceShouldSendTheRefusalFromTheBotToTheSenderOnly() throws Exception {
+        wireMock.setQuotaRefusalResponse("week", "2026-12-13T23:00:00Z", 291600);
+
+        testee.service(mailFrom(MaybeSender.of(ASKING_SENDER)));
+
+        // the mail was also sent to OTHER_AT_JAMES, who has no business with the quota of the sender
+        ArgumentCaptor<MimeMessage> reply = ArgumentCaptor.forClass(MimeMessage.class);
+        verify(mailetContext).sendMail(eq(BOT_ADDRESS), eq(List.of(ASKING_SENDER)), reply.capture());
+        assertThat(reply.getValue().getFrom()).containsExactly(new InternetAddress(BOT_ADDRESS.asString()));
+        assertThat(reply.getValue().getRecipients(Message.RecipientType.TO)).containsExactly(new InternetAddress(ASKING_SENDER.asString()));
+        assertThat(reply.getValue().getRecipients(Message.RecipientType.CC)).isNull();
+        assertThat(reply.getValue().getSubject()).isEqualTo("Re: How can I cook an egg?");
+    }
+
+    @Test
+    void serviceShouldStillFailWhenTheModelFailsForAnotherReason() throws Exception {
+        wireMock.setChatCompletionResponse(500, """
+            {"error": {"message": "The model is down"}}""");
+
+        assertThatThrownBy(() -> testee.service(mailFrom(MaybeSender.of(ASKING_SENDER))))
+            .isInstanceOf(RuntimeException.class);
+
+        verify(mailetContext, never()).sendMail(any(MailAddress.class), any(), any());
     }
 
     @Test

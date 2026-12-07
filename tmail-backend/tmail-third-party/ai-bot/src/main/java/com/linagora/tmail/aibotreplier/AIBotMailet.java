@@ -57,6 +57,8 @@ import com.linagora.tmail.common.chatlanguagemodel.AiService;
 import com.linagora.tmail.common.chatlanguagemodel.AttributedStreamingChatModel;
 import com.linagora.tmail.common.chatlanguagemodel.GatewayAttribution;
 import com.linagora.tmail.common.chatlanguagemodel.LlmConfig;
+import com.linagora.tmail.common.quota.AiQuotaExceededException;
+import com.linagora.tmail.common.quota.QuotaRefusal;
 
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
@@ -163,14 +165,43 @@ public class AIBotMailet extends GenericMailet {
         }
 
         try {
-            String llmAnswer = askChatLanguageModel(sender.get(), mail);
-            MimeMessage replyMimeMessage = evaluateReplyMimeMessage(mail, llmAnswer);
-
-            getMailetContext()
-                .sendMail(botAddress, evaluateRecipients(mail), replyMimeMessage);
+            answer(mail, sender.get());
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
+    }
+
+    private void answer(Mail mail, MailAddress sender) throws IOException, MessagingException, InterruptedException, ExecutionException {
+        String llmAnswer;
+        try {
+            llmAnswer = askChatLanguageModel(sender, mail);
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof AiQuotaExceededException quotaExceeded) {
+                replyThatTheQuotaIsUsedUp(mail, sender, quotaExceeded.refusal());
+                return;
+            }
+            throw e;
+        }
+        MimeMessage replyMimeMessage = evaluateReplyMimeMessage(mail, llmAnswer);
+
+        getMailetContext()
+            .sendMail(botAddress, evaluateRecipients(mail), replyMimeMessage);
+    }
+
+    /**
+     * Tells the sender, and only the sender, that the quota is used up: the other recipients of the mail have no business
+     * with the AI usage of the person who asked.
+     */
+    private void replyThatTheQuotaIsUsedUp(Mail mail, MailAddress sender, QuotaRefusal refusal) throws MessagingException {
+        LOGGER.info("Not answering the mail {}: the {} AI usage quota of its sender is used up until {}",
+            mail.getName(), refusal.window().jsonValue(), refusal.resetsAt());
+
+        MimeMessage reply = (MimeMessage) mail.getMessage()
+            .reply(false);
+        reply.setRecipients(Message.RecipientType.TO, sender.asString());
+
+        getMailetContext()
+            .sendMail(botAddress, List.of(sender), sentByTheBot(reply, QuotaRefusalText.of(refusal)));
     }
 
     private boolean botLoopDetected(Mail mail) {
@@ -226,9 +257,13 @@ public class AIBotMailet extends GenericMailet {
         stripBotFromRecipients(reply, Message.RecipientType.CC);
         stripBotFromRecipients(reply, Message.RecipientType.BCC);
 
+        return sentByTheBot(reply, answer);
+    }
+
+    private MimeMessage sentByTheBot(MimeMessage reply, String text) throws MessagingException {
         reply.setSentDate(new Date());
         reply.setFrom(botAddress.asString());
-        reply.setText(answer);
+        reply.setText(text);
 
         return reply;
     }
