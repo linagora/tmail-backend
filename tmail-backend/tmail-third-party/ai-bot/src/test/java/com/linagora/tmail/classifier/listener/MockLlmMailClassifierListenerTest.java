@@ -71,8 +71,7 @@ import com.linagora.tmail.classifier.prompt.DefaultPromptRetrieverFactory;
 import com.linagora.tmail.classifier.prompt.PromptRetriever;
 import com.linagora.tmail.common.chatlanguagemodel.AiCall;
 import com.linagora.tmail.common.chatlanguagemodel.ChatModelProvider;
-import com.linagora.tmail.common.quota.AiAdmission;
-import com.linagora.tmail.common.quota.Admission;
+import com.linagora.tmail.common.quota.AiQuotaExceededException;
 import com.linagora.tmail.common.quota.QuotaRefusal;
 import com.linagora.tmail.common.quota.QuotaWindow;
 import com.linagora.tmail.james.jmap.event.ApplyWhenFilter;
@@ -100,9 +99,14 @@ public class MockLlmMailClassifierListenerTest implements LlmMailClassifierListe
 
     static class StubModel implements StreamingChatLanguageModel {
         volatile String llOutput;
+        volatile Optional<Throwable> failure = Optional.empty();
 
         @Override
         public void generate(java.util.List<ChatMessage> messages, StreamingResponseHandler<AiMessage> handler) {
+            if (failure.isPresent()) {
+                handler.onError(failure.get());
+                return;
+            }
             handler.onNext(llOutput);
             handler.onComplete(Response.from(AiMessage.from(llOutput)));
         }
@@ -111,8 +115,6 @@ public class MockLlmMailClassifierListenerTest implements LlmMailClassifierListe
     private MessageIdManager messageIdManager;
     private StubModel model;
     private final List<AiCall> aiCalls = new CopyOnWriteArrayList<>();
-    private final List<AiCall> admissionRequests = new CopyOnWriteArrayList<>();
-    private volatile Admission admission = Admission.ADMITTED;
     private MailboxSession aliceSession;
     private MessageManager aliceInbox;
     private MessageManager aliceSpam;
@@ -127,6 +129,7 @@ public class MockLlmMailClassifierListenerTest implements LlmMailClassifierListe
     private LabelRepository labelRepository;
     private PromptRetriever.Factory promptRetrieverFactory;
     private EventBus tmailEventBus;
+    private MemoryEventDeadLetters eventDeadLetters;
     private String label1Id;
     private String label2Id;
     private String label3Id;
@@ -139,7 +142,7 @@ public class MockLlmMailClassifierListenerTest implements LlmMailClassifierListe
             .jitterFactor(0.5)
             .build();
 
-        MemoryEventDeadLetters eventDeadLetters = new MemoryEventDeadLetters();
+        eventDeadLetters = new MemoryEventDeadLetters();
 
         InMemoryIntegrationResources resources = InMemoryIntegrationResources.builder()
             .preProvisionnedFakeAuthenticator()
@@ -198,8 +201,7 @@ public class MockLlmMailClassifierListenerTest implements LlmMailClassifierListe
             metricFactory,
             labelRepository,
             listenerConfig,
-            promptRetrieverFactory,
-            recordingAdmission());
+            promptRetrieverFactory);
 
         jmapSettingsRepositoryUtils().reset(ALICE, ImmutableMap.of("ai.label-categorization.enabled", "true"));
     }
@@ -285,8 +287,7 @@ public class MockLlmMailClassifierListenerTest implements LlmMailClassifierListe
             new RecordingMetricFactory(),
             labelRepository,
             overrideConfig,
-            promptRetrieverFactory,
-            recordingAdmission());
+            promptRetrieverFactory);
     }
 
     @Override
@@ -307,15 +308,14 @@ public class MockLlmMailClassifierListenerTest implements LlmMailClassifierListe
         };
     }
 
-    private AiAdmission recordingAdmission() {
-        return call -> {
-            admissionRequests.add(call);
-            return Mono.just(admission);
-        };
-    }
+    @Test
+    void quotaRefusalShouldLeaveTheMailUnclassifiedWithoutRetry() throws Exception {
+        model.failure = Optional.of(new AiQuotaExceededException(
+            new QuotaRefusal(QuotaWindow.BACKGROUND, Instant.parse("2027-01-01T00:00:00Z")), "{}"));
+        registerListenerToEventBus();
+        needActionsLlmHook();
 
-    private MessageId appendMailToAlice() throws Exception {
-        return aliceInbox.appendMessage(MessageManager.AppendCommand.builder()
+        MessageId messageId = aliceInbox.appendMessage(MessageManager.AppendCommand.builder()
                 .isDelivery(true)
                 .build(Message.Builder.of()
                     .setSubject("Hello")
@@ -323,31 +323,12 @@ public class MockLlmMailClassifierListenerTest implements LlmMailClassifierListe
                     .setTo(ALICE.asString())
                     .setBody("Can you answer me?", StandardCharsets.UTF_8)),
             aliceSession).getId().getMessageId();
-    }
-
-    @Test
-    void classificationShouldAskTheQuotaServiceForAdmissionOfTheRecipient() throws Exception {
-        registerListenerToEventBus();
-        needActionsLlmHook();
-
-        appendMailToAlice();
 
         CALMLY_AWAIT.atMost(Durations.TEN_SECONDS)
-            .untilAsserted(() -> assertThat(admissionRequests).containsExactly(AiCall.mailClassifier(ALICE)));
-    }
-
-    @Test
-    void refusedClassificationShouldNotCallTheModel() throws Exception {
-        admission = Admission.refused(new QuotaRefusal(QuotaWindow.BACKGROUND, Instant.parse("2027-01-01T00:00:00Z")));
-        registerListenerToEventBus();
-        needActionsLlmHook();
-
-        MessageId messageId = appendMailToAlice();
-
-        CALMLY_AWAIT.atMost(Durations.TEN_SECONDS)
-            .untilAsserted(() -> assertThat(admissionRequests).hasSize(1));
+            .untilAsserted(() -> assertThat(aiCalls).hasSize(1));
         Thread.sleep(500);
-        assertThat(aiCalls).isEmpty();
+        assertThat(aiCalls).hasSize(1);
+        assertThat(eventDeadLetters.containEvents().block()).isFalse();
         assertThat(readFlags(messageId, aliceSession).block().getUserFlags()).isEmpty();
     }
 

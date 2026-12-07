@@ -32,7 +32,6 @@ import org.apache.james.util.html.HtmlTextExtractor;
 import com.google.inject.name.Named;
 import com.linagora.tmail.classifier.prompt.PromptRetriever;
 import com.linagora.tmail.common.chatlanguagemodel.ChatModelProvider;
-import com.linagora.tmail.common.quota.AiAdmission;
 import com.linagora.tmail.james.jmap.label.LabelRepository;
 
 /**
@@ -54,10 +53,9 @@ public class LlmMailBackendClassifierListener extends com.linagora.tmail.classif
                                             MetricFactory metricFactory,
                                             LabelRepository labelRepository,
                                             @Named(LLM_MAIL_CLASSIFIER_CONFIGURATION) HierarchicalConfiguration<ImmutableNode> configuration,
-                                            PromptRetriever.Factory promptRetrieverFactory,
-                                            AiAdmission aiAdmission) {
+                                            PromptRetriever.Factory promptRetrieverFactory) {
         super(mailboxManager, messageIdManager, chatModelProvider, htmlTextExtractor,
-              identityRepository, metricFactory, labelRepository, configuration, promptRetrieverFactory, aiAdmission);
+              identityRepository, metricFactory, labelRepository, configuration, promptRetrieverFactory);
     }
 
     @Override

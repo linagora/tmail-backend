@@ -14,21 +14,15 @@ You can also find more detailed instructions for releases under the respective s
 
 ## Unreleased
 
-### AI quotas: admission before classifying, quota refusals
+### AI quota refusals
 
 Concerned product: all TMail products running the AI features (`ai.properties`)
-
-The label classifier can ask the deployment's AI quota service for the admission of the recipient before classifying a
-mail: set `quotaService.url` and `quotaService.apiKey` (a key with the role `admission`), and optionally
-`quotaService.timeout` (defaults to `500ms`). Setting only one of them fails the startup. Without them nothing changes.
-Watch the `ai-quota-admission-failures` metric: the classification goes on when the quota service can not answer.
 
 Behaviour changes, when the AI gateway refuses a call because a quota is used up:
 - `AiBot/Suggest` answers an error of type `ai_quota_exceeded` (with `window`, `resetsAt` and `description`) instead of
 `serverFail`.
 - The AI bot mailet replies to the sender which limit is reached and when it resets, instead of failing the mail.
-- Extensions building an `LlmMailBackendClassifierListener` must pass an `AiAdmission` (`AiAdmission.ADMIT_ALL` to ask
-nothing).
+- The label classifier leaves the mail unclassified, without retrying it nor dead-lettering its event.
 
 ### AI calls name their user
 

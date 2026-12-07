@@ -39,7 +39,6 @@ public record AiCall(Username user, Kind kind) {
     public static final String METADATA_FIELD = "metadata";
     public static final String KIND_METADATA_KEY = "kind";
     public static final String INITIATOR_METADATA_KEY = "initiator";
-    public static final String SERVICE = "mail";
 
     private static final String EMAIL_CUSTOMER_PREFIX = "email:";
     private static final CharMatcher HEADER_VALUE_CHARS = CharMatcher.inRange(' ', '~');
@@ -60,30 +59,21 @@ public record AiCall(Username user, Kind kind) {
     }
 
     public enum Kind {
-        MAIL_CLASSIFIER("mail-classifier", "mail.classifier", Initiator.SYSTEM),
-        REPLY_SUGGESTION("reply-suggestion", "mail.suggestion", Initiator.USER),
-        SCRIBE("scribe", "mail.scribe", Initiator.USER),
-        BOT("bot", "mail.bot", Initiator.USER);
+        MAIL_CLASSIFIER("mail-classifier", Initiator.SYSTEM),
+        REPLY_SUGGESTION("reply-suggestion", Initiator.USER),
+        SCRIBE("scribe", Initiator.USER),
+        BOT("bot", Initiator.USER);
 
         private final String value;
-        private final String serviceDetail;
         private final Initiator initiator;
 
-        Kind(String value, String serviceDetail, Initiator initiator) {
+        Kind(String value, Initiator initiator) {
             this.value = value;
-            this.serviceDetail = serviceDetail;
             this.initiator = initiator;
         }
 
         public String value() {
             return value;
-        }
-
-        /**
-         * The service detail of the call for the deployment's AI quota service.
-         */
-        public String serviceDetail() {
-            return serviceDetail;
         }
 
         public Initiator initiator() {

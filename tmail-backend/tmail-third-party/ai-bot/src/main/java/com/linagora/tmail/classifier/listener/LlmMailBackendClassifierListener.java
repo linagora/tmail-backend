@@ -64,8 +64,7 @@ import com.linagora.tmail.classifier.event.AIAnalysisNeeded;
 import com.linagora.tmail.classifier.prompt.PromptRetriever;
 import com.linagora.tmail.common.chatlanguagemodel.AiCall;
 import com.linagora.tmail.common.chatlanguagemodel.ChatModelProvider;
-import com.linagora.tmail.common.quota.AiAdmission;
-import com.linagora.tmail.common.quota.QuotaRefusal;
+import com.linagora.tmail.common.quota.AiQuotaExceededException;
 import com.linagora.tmail.james.jmap.label.LabelRepository;
 import com.linagora.tmail.james.jmap.model.Color;
 import com.linagora.tmail.james.jmap.model.DisplayName;
@@ -122,7 +121,6 @@ public class LlmMailBackendClassifierListener implements EventListener.ReactiveG
     private final int maxBodyLength;
     private final LabelRepository labelRepository;
     private final boolean reviewModeEnabled;
-    private final AiAdmission aiAdmission;
 
     @Inject
     public LlmMailBackendClassifierListener(MailboxManager mailboxManager,
@@ -133,8 +131,7 @@ public class LlmMailBackendClassifierListener implements EventListener.ReactiveG
                                             MetricFactory metricFactory,
                                             LabelRepository labelRepository,
                                             @Named(LLM_MAIL_CLASSIFIER_CONFIGURATION) HierarchicalConfiguration<ImmutableNode> configuration,
-                                            PromptRetriever.Factory promptRetrieverFactory,
-                                            AiAdmission aiAdmission) {
+                                            PromptRetriever.Factory promptRetrieverFactory) {
 
         this.mailboxManager = mailboxManager;
         this.messageIdManager = messageIdManager;
@@ -143,7 +140,6 @@ public class LlmMailBackendClassifierListener implements EventListener.ReactiveG
         this.identityRepository = identityRepository;
         this.metricFactory = metricFactory;
         this.labelRepository = labelRepository;
-        this.aiAdmission = aiAdmission;
         this.maxBodyLength = configuration.getInt(MAX_BODY_LENGTH_PARAM, DEFAULT_MAX_BODY_LENGTH);
         Preconditions.checkArgument(maxBodyLength > 0, "'maxBodyLength' must be strictly positive");
         this.reviewModeEnabled = Boolean.parseBoolean(System.getProperty("tmail.ai.needsaction.relevance.review", "false"));
@@ -172,23 +168,7 @@ public class LlmMailBackendClassifierListener implements EventListener.ReactiveG
         return Mono.empty();
     }
 
-    /**
-     * Classifying is background work, which the AI gateway never refuses: the quota service is asked before reading
-     * the mail. A refused mail stays unclassified, the quota service tells the user why.
-     */
     private Mono<Void> aiAnalysis(AIAnalysisNeeded event) {
-        return aiAdmission.admit(AiCall.mailClassifier(event.getUsername()))
-            .flatMap(admission -> admission.refusal()
-                .map(refusal -> skipRefusedAnalysis(event, refusal))
-                .orElseGet(() -> analyse(event)));
-    }
-
-    private Mono<Void> skipRefusedAnalysis(AIAnalysisNeeded event, QuotaRefusal refusal) {
-        LOGGER.info("Not classifying message {} of {}: {}", event.messageId().serialize(), event.getUsername().asString(), refusal.description());
-        return Mono.empty();
-    }
-
-    private Mono<Void> analyse(AIAnalysisNeeded event) {
         MailboxSession session = mailboxManager.createSystemSession(event.getUsername());
 
         return Flux.from(messageIdManager.getMessagesReactive(List.of(event.messageId()), FetchGroup.FULL_CONTENT, session))
@@ -248,8 +228,18 @@ public class LlmMailBackendClassifierListener implements EventListener.ReactiveG
                 (displayName, labels) -> new UserContext(displayName, labels, buildNeedsActionLabel(displayName, session.getUser().asString())))
             .flatMap(userContext -> Mono.fromCallable(() -> buildUserPrompt(message, session.getUser(), userContext))
                 .flatMap(userPrompt -> performLlmClassification(message, session, userPrompt, userContext)))
+            .onErrorResume(AiQuotaExceededException.class, refusal -> skipRefusedClassification(message, session, refusal))
             .doOnError(e -> LOGGER.error("LLM call failed for messageId {} in mailboxId {} of userTemplate {}",
                 message.messageResult().getMessageId().serialize(), message.messageResult().getMailboxId().serialize(), session.getUser(), e));
+    }
+
+    /**
+     * The AI gateway refused the call because the user used up a quota: retrying is vain, the mail stays unclassified.
+     */
+    private Mono<Void> skipRefusedClassification(LlmMailClassifierListener.ParsedMessage message, MailboxSession session, AiQuotaExceededException refusal) {
+        LOGGER.info("Not classifying messageId {} of {}: {}", message.messageResult().getMessageId().serialize(),
+            session.getUser().asString(), refusal.refusal().description());
+        return Mono.empty();
     }
 
     private Mono<Void> performLlmClassification(LlmMailClassifierListener.ParsedMessage message, MailboxSession session, LlmUserPromptParameters llmUserPromptParameters, UserContext userContext) {
