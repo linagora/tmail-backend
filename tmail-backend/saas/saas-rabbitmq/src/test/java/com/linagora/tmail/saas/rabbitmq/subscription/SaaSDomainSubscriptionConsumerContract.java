@@ -48,6 +48,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import com.linagora.tmail.rate.limiter.api.RateLimitingRepository;
 import com.linagora.tmail.rate.limiter.api.model.RateLimitingDefinition;
 import com.linagora.tmail.saas.api.SaaSAccountRepository;
+import com.linagora.tmail.saas.filter.SaaSRagEnabled;
 import com.linagora.tmail.saas.filter.SaaSScribeEnabled;
 import com.linagora.tmail.saas.model.SaaSAccount;
 
@@ -776,6 +777,28 @@ public interface SaaSDomainSubscriptionConsumerContract {
 
         await.untilAsserted(() -> assertThat(Mono.from(saasAccountRepository().getSaaSAccount(DOMAIN)).block())
             .isEqualTo(new SaaSAccount(false, true, Set.of(SaaSScribeEnabled.FEATURE))));
+    }
+
+    @Test
+    default void shouldEnableDomainRagWhenAiFeatureAnnouncesIt() {
+        String validMessage = String.format("""
+        {
+            "domain": "%s",
+            "canUpgrade": false,
+            "isPaying": true,
+            "features": {
+                "ai": {
+                    "scribe": false,
+                    "rag": true
+                }
+            }
+        }
+        """, DOMAIN.asString());
+
+        publishAmqpSaaSDomainSubscriptionMessage(validMessage);
+
+        await.untilAsserted(() -> assertThat(Mono.from(saasAccountRepository().getSaaSAccount(DOMAIN)).block())
+            .isEqualTo(new SaaSAccount(false, true, Set.of(SaaSRagEnabled.FEATURE))));
     }
 
     @Test
