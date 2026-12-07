@@ -22,6 +22,7 @@ import static io.restassured.RestAssured.given;
 import static io.restassured.RestAssured.requestSpecification;
 import static jakarta.servlet.http.HttpServletResponse.SC_UNAUTHORIZED;
 import static net.javacrumbs.jsonunit.assertj.JsonAssertions.assertThatJson;
+import static org.apache.http.HttpStatus.SC_BAD_REQUEST;
 import static org.apache.http.HttpStatus.SC_INTERNAL_SERVER_ERROR;
 import static org.apache.http.HttpStatus.SC_OK;
 import static org.apache.james.data.UsersRepositoryModuleChooser.Implementation.DEFAULT;
@@ -41,6 +42,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
+import com.github.tomakehurst.wiremock.client.WireMock;
 import com.google.inject.util.Modules;
 import com.linagora.tmail.extension.WireMockAiServerExtension;
 import com.linagora.tmail.james.app.MemoryConfiguration;
@@ -158,7 +160,7 @@ class AIChatCompletionRoutesTest {
             }
             """;
 
-        String incomingPayload = "{bad_payload}";
+        String incomingPayload = "{\"messages\": []}";
 
         wireMockRagServerExtension.setChatCompletionResponse(500, resultBody);
 
@@ -175,6 +177,47 @@ class AIChatCompletionRoutesTest {
             .prettify();
 
         assertThatJson(response).isEqualTo(resultBody);
+    }
+
+    @Test
+    void jmapAiChatCompletionsRouteShouldCountTheCallAgainstTheAuthenticatedUser() {
+        wireMockRagServerExtension.setChatCompletionResponse(200, "{}");
+
+        given()
+            .body("{\"messages\": [], \"user\": \"email:someone-else@domain.tld\"}")
+        .when()
+            .post()
+        .then()
+            .statusCode(SC_OK);
+
+        WireMock.verify(WireMock.postRequestedFor(WireMock.urlPathMatching("/v1/chat/completions"))
+            .withHeader("x-litellm-customer-id", WireMock.equalTo("email:" + PAYING_USER.asString()))
+            .withRequestBody(WireMock.matchingJsonPath("$.user", WireMock.equalTo("email:" + PAYING_USER.asString())))
+            .withRequestBody(WireMock.matchingJsonPath("$.metadata.kind", WireMock.equalTo("scribe")))
+            .withRequestBody(WireMock.matchingJsonPath("$.metadata.initiator", WireMock.equalTo("user"))));
+    }
+
+    @Test
+    void jmapAiChatCompletionsRouteShouldRejectInvalidJson() {
+        given()
+            .body("{bad_payload}")
+        .when()
+            .post()
+        .then()
+            .statusCode(SC_BAD_REQUEST);
+
+        WireMock.verify(0, WireMock.postRequestedFor(WireMock.urlPathMatching("/v1/chat/completions")));
+    }
+
+    @Test
+    void jmapAiChatCompletionsRouteShouldRejectEmptyBody() {
+        given()
+        .when()
+            .post()
+        .then()
+            .statusCode(SC_BAD_REQUEST);
+
+        WireMock.verify(0, WireMock.postRequestedFor(WireMock.urlPathMatching("/v1/chat/completions")));
     }
 
     @Test

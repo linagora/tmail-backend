@@ -37,6 +37,7 @@ import jakarta.mail.internet.MimeMessage;
 
 import org.apache.james.core.MailAddress;
 import org.apache.james.core.MaybeSender;
+import org.apache.james.core.Username;
 import org.apache.james.mime4j.codec.DecodeMonitor;
 import org.apache.james.mime4j.message.DefaultMessageBuilder;
 import org.apache.james.mime4j.stream.MimeConfig;
@@ -46,18 +47,21 @@ import org.apache.james.util.mime.MessageContentExtractor;
 import org.apache.mailet.Mail;
 import org.apache.mailet.MailetException;
 import org.apache.mailet.base.GenericMailet;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.github.fge.lambdas.Throwing;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Strings;
 import com.google.common.collect.ImmutableList;
+import com.linagora.tmail.common.chatlanguagemodel.AiCall;
+import com.linagora.tmail.common.chatlanguagemodel.ChatModelProvider;
 import com.linagora.tmail.common.chatlanguagemodel.LlmConfig;
 
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.StreamingResponseHandler;
-import dev.langchain4j.model.chat.StreamingChatLanguageModel;
 import dev.langchain4j.model.output.Response;
 
 
@@ -98,17 +102,19 @@ import dev.langchain4j.model.output.Response;
  * Other API-specific parameters should be put in the `ai.properties` file.
  */
 public class AIBotMailet extends GenericMailet {
+    private static final Logger LOGGER = LoggerFactory.getLogger(AIBotMailet.class);
+
     public static String BOT_ADDRESS_PARAMETER_NAME = "botAddress";
 
     private final HtmlTextExtractor htmlTextExtractor;
     private LlmConfig config;
     private MailAddress botAddress;
-    private StreamingChatLanguageModel chatLanguageModel;
+    private ChatModelProvider chatModelProvider;
 
     @Inject
-    public AIBotMailet(LlmConfig llmConfig, StreamingChatLanguageModel chatLanguageModel, HtmlTextExtractor htmlTextExtractor) {
+    public AIBotMailet(LlmConfig llmConfig, ChatModelProvider chatModelProvider, HtmlTextExtractor htmlTextExtractor) {
         this.config = llmConfig;
-        this.chatLanguageModel = chatLanguageModel;
+        this.chatModelProvider = chatModelProvider;
         this.htmlTextExtractor = htmlTextExtractor;
         // botAddress will be eventually initialized by `init()`
     }
@@ -120,12 +126,12 @@ public class AIBotMailet extends GenericMailet {
         }
     }
 
-    public AIBotMailet(LlmConfig llmConfig, MailAddress botAddress, StreamingChatLanguageModel chatLanguageModel, HtmlTextExtractor htmlTextExtractor) {
+    public AIBotMailet(LlmConfig llmConfig, MailAddress botAddress, ChatModelProvider chatModelProvider, HtmlTextExtractor htmlTextExtractor) {
         Preconditions.checkNotNull(botAddress);
 
         this.config = llmConfig;
         this.botAddress = botAddress;
-        this.chatLanguageModel = chatLanguageModel;
+        this.chatModelProvider = chatModelProvider;
         this.htmlTextExtractor = htmlTextExtractor;
     }
 
@@ -147,9 +153,14 @@ public class AIBotMailet extends GenericMailet {
         if (botLoopDetected(mail)) {
             return;
         }
+        mail.getMaybeSender().asOptional()
+            .ifPresentOrElse(sender -> reply(mail, sender),
+                () -> LOGGER.info("Ignoring mail {} sent to the AI bot without a sender: no user to count the model call against", mail.getName()));
+    }
 
+    private void reply(Mail mail, MailAddress sender) {
         try {
-            String llmAnswer = askChatLanguageModel(mail);
+            String llmAnswer = askChatLanguageModel(mail, Username.fromMailAddress(sender));
             MimeMessage replyMimeMessage = evaluateReplyMimeMessage(mail, llmAnswer);
 
             getMailetContext()
@@ -163,13 +174,13 @@ public class AIBotMailet extends GenericMailet {
         return mail.getMaybeSender().equals(MaybeSender.of(botAddress));
     }
 
-    private String askChatLanguageModel(Mail mail) throws IOException, MessagingException, InterruptedException, ExecutionException {
+    private String askChatLanguageModel(Mail mail, Username sender) throws IOException, MessagingException, InterruptedException, ExecutionException {
         ChatMessage systemMessage = new SystemMessage("You are a helpful mailing chatbot. Respond to the following email as a chatbot, not as the recipient. ");
         ChatMessage userMessage = new UserMessage(evaluatePrompt(mail));
         List<ChatMessage> messages = ImmutableList.of(systemMessage, userMessage);
         CompletableFuture<String> future = new CompletableFuture<>();
 
-        chatLanguageModel.generate(messages, new StreamingResponseHandler() {
+        chatModelProvider.forCall(AiCall.bot(sender)).generate(messages, new StreamingResponseHandler() {
             StringBuilder result = new StringBuilder();
 
             @Override

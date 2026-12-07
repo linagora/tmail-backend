@@ -37,26 +37,41 @@ public class LlmConfig {
     public static String BASE_URL_PARAMETER_NAME = "baseURL";
     public static String TIMEOUT_PARAMETER_NAME = "timeout";
     public static String ALLOW_HTTP_BASE_URL_PARAMETER_NAME = "baseURL.allowHttp";
+    public static String MAX_CONCURRENT_CALLS_PARAMETER_NAME = "maxConcurrentCalls";
+    public static String MODEL_CACHE_SIZE_PARAMETER_NAME = "modelCacheSize";
 
     public static final LlmModel DEFAULT_LLM_MODEL =
         new LlmModel("gpt-4o-mini");
     public static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(10);
+    // The per host limit of the HTTP client of the model shared by all the calls before models were built per call identity
+    public static final int DEFAULT_MAX_CONCURRENT_CALLS = 5;
+    public static final int DEFAULT_MODEL_CACHE_SIZE = 1000;
 
     private final String apiKey;
     private final URL baseURL;
     private final LlmModel llmModel;
     private final Duration timeout;
+    private final int maxConcurrentCalls;
+    private final int modelCacheSize;
 
     public LlmConfig(String apiKey, LlmModel llmModel, URL baseURL, Duration timeout) {
+        this(apiKey, llmModel, baseURL, timeout, DEFAULT_MAX_CONCURRENT_CALLS, DEFAULT_MODEL_CACHE_SIZE);
+    }
+
+    public LlmConfig(String apiKey, LlmModel llmModel, URL baseURL, Duration timeout, int maxConcurrentCalls, int modelCacheSize) {
         Preconditions.checkNotNull(apiKey);
         Preconditions.checkNotNull(llmModel);
         Preconditions.checkNotNull(baseURL);
         Preconditions.checkNotNull(timeout);
+        Preconditions.checkArgument(maxConcurrentCalls > 0, "%s must be strictly positive", MAX_CONCURRENT_CALLS_PARAMETER_NAME);
+        Preconditions.checkArgument(modelCacheSize > 0, "%s must be strictly positive", MODEL_CACHE_SIZE_PARAMETER_NAME);
 
         this.apiKey = apiKey;
         this.baseURL = baseURL;
         this.llmModel = llmModel;
         this.timeout = timeout;
+        this.maxConcurrentCalls = maxConcurrentCalls;
+        this.modelCacheSize = modelCacheSize;
     }
 
     public static LlmConfig from(Configuration configuration) throws IllegalArgumentException {
@@ -78,10 +93,13 @@ public class LlmConfig {
         Duration timeout = Optional.ofNullable(configuration.getString(TIMEOUT_PARAMETER_NAME, null))
             .map(value -> DurationParser.parse(value, ChronoUnit.SECONDS))
             .orElse(DEFAULT_TIMEOUT);
-
+        int maxConcurrentCalls = configuration.getInt(MAX_CONCURRENT_CALLS_PARAMETER_NAME, DEFAULT_MAX_CONCURRENT_CALLS);
+        int modelCacheSize = configuration.getInt(MODEL_CACHE_SIZE_PARAMETER_NAME, DEFAULT_MODEL_CACHE_SIZE);
+        Preconditions.checkArgument(maxConcurrentCalls > 0, "%s must be strictly positive", MAX_CONCURRENT_CALLS_PARAMETER_NAME);
+        Preconditions.checkArgument(modelCacheSize > 0, "%s must be strictly positive", MODEL_CACHE_SIZE_PARAMETER_NAME);
 
         try {
-            return new LlmConfig(apiKeyParam, llmModelParam, baseURL, timeout);
+            return new LlmConfig(apiKeyParam, llmModelParam, baseURL, timeout, maxConcurrentCalls, modelCacheSize);
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
@@ -111,14 +129,16 @@ public class LlmConfig {
             Objects.equals(llmModel, that.llmModel) &&
             Objects.equals(Optional.ofNullable(baseURL).map(URL::toString),
                 Optional.ofNullable(that.baseURL).map(URL::toString)) &&
-            Objects.equals(timeout, that.timeout);
+            Objects.equals(timeout, that.timeout) &&
+            maxConcurrentCalls == that.maxConcurrentCalls &&
+            modelCacheSize == that.modelCacheSize;
     }
 
     @Override
     public int hashCode() {
         return Objects.hash(apiKey, llmModel,
             Optional.ofNullable(baseURL).map(URL::toString),
-            timeout);
+            timeout, maxConcurrentCalls, modelCacheSize);
     }
 
     public String getApiKey() {
@@ -135,5 +155,13 @@ public class LlmConfig {
 
     public Duration getTimeout() {
         return timeout;
+    }
+
+    public int getMaxConcurrentCalls() {
+        return maxConcurrentCalls;
+    }
+
+    public int getModelCacheSize() {
+        return modelCacheSize;
     }
 }

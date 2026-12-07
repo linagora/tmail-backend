@@ -48,7 +48,31 @@ ai.jmap.capability.applyWhen=com.linagora.tmail.saas.filter.SaaSPayingUser
 * `baseURL.allowHttp`: Optional, defaults to `false`. Set it to `true` to accept an `http` `baseURL`, for instance a local LLM server on a trusted network.
 * `model`: The identifier of the LLM that generates the replies. Defaults to `gpt-4o-mini`.
 * `timeout`: Optional, duration, defaults to 10 seconds. Timeout for LLM requests.
+* `maxConcurrentCalls`: Optional, defaults to `5`. Maximum number of model calls in flight on a node, users together: label classification, reply suggestions and AI bot replies. Scribe relay requests (`/ai/v1/chat/completions`) are not counted. The calls beyond it wait for a call in flight to end. A call waiting for three times `timeout` fails. A sent call receiving no token for three times `timeout`, from its sending or its last token, fails and frees its place: a streamed answer lasts as long as tokens keep coming.
+* `modelCacheSize`: Optional, defaults to `1000`. A model, and its HTTP client, is built per user and kind of call: number of them kept to reuse their connections.
 * `ai.jmap.capability.applyWhen`: Optional, fully qualified class name of an `ApplyWhenFilter` implementation that determines which users are eligible for the AI bot JMAP capability and ChatCompletion route. If not set, defaults to `com.linagora.tmail.james.jmap.event.ApplyWhenFilter$Always` (all authenticated users are eligible). For SaaS deployments, use `com.linagora.tmail.saas.filter.SaaSPayingUser` to restrict access to paying users only. Custom implementations must implement the `com.linagora.tmail.james.jmap.event.ApplyWhenFilter` interface.
+
+#### Per-user accounting through the deployment's AI gateway
+
+Every model call names the user it is counted against, so that the deployment's AI gateway (LiteLLM) can enforce per-user
+quotas. Pointing `baseURL` (and Scribe's `scribe.url`) at the gateway and using the key the gateway issued to Twake Mail
+as `apiKey` (and `scribe.token`) is all it takes.
+
+Each request sent to the model carries:
+
+* the body field `user` and the header `x-litellm-customer-id`: `email:<the address of the user>`. HTTP header values must be ASCII: for an internationalized address, the header is omitted and only the body field `user` names the user;
+* the headers `x-ai-call-kind` and `x-ai-call-initiator`, telling which kind of call it is and whether a person asked for it:
+
+| Call | Kind | Initiator | User |
+|------|------|-----------|------|
+| Label classification of a delivered mail | `mail-classifier` | `system` | the recipient |
+| JMAP reply suggestion (`AiBot/Suggest`) | `reply-suggestion` | `user` | the JMAP user |
+| Scribe relay (`/ai/v1/chat/completions`) | `scribe` | `user` | the JMAP user |
+| AI bot mailet | `bot` | `user` | the sender of the mail |
+
+The Scribe relay also writes the kind and the initiator in the `metadata` object of the request body, and replaces any
+`user` the client sent. The other calls can not set the body `metadata` yet (langchain4j 0.36), hence the headers.
+The AI bot ignores mails without sender.
 
 For testing purposes only, you can use the langchain4j demo API with `baseURL=http://langchain4j.dev/demo/openai/v1`, `baseURL.allowHttp=true`, the `gpt-4o-mini` model and the `demo` API key. Never point real mail to it: it is a third party server, reached in clear text.
 

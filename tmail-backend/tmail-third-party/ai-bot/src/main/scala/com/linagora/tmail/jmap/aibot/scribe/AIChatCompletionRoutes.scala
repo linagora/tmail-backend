@@ -26,8 +26,9 @@ import com.linagora.tmail.jmap.aibot.scribe.AIChatCompletionRoutes.LOGGER
 import com.linagora.tmail.scribe.{ChatCompletionResult, ScribeClient}
 import io.netty.handler.codec.http.HttpHeaderNames.{CONTENT_LENGTH, CONTENT_TYPE}
 import io.netty.handler.codec.http.HttpMethod
-import io.netty.handler.codec.http.HttpResponseStatus.{INTERNAL_SERVER_ERROR, UNAUTHORIZED}
+import io.netty.handler.codec.http.HttpResponseStatus.{BAD_REQUEST, INTERNAL_SERVER_ERROR, UNAUTHORIZED}
 import jakarta.inject.{Inject, Named}
+import org.apache.james.core.Username
 import org.apache.james.jmap.HttpConstants.JSON_CONTENT_TYPE
 import org.apache.james.jmap.core.ProblemDetails
 import org.apache.james.jmap.exceptions.UnauthorizedException
@@ -68,7 +69,7 @@ class AIChatCompletionRoutes @Inject()(@Named(InjectionKeys.RFC_8621) val authen
         SMono(applyWhenFilter.isEligible(mailbox.getUser))
           .map(_.booleanValue())
           .flatMap {
-            case true => postRequest(request, response)
+            case true => postRequest(mailbox.getUser, request, response)
             case false =>
               respondDetails(response, ProblemDetails(status = UNAUTHORIZED, detail = "User is not eligible for AI chat completion"))
           })
@@ -76,6 +77,8 @@ class AIChatCompletionRoutes @Inject()(@Named(InjectionKeys.RFC_8621) val authen
         case e: UnauthorizedException =>
           LOGGER.warn("Unauthorized", e)
           respondDetails(e.addHeaders(response), ProblemDetails(status = UNAUTHORIZED, detail = e.getMessage))
+        case e: IllegalArgumentException =>
+          respondDetails(response, ProblemDetails(status = BAD_REQUEST, detail = e.getMessage))
         case e =>
           LOGGER.error("Unexpected error upon calling LLM chat completion {}", request.uri(), e)
           respondDetails(response, ProblemDetails(status = INTERNAL_SERVER_ERROR, detail = e.getMessage))
@@ -83,13 +86,14 @@ class AIChatCompletionRoutes @Inject()(@Named(InjectionKeys.RFC_8621) val authen
       .asJava()
       .`then`
 
-  private def postRequest(request: HttpServerRequest, response: HttpServerResponse): SMono[Unit] =
+  private def postRequest(user: Username, request: HttpServerRequest, response: HttpServerResponse): SMono[Unit] =
     SMono.fromPublisher(request
         .receive()
         .aggregate()
         .asByteArray())
+      .switchIfEmpty(SMono.just(Array.emptyByteArray))
       .flatMap(input => SMono.fromPublisher(metricFactory.decoratePublisherWithTimerMetric("JMAP-ai-chat-completion",
-          scribeClient.proxyChatCompletions(input))))
+          scribeClient.proxyChatCompletions(user, input))))
       .flatMap(result => sendResponse(response, result)
         .`then`())
 
