@@ -28,6 +28,8 @@ import com.linagora.tmail.common.chatlanguagemodel.LlmModel;
 import org.apache.commons.configuration2.Configuration;
 import org.apache.commons.configuration2.PropertiesConfiguration;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import nl.jqno.equalsverifier.EqualsVerifier;
 
@@ -155,7 +157,56 @@ class LlmConfigTest {
 
         assertThat(actual).isEqualTo(expected);
     }
-    
+
+    @Test
+    void shouldDefaultMaxConcurrentCallsAndModelCacheSize() throws Exception {
+        LlmConfig actual = LlmConfig.from(validConfiguration());
+
+        assertThat(actual.getMaxConcurrentCalls()).isEqualTo(LlmConfig.DEFAULT_MAX_CONCURRENT_CALLS);
+        assertThat(actual.getModelCacheSize()).isEqualTo(LlmConfig.DEFAULT_MODEL_CACHE_SIZE);
+    }
+
+    @Test
+    void shouldParseMaxConcurrentCallsAndModelCacheSize() throws Exception {
+        PropertiesConfiguration configuration = validConfiguration();
+        configuration.addProperty("maxConcurrentCalls", "12");
+        configuration.addProperty("modelCacheSize", "34");
+
+        assertThat(LlmConfig.from(configuration))
+            .isEqualTo(new LlmConfig("sk-fakefakefakefakefakefakefakefake", new LlmModel("Lucie"),
+                URI.create("https://chat.lucie.exemple.com").toURL(), Duration.ofSeconds(10), 12, 34));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "-1"})
+    void shouldRejectNonPositiveMaxConcurrentCalls(String value) {
+        PropertiesConfiguration configuration = validConfiguration();
+        configuration.addProperty("maxConcurrentCalls", value);
+
+        assertThatThrownBy(() -> LlmConfig.from(configuration))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("maxConcurrentCalls must be strictly positive");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "-1"})
+    void shouldRejectNonPositiveModelCacheSize(String value) {
+        PropertiesConfiguration configuration = validConfiguration();
+        configuration.addProperty("modelCacheSize", value);
+
+        assertThatThrownBy(() -> LlmConfig.from(configuration))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("modelCacheSize must be strictly positive");
+    }
+
+    private PropertiesConfiguration validConfiguration() {
+        PropertiesConfiguration configuration = new PropertiesConfiguration();
+        configuration.addProperty("apiKey", "sk-fakefakefakefakefakefakefakefake");
+        configuration.addProperty("model", "Lucie");
+        configuration.addProperty("baseURL", "https://chat.lucie.exemple.com");
+        return configuration;
+    }
+
     @Test
     void shouldRespectEqualsAndHashCodeContract() {
         EqualsVerifier.simple().forClass(LlmConfig.class).verify();
