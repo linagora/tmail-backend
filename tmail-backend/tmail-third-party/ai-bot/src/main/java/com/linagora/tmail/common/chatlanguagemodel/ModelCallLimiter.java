@@ -142,8 +142,15 @@ public class ModelCallLimiter {
             lastActivityNanos.set(System.nanoTime());
         }
 
+        /**
+         * The holder of the check is installed before the check is scheduled: a check running before its installation
+         * installs its successor after its own holder, and a late installation can not replace that successor. A check
+         * attached to a holder already replaced is disposed at once.
+         */
         private void scheduleWatchdog(Duration delay) {
-            watchdog.update(Schedulers.boundedElastic()
+            Disposable.Swap scheduledCheck = Disposables.swap();
+            watchdog.update(scheduledCheck);
+            scheduledCheck.update(Schedulers.boundedElastic()
                 .schedule(this::checkActivity, delay.toNanos(), TimeUnit.NANOSECONDS));
         }
 
