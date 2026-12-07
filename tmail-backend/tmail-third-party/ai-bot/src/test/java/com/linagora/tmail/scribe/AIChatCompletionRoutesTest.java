@@ -68,6 +68,7 @@ import reactor.core.publisher.Mono;
 
 class AIChatCompletionRoutesTest {
     private static final String JMAP_CHAT_COMPLETIONS_ENDPOINT = "/ai/v1/chat/completions";
+    private static final int TOO_MANY_REQUESTS = 429;
     static final String DOMAIN = "domain.tld";
     static final String PASSWORD = "secret";
     private static final Username PAYING_USER = Username.fromLocalPartWithDomain("paying", DOMAIN);
@@ -263,6 +264,42 @@ class AIChatCompletionRoutesTest {
             .prettify();
 
         assertThatJson(response).isEqualTo(resultBody);
+    }
+
+    /**
+     * A streamed chat completion that the gateway refuses for the week: the Scribe client reads the window, when it resets
+     * and how long to wait from the answer of the gateway, which the route does not touch.
+     */
+    @Test
+    void jmapAiChatCompletionsRouteShouldRelayTheQuotaRefusalOfTheGatewayAsItIs() {
+        wireMockRagServerExtension.setQuotaRefusalResponse("week", "2026-12-13T23:00:00Z", 291600);
+
+        String response = given()
+            .body("""
+                {"messages": [{"role": "user", "content": "Translate this text:"}], "stream": true}""")
+        .when()
+            .post()
+        .then()
+            .statusCode(TOO_MANY_REQUESTS)
+            .header("Retry-After", "291600")
+            .contentType("application/json")
+            .extract()
+            .body()
+            .asString();
+
+        assertThatJson(response).isEqualTo("""
+            {
+              "error": {
+                "message": "AI usage limit reached: week window. It resets at 2026-12-13T23:00:00Z.",
+                "type": "ai_quota_exceeded",
+                "param": null,
+                "code": "429",
+                "provider_specific_fields": {
+                  "window": "week",
+                  "resets_at": "2026-12-13T23:00:00Z"
+                }
+              }
+            }""");
     }
 
     @Test
