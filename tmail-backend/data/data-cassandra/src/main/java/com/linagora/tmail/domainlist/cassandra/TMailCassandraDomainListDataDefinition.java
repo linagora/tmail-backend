@@ -43,6 +43,7 @@ public interface TMailCassandraDomainListDataDefinition {
     CqlIdentifier ACTIVATED = CqlIdentifier.fromCql("activated");
     CqlIdentifier CAN_UPGRADE = CqlIdentifier.fromCql("can_upgrade");
     CqlIdentifier IS_PAYING = CqlIdentifier.fromCql("is_paying");
+    CqlIdentifier SCRIBE_ENABLED = CqlIdentifier.fromCql("scribe_enabled");
     CqlIdentifier SIGNATURE_TEXT_PER_LANGUAGE = CqlIdentifier.fromCql("signature_text_per_language");
     CqlIdentifier SIGNATURE_HTML_PER_LANGUAGE = CqlIdentifier.fromCql("signature_html_per_language");
     CqlIdentifier DKIM_SELECTOR = CqlIdentifier.fromCql("dkim_selector");
@@ -68,6 +69,7 @@ public interface TMailCassandraDomainListDataDefinition {
             .withColumn(MAIL_DNS_CONFIGURATION_VALIDATED, DataTypes.BOOLEAN)
             .withColumn(CAN_UPGRADE, DataTypes.BOOLEAN)
             .withColumn(IS_PAYING, DataTypes.BOOLEAN)
+            .withColumn(SCRIBE_ENABLED, DataTypes.BOOLEAN)
             .withColumn(SIGNATURE_TEXT_PER_LANGUAGE, DataTypes.frozenMapOf(DataTypes.TEXT, DataTypes.TEXT))
             .withColumn(SIGNATURE_HTML_PER_LANGUAGE, DataTypes.frozenMapOf(DataTypes.TEXT, DataTypes.TEXT))
             .withColumn(DKIM_SELECTOR, DataTypes.TEXT)

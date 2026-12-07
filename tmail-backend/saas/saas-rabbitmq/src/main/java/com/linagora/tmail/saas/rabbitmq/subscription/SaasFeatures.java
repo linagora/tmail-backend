@@ -27,7 +27,19 @@ import com.google.common.base.Preconditions;
 import com.linagora.tmail.rate.limiter.api.model.LimitUpdate;
 import com.linagora.tmail.rate.limiter.api.model.RateLimitingDefinition;
 
-public record SaasFeatures(@JsonProperty("mail") Optional<MailLimitation> mail) {
+public record SaasFeatures(@JsonProperty("mail") Optional<MailLimitation> mail,
+                           @JsonProperty("ai") Optional<AiFeatures> ai) {
+    public record AiFeatures(@JsonProperty("scribe") Optional<Boolean> scribe) {
+        @JsonCreator
+        public AiFeatures {
+        }
+    }
+
+    // A plan without AI omits the ai block, so its absence turns Scribe off.
+    public boolean scribeEnabled() {
+        return ai.flatMap(AiFeatures::scribe).orElse(false);
+    }
+
     public record MailLimitation(
         Long storageQuota,
         Long mailsSentPerMinute,

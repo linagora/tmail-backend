@@ -18,6 +18,10 @@
 
 package com.linagora.tmail.saas.model;
 
-public record SaaSAccount(boolean canUpgrade, boolean isPaying) {
-    public static SaaSAccount DEFAULT = new SaaSAccount(true, false);
+public record SaaSAccount(boolean canUpgrade, boolean isPaying, boolean scribe) {
+    public static SaaSAccount DEFAULT = new SaaSAccount(true, false, false);
+
+    public SaaSAccount(boolean canUpgrade, boolean isPaying) {
+        this(canUpgrade, isPaying, false);
+    }
 }

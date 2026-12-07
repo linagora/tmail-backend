@@ -131,7 +131,7 @@ public interface SaaSDomainSubscriptionHandlerImplContract {
             20L,
             200L,
             2000L);
-        SaasFeatures features = new SaasFeatures(Optional.of(mail));
+        SaasFeatures features = new SaasFeatures(Optional.of(mail), Optional.empty());
 
         SaaSDomainSubscriptionMessage.SaaSDomainValidSubscriptionMessage message =
             new SaaSDomainSubscriptionMessage.SaaSDomainValidSubscriptionMessage(domainName, Optional.empty(), Optional.of(MAIL_DNS_CONFIGURATION_VALIDATED), Optional.of(features), Optional.empty(), Optional.empty());
@@ -239,7 +239,7 @@ public interface SaaSDomainSubscriptionHandlerImplContract {
             LimitUpdate.replace(30L), LimitUpdate.replace(300L), LimitUpdate.replace(3000L));
         SaaSDomainSubscriptionMessage.SaaSDomainValidSubscriptionMessage message =
             new SaaSDomainSubscriptionMessage.SaaSDomainValidSubscriptionMessage(domain.asString(), Optional.empty(), Optional.of(MAIL_DNS_CONFIGURATION_VALIDATED),
-                Optional.of(new SaasFeatures(Optional.of(mail))), Optional.empty(), Optional.empty());
+                Optional.of(new SaasFeatures(Optional.of(mail), Optional.empty())), Optional.empty(), Optional.empty());
 
         handler().handleMessage(message).block();
 
@@ -270,7 +270,7 @@ public interface SaaSDomainSubscriptionHandlerImplContract {
             LimitUpdate.KEEP, LimitUpdate.clear(), LimitUpdate.replace(4000L));
         SaaSDomainSubscriptionMessage.SaaSDomainValidSubscriptionMessage message =
             new SaaSDomainSubscriptionMessage.SaaSDomainValidSubscriptionMessage(domain.asString(), Optional.empty(), Optional.of(MAIL_DNS_CONFIGURATION_VALIDATED),
-                Optional.of(new SaasFeatures(Optional.of(mail))), Optional.empty(), Optional.empty());
+                Optional.of(new SaasFeatures(Optional.of(mail), Optional.empty())), Optional.empty(), Optional.empty());
 
         handler().handleMessage(message).block();
 

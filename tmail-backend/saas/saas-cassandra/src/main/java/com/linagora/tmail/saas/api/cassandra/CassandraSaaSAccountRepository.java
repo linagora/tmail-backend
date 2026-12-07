@@ -27,6 +27,7 @@ import static com.datastax.oss.driver.api.querybuilder.QueryBuilder.update;
 import static com.linagora.tmail.domainlist.cassandra.TMailCassandraDomainListDataDefinition.MAIL_DNS_CONFIGURATION_VALIDATED;
 import static com.linagora.tmail.saas.api.cassandra.CassandraSaaSDataDefinition.CAN_UPGRADE;
 import static com.linagora.tmail.saas.api.cassandra.CassandraSaaSDataDefinition.IS_PAYING;
+import static com.linagora.tmail.saas.api.cassandra.CassandraSaaSDataDefinition.SCRIBE_ENABLED;
 import static com.linagora.tmail.saas.api.cassandra.CassandraSaaSDataDefinition.TABLE_NAME;
 import static com.linagora.tmail.saas.api.cassandra.CassandraSaaSDataDefinition.USER;
 
@@ -63,6 +64,7 @@ public class CassandraSaaSAccountRepository implements SaaSAccountRepository {
     private static final CqlIdentifier DOMAIN_ID = TMailCassandraDomainListDataDefinition.DOMAIN;
     private static final CqlIdentifier DOMAIN_CAN_UPGRADE = TMailCassandraDomainListDataDefinition.CAN_UPGRADE;
     private static final CqlIdentifier DOMAIN_IS_PAYING = TMailCassandraDomainListDataDefinition.IS_PAYING;
+    private static final CqlIdentifier DOMAIN_SCRIBE_ENABLED = TMailCassandraDomainListDataDefinition.SCRIBE_ENABLED;
     private static final String DOMAIN_TABLE = TMailCassandraDomainListDataDefinition.TABLE_NAME;
 
     @Inject
@@ -80,29 +82,33 @@ public class CassandraSaaSAccountRepository implements SaaSAccountRepository {
             .value(USER, bindMarker(USER))
             .value(CAN_UPGRADE, bindMarker(CAN_UPGRADE))
             .value(IS_PAYING, bindMarker(IS_PAYING))
+            .value(SCRIBE_ENABLED, bindMarker(SCRIBE_ENABLED))
             .build());
         this.selectPlanStatement = session.prepare(selectFrom(TABLE_NAME)
-            .columns(IS_PAYING, CAN_UPGRADE)
+            .columns(IS_PAYING, CAN_UPGRADE, SCRIBE_ENABLED)
             .whereColumn(USER).isEqualTo(bindMarker(USER))
             .build());
         this.clearSaaSAccountStatement = session.prepare(update(TABLE_NAME)
             .setColumn(CAN_UPGRADE, bindMarker(CAN_UPGRADE))
             .setColumn(IS_PAYING, bindMarker(IS_PAYING))
+            .setColumn(SCRIBE_ENABLED, bindMarker(SCRIBE_ENABLED))
             .whereColumn(USER).isEqualTo(bindMarker(USER))
             .build());
         this.insertDomainPlanStatement = session.prepare(insertInto(DOMAIN_TABLE)
             .value(DOMAIN_ID, bindMarker(DOMAIN_ID))
             .value(DOMAIN_CAN_UPGRADE, bindMarker(DOMAIN_CAN_UPGRADE))
             .value(DOMAIN_IS_PAYING, bindMarker(DOMAIN_IS_PAYING))
+            .value(DOMAIN_SCRIBE_ENABLED, bindMarker(DOMAIN_SCRIBE_ENABLED))
             .build());
         this.selectDomainPlanStatement = session.prepare(selectFrom(DOMAIN_TABLE)
-            .columns(DOMAIN_CAN_UPGRADE, DOMAIN_IS_PAYING)
+            .columns(DOMAIN_CAN_UPGRADE, DOMAIN_IS_PAYING, DOMAIN_SCRIBE_ENABLED)
             .whereColumn(DOMAIN_ID).isEqualTo(bindMarker(DOMAIN_ID))
             .build());
         this.clearDomainSaaSAccountStatement = session.prepare(update(DOMAIN_TABLE)
             .setColumn(MAIL_DNS_CONFIGURATION_VALIDATED, bindMarker(MAIL_DNS_CONFIGURATION_VALIDATED))
             .setColumn(DOMAIN_CAN_UPGRADE, bindMarker(DOMAIN_CAN_UPGRADE))
             .setColumn(DOMAIN_IS_PAYING, bindMarker(DOMAIN_IS_PAYING))
+            .setColumn(DOMAIN_SCRIBE_ENABLED, bindMarker(DOMAIN_SCRIBE_ENABLED))
             .whereColumn(DOMAIN_ID).isEqualTo(bindMarker(DOMAIN_ID))
             .build());
     }
@@ -136,13 +142,19 @@ public class CassandraSaaSAccountRepository implements SaaSAccountRepository {
             .flatMap(row -> {
                 Boolean canUpgrade = row.get(CAN_UPGRADE, Boolean.class);
                 Boolean isPaying = row.get(IS_PAYING, Boolean.class);
-                if (canUpgrade == null && isPaying == null) {
-                    return Mono.empty();
-                }
-                return Mono.just(new SaaSAccount(
-                    Optional.ofNullable(canUpgrade).orElse(SaaSAccount.DEFAULT.canUpgrade()),
-                    Optional.ofNullable(isPaying).orElse(SaaSAccount.DEFAULT.isPaying())));
+                Boolean scribe = row.get(SCRIBE_ENABLED, Boolean.class);
+                return toSaaSAccount(canUpgrade, isPaying, scribe);
             });
+    }
+
+    private static Mono<SaaSAccount> toSaaSAccount(Boolean canUpgrade, Boolean isPaying, Boolean scribe) {
+        if (canUpgrade == null && isPaying == null && scribe == null) {
+            return Mono.empty();
+        }
+        return Mono.just(new SaaSAccount(
+            Optional.ofNullable(canUpgrade).orElse(SaaSAccount.DEFAULT.canUpgrade()),
+            Optional.ofNullable(isPaying).orElse(SaaSAccount.DEFAULT.isPaying()),
+            Optional.ofNullable(scribe).orElse(SaaSAccount.DEFAULT.scribe())));
     }
 
     @Override
@@ -150,7 +162,8 @@ public class CassandraSaaSAccountRepository implements SaaSAccountRepository {
         return Mono.from(executor.executeVoid(insertPlanStatement.bind()
             .set(USER, username.asString(), TEXT)
             .set(CAN_UPGRADE, saaSAccount.canUpgrade(), BOOLEAN)
-            .set(IS_PAYING, saaSAccount.isPaying(), BOOLEAN)));
+            .set(IS_PAYING, saaSAccount.isPaying(), BOOLEAN)
+            .set(SCRIBE_ENABLED, saaSAccount.scribe(), BOOLEAN)));
     }
 
     @Override
@@ -158,7 +171,8 @@ public class CassandraSaaSAccountRepository implements SaaSAccountRepository {
         return Mono.from(executor.executeVoid(clearSaaSAccountStatement.bind()
             .set(USER, username.asString(), TypeCodecs.TEXT)
             .setToNull(CAN_UPGRADE)
-            .setToNull(IS_PAYING)));
+            .setToNull(IS_PAYING)
+            .setToNull(SCRIBE_ENABLED)));
     }
 
     @Override
@@ -168,12 +182,8 @@ public class CassandraSaaSAccountRepository implements SaaSAccountRepository {
             .flatMap(row -> {
                 Boolean canUpgrade = row.get(DOMAIN_CAN_UPGRADE, Boolean.class);
                 Boolean isPaying = row.get(DOMAIN_IS_PAYING, Boolean.class);
-                if (canUpgrade == null && isPaying == null) {
-                    return Mono.<SaaSAccount>empty();
-                }
-                return Mono.just(new SaaSAccount(
-                    Optional.ofNullable(canUpgrade).orElse(SaaSAccount.DEFAULT.canUpgrade()),
-                    Optional.ofNullable(isPaying).orElse(SaaSAccount.DEFAULT.isPaying())));
+                Boolean scribe = row.get(DOMAIN_SCRIBE_ENABLED, Boolean.class);
+                return toSaaSAccount(canUpgrade, isPaying, scribe);
             });
     }
 
@@ -182,7 +192,8 @@ public class CassandraSaaSAccountRepository implements SaaSAccountRepository {
         return Mono.from(executor.executeVoid(insertDomainPlanStatement.bind()
             .set(DOMAIN_ID, domain.asString(), TEXT)
             .set(DOMAIN_CAN_UPGRADE, saaSAccount.canUpgrade(), BOOLEAN)
-            .set(DOMAIN_IS_PAYING, saaSAccount.isPaying(), BOOLEAN)));
+            .set(DOMAIN_IS_PAYING, saaSAccount.isPaying(), BOOLEAN)
+            .set(DOMAIN_SCRIBE_ENABLED, saaSAccount.scribe(), BOOLEAN)));
     }
 
     @Override
@@ -191,6 +202,7 @@ public class CassandraSaaSAccountRepository implements SaaSAccountRepository {
             .set(DOMAIN_ID, domain.asString(), TypeCodecs.TEXT)
             .setToNull(MAIL_DNS_CONFIGURATION_VALIDATED)
             .setToNull(DOMAIN_CAN_UPGRADE)
-            .setToNull(DOMAIN_IS_PAYING)));
+            .setToNull(DOMAIN_IS_PAYING)
+            .setToNull(DOMAIN_SCRIBE_ENABLED)));
     }
 }

@@ -122,6 +122,50 @@ public interface SaaSSubscriptionConsumerContract {
             assertThat(saaSAccount).isNotNull();
             assertThat(saaSAccount.isPaying()).isTrue();
             assertThat(saaSAccount.canUpgrade()).isTrue();
+            assertThat(saaSAccount.scribe()).isFalse();
+        });
+    }
+
+    @Test
+    default void shouldEnableScribeWhenAiFeatureAnnouncesIt() {
+        String validMessage = String.format("""
+            {
+                "internalEmail": "%s",
+                "isPaying": true,
+                "canUpgrade": false,
+                "features": {
+                    "ai": {
+                        "scribe": true
+                    }
+                }
+            }
+            """, ALICE.asString());
+
+        publishAmqpSaaSSubscriptionMessage(validMessage);
+
+        await.untilAsserted(() -> assertThat(Mono.from(saasAccountRepository().getSaaSAccount(ALICE)).block().scribe())
+            .isTrue());
+    }
+
+    @Test
+    default void shouldDisableScribeWhenAiFeatureIsGone() {
+        Mono.from(saasAccountRepository().upsertSaasAccount(ALICE, new SaaSAccount(false, true, true))).block();
+
+        String validMessage = String.format("""
+            {
+                "internalEmail": "%s",
+                "isPaying": false,
+                "canUpgrade": true,
+                "features": {}
+            }
+            """, ALICE.asString());
+
+        publishAmqpSaaSSubscriptionMessage(validMessage);
+
+        await.untilAsserted(() -> {
+            SaaSAccount saaSAccount = Mono.from(saasAccountRepository().getSaaSAccount(ALICE)).block();
+            assertThat(saaSAccount.isPaying()).isFalse();
+            assertThat(saaSAccount.scribe()).isFalse();
         });
     }
 

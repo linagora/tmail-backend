@@ -756,6 +756,64 @@ public interface SaaSDomainSubscriptionConsumerContract {
     }
 
     @Test
+    default void shouldEnableDomainScribeWhenAiFeatureAnnouncesIt() {
+        String validMessage = String.format("""
+        {
+            "domain": "%s",
+            "canUpgrade": false,
+            "isPaying": true,
+            "features": {
+                "ai": {
+                    "scribe": true
+                }
+            }
+        }
+        """, DOMAIN.asString());
+
+        publishAmqpSaaSDomainSubscriptionMessage(validMessage);
+
+        await.untilAsserted(() -> assertThat(Mono.from(saasAccountRepository().getSaaSAccount(DOMAIN)).block())
+            .isEqualTo(new SaaSAccount(false, true, true)));
+    }
+
+    @Test
+    default void shouldDisableDomainScribeWhenAiFeatureIsGone() {
+        Mono.from(saasAccountRepository().upsertSaasAccount(DOMAIN, new SaaSAccount(false, true, true))).block();
+
+        String validMessage = String.format("""
+        {
+            "domain": "%s",
+            "canUpgrade": false,
+            "isPaying": false,
+            "features": {}
+        }
+        """, DOMAIN.asString());
+
+        publishAmqpSaaSDomainSubscriptionMessage(validMessage);
+
+        await.untilAsserted(() -> assertThat(Mono.from(saasAccountRepository().getSaaSAccount(DOMAIN)).block())
+            .isEqualTo(new SaaSAccount(false, false, false)));
+    }
+
+    @Test
+    default void shouldKeepDomainScribeWhenMessageHasNoFeatures() {
+        Mono.from(saasAccountRepository().upsertSaasAccount(DOMAIN, new SaaSAccount(false, true, true))).block();
+
+        String validMessage = String.format("""
+        {
+            "domain": "%s",
+            "canUpgrade": true,
+            "isPaying": true
+        }
+        """, DOMAIN.asString());
+
+        publishAmqpSaaSDomainSubscriptionMessage(validMessage);
+
+        await.untilAsserted(() -> assertThat(Mono.from(saasAccountRepository().getSaaSAccount(DOMAIN)).block())
+            .isEqualTo(new SaaSAccount(true, true, true)));
+    }
+
+    @Test
     default void shouldDeleteDomainSaaSAccountOnCancelSubscription() {
         Mono.from(saasAccountRepository().upsertSaasAccount(DOMAIN, new SaaSAccount(true, true))).block();
 

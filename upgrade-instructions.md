@@ -24,6 +24,32 @@ Behaviour changes, when the AI gateway refuses a call because a quota is used up
 - The AI bot mailet replies to the sender which limit is reached and when it resets, instead of failing the mail.
 - The label classifier leaves the mail unclassified, without retrying it nor dead-lettering its event.
 
+### Scribe per SaaS subscription
+
+Concerned product: Distributed TMail, Postgres TMail running the SaaS module
+
+Add a `scribe_enabled` column to the `user` and `domains` tables. It stores the `ai.scribe` feature of SaaS subscription
+messages, read by the `com.linagora.tmail.saas.filter.SaaSScribeEnabled` filter.
+
+**IMPORTANT: These commands must be executed BEFORE deploying the new version.**
+
+#### Cassandra
+
+```cql
+ALTER TABLE user ADD scribe_enabled boolean;
+ALTER TABLE domains ADD scribe_enabled boolean;
+```
+
+#### Postgres
+
+```sql
+ALTER TABLE users ADD COLUMN IF NOT EXISTS scribe_enabled BOOLEAN;
+ALTER TABLE domains ADD COLUMN IF NOT EXISTS scribe_enabled BOOLEAN;
+```
+
+Switching `ai.jmap.capability.applyWhen` to `SaaSScribeEnabled` turns Scribe off for every account until the billing
+system has published its subscriptions again with the `ai` feature.
+
 ### AI calls name their user
 
 Concerned product: all TMail products running the AI features (`ai.properties`)
