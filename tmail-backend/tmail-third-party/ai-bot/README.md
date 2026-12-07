@@ -48,6 +48,8 @@ ai.jmap.capability.applyWhen=com.linagora.tmail.saas.filter.SaaSPayingUser
 * `baseURL.allowHttp`: Optional, defaults to `false`. Set it to `true` to accept an `http` `baseURL`, for instance a local LLM server on a trusted network.
 * `model`: The identifier of the LLM that generates the replies. Defaults to `gpt-4o-mini`.
 * `timeout`: Optional, duration, defaults to 10 seconds. Timeout for LLM requests.
+* `maxConcurrentCalls`: Optional, defaults to `5`. Maximum number of model calls in flight on a node, all kinds of calls and users together. The calls beyond it wait for a call in flight to end.
+* `modelCacheSize`: Optional, defaults to `1000`. A model, and its HTTP client, is built per user and kind of call: number of them kept to reuse their connections.
 * `ai.jmap.capability.applyWhen`: Optional, fully qualified class name of an `ApplyWhenFilter` implementation that determines which users are eligible for the AI bot JMAP capability and ChatCompletion route. If not set, defaults to `com.linagora.tmail.james.jmap.event.ApplyWhenFilter$Always` (all authenticated users are eligible). For SaaS deployments, use `com.linagora.tmail.saas.filter.SaaSPayingUser` to restrict access to paying users only. Custom implementations must implement the `com.linagora.tmail.james.jmap.event.ApplyWhenFilter` interface.
 
 #### Per-user accounting through the deployment's AI gateway
