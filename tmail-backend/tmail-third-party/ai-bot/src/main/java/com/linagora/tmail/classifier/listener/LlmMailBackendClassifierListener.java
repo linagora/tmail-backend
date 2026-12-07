@@ -64,6 +64,7 @@ import com.linagora.tmail.classifier.event.AIAnalysisNeeded;
 import com.linagora.tmail.classifier.prompt.PromptRetriever;
 import com.linagora.tmail.common.chatlanguagemodel.AiCall;
 import com.linagora.tmail.common.chatlanguagemodel.ChatModelProvider;
+import com.linagora.tmail.common.quota.AiQuotaExceededException;
 import com.linagora.tmail.james.jmap.label.LabelRepository;
 import com.linagora.tmail.james.jmap.model.Color;
 import com.linagora.tmail.james.jmap.model.DisplayName;
@@ -227,8 +228,18 @@ public class LlmMailBackendClassifierListener implements EventListener.ReactiveG
                 (displayName, labels) -> new UserContext(displayName, labels, buildNeedsActionLabel(displayName, session.getUser().asString())))
             .flatMap(userContext -> Mono.fromCallable(() -> buildUserPrompt(message, session.getUser(), userContext))
                 .flatMap(userPrompt -> performLlmClassification(message, session, userPrompt, userContext)))
+            .onErrorResume(AiQuotaExceededException.class, refusal -> skipRefusedClassification(message, session, refusal))
             .doOnError(e -> LOGGER.error("LLM call failed for messageId {} in mailboxId {} of userTemplate {}",
                 message.messageResult().getMessageId().serialize(), message.messageResult().getMailboxId().serialize(), session.getUser(), e));
+    }
+
+    /**
+     * The AI gateway refused the call because the user used up a quota: retrying is vain, the mail stays unclassified.
+     */
+    private Mono<Void> skipRefusedClassification(LlmMailClassifierListener.ParsedMessage message, MailboxSession session, AiQuotaExceededException refusal) {
+        LOGGER.info("Not classifying messageId {} of {}: {}", message.messageResult().getMessageId().serialize(),
+            session.getUser().asString(), refusal.refusal().description());
+        return Mono.empty();
     }
 
     private Mono<Void> performLlmClassification(LlmMailClassifierListener.ParsedMessage message, MailboxSession session, LlmUserPromptParameters llmUserPromptParameters, UserContext userContext) {

@@ -40,3 +40,5 @@ baseURL=https://chat.lucie.example.com
 * `maxConcurrentCalls`: Optional, defaults to `5`. Maximum number of model calls in flight on a node, users together: label classification, reply suggestions and AI bot replies. Scribe relay requests (`/ai/v1/chat/completions`) are not counted. The calls beyond it wait for a call in flight to end. A call waiting for three times `timeout` fails. A sent call receiving no token for three times `timeout`, from its sending or its last token, fails and frees its place: a streamed answer lasts as long as tokens keep coming.
 * `modelCacheSize`: Optional, defaults to `1000`. A model, and its HTTP client, is built per user and kind of call: number of them kept to reuse their connections.
 * `model`: The identifier of the LLM that generates the replies. Defaults to `gpt-4o-mini`.
+
+When the AI gateway refuses the call because the sender used up an AI quota, the mailet replies to the sender only which limit is reached and when it resets, in English and in UTC.

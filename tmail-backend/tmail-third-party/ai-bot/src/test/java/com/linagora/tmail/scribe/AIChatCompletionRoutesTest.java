@@ -25,6 +25,7 @@ import static net.javacrumbs.jsonunit.assertj.JsonAssertions.assertThatJson;
 import static org.apache.http.HttpStatus.SC_BAD_REQUEST;
 import static org.apache.http.HttpStatus.SC_INTERNAL_SERVER_ERROR;
 import static org.apache.http.HttpStatus.SC_OK;
+import static org.apache.http.HttpStatus.SC_TOO_MANY_REQUESTS;
 import static org.apache.james.data.UsersRepositoryModuleChooser.Implementation.DEFAULT;
 import static org.apache.james.jmap.JMAPTestingConstants.ALICE;
 import static org.apache.james.jmap.JMAPTestingConstants.ALICE_PASSWORD;
@@ -177,6 +178,44 @@ class AIChatCompletionRoutesTest {
             .prettify();
 
         assertThatJson(response).isEqualTo(resultBody);
+    }
+
+    @Test
+    void jmapAiChatCompletionsRouteShouldPassTheQuotaRefusalOfTheGatewayOnAsItIs() {
+        String refusal = """
+            {
+              "error": {
+                "message": "AI usage limit reached: session window. It resets at 2026-12-07T10:30:12Z.",
+                "type": "ai_quota_exceeded",
+                "param": null,
+                "code": "429",
+                "provider_specific_fields": {
+                  "window": "session",
+                  "resets_at": "2026-12-07T10:30:12Z"
+                }
+              }
+            }
+            """;
+        WireMock.stubFor(WireMock.post(WireMock.urlPathMatching("/v1/chat/completions"))
+            .willReturn(WireMock.aResponse()
+                .withStatus(SC_TOO_MANY_REQUESTS)
+                .withHeader("Content-Type", "application/json")
+                .withHeader("Retry-After", "7212")
+                .withBody(refusal)));
+
+        String response = given()
+            .body("{\"messages\": [], \"stream\": true}")
+        .when()
+            .post()
+        .then()
+            .statusCode(SC_TOO_MANY_REQUESTS)
+            .header("Retry-After", "7212")
+            .contentType("application/json")
+            .extract()
+            .body()
+            .asString();
+
+        assertThatJson(response).isEqualTo(refusal);
     }
 
     @Test

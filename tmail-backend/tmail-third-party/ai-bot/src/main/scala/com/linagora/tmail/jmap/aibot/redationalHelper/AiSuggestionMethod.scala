@@ -17,6 +17,7 @@
  * ****************************************************************** */
 package com.linagora.tmail.jmap.aibot.redationalHelper
 
+import com.linagora.tmail.common.quota.{AiQuotaExceededException, GatewayRefusals, QuotaRefusal}
 import com.linagora.tmail.james.jmap.CheckedRefined.given
 import com.linagora.tmail.james.jmap.event.ApplyWhenFilter
 import com.linagora.tmail.jmap.aibot.CapabilityIdentifier.LINAGORA_AIBOT
@@ -81,6 +82,22 @@ class AiSuggestionMethod @Inject()(val aiBotService: AIRedactionalHelper,
           Arguments(AiBotSerializer.serializeResponse(response).as[JsObject]),
           invocation.invocation.methodCallId))
       .map(InvocationWithContext(_, invocation.processingContext)))
+      .onErrorResume {
+        case e: AiQuotaExceededException => SMono.just(quotaExceeded(invocation, e.refusal()))
+        case e => SMono.error(e)
+      }
+
+  private def quotaExceeded(invocation: InvocationWithContext, refusal: QuotaRefusal): InvocationWithContext =
+    InvocationWithContext(
+      Invocation(
+        MethodName("error"),
+        Arguments(Json.obj(
+          "type" -> GatewayRefusals.QUOTA_EXCEEDED_ERROR_TYPE,
+          "window" -> refusal.window().value(),
+          "resetsAt" -> refusal.resetsAt().toString,
+          "description" -> refusal.description())),
+        invocation.invocation.methodCallId),
+      invocation.processingContext)
 
   private def notEligible(invocation: InvocationWithContext): InvocationWithContext =
     InvocationWithContext(

@@ -18,19 +18,21 @@
 
 package com.linagora.tmail.common.chatlanguagemodel;
 
+import com.linagora.tmail.common.quota.GatewayRefusals;
+
 import dev.langchain4j.model.chat.StreamingChatLanguageModel;
 import dev.langchain4j.model.openai.OpenAiStreamingChatModel;
 
 public class StreamChatLanguageModelFactory {
     public StreamingChatLanguageModel createChatLanguageModel(LlmConfig config) {
-        return baseBuilder(config).build();
+        return GatewayRefusals.recognizingRefusals(baseBuilder(config).build());
     }
 
     public StreamingChatLanguageModel createChatLanguageModel(LlmConfig config, AiCall call) {
-        return baseBuilder(config)
+        return GatewayRefusals.recognizingRefusals(baseBuilder(config)
             .user(call.customerId())
             .customHeaders(call.headers())
-            .build();
+            .build());
     }
 
     private OpenAiStreamingChatModel.OpenAiStreamingChatModelBuilder baseBuilder(LlmConfig config) {

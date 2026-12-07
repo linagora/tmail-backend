@@ -14,6 +14,16 @@ You can also find more detailed instructions for releases under the respective s
 
 ## Unreleased
 
+### AI quota refusals
+
+Concerned product: all TMail products running the AI features (`ai.properties`)
+
+Behaviour changes, when the AI gateway refuses a call because a quota is used up:
+- `AiBot/Suggest` answers an error of type `ai_quota_exceeded` (with `window`, `resetsAt` and `description`) instead of
+`serverFail`.
+- The AI bot mailet replies to the sender which limit is reached and when it resets, instead of failing the mail.
+- The label classifier leaves the mail unclassified, without retrying it nor dead-lettering its event.
+
 ### AI calls name their user
 
 Concerned product: all TMail products running the AI features (`ai.properties`)

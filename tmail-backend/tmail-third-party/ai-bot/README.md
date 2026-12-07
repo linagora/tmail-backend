@@ -74,6 +74,32 @@ The Scribe relay also writes the kind and the initiator in the `metadata` object
 `user` the client sent. The other calls can not set the body `metadata` yet (langchain4j 0.36), hence the headers.
 The AI bot ignores mails without sender.
 
+#### Per-user AI quotas
+
+The gateway refuses a call once the user it is counted against has used up a quota: status 429, a `Retry-After`
+header and an error of type `ai_quota_exceeded` naming the window that blocks (`session`, `week`, `month`, `year` or
+`organization`) and the instant it resets, in UTC (or only the fixed message `AI usage limit reached: <window> window.
+It resets at <instant>.`). Twake Mail tells such a refusal apart from the other errors, the rate limit of a provider
+included:
+
+* `AiBot/Suggest` answers an error of type `ai_quota_exceeded`, with the `window`, `resetsAt` and a `description`, for
+  the client to word the refusal in the language and the timezone of the user:
+
+```json
+["error", {
+  "type": "ai_quota_exceeded",
+  "window": "week",
+  "resetsAt": "2026-12-13T23:00:00Z",
+  "description": "AI usage limit reached: week window. It resets at 2026-12-13T23:00:00Z."
+}, "c1"]
+```
+
+* the AI bot replies to the sender, and only to the sender, which limit is reached and when it resets, in English and
+  in UTC;
+* the Scribe relay passes the refusal of the gateway on as it is;
+* the label classifier, background work counted against the recipient, leaves the mail unclassified: the refusal is
+  logged, and the classification is not retried.
+
 For testing purposes only, you can use the langchain4j demo API with `baseURL=http://langchain4j.dev/demo/openai/v1`, `baseURL.allowHttp=true`, the `gpt-4o-mini` model and the `demo` API key. Never point real mail to it: it is a third party server, reached in clear text.
 
 #### Sanity check
