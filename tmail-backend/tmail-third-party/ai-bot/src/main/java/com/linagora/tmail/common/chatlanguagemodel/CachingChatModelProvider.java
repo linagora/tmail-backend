@@ -52,8 +52,8 @@ public class CachingChatModelProvider implements ChatModelProvider {
     }
 
     /**
-     * The HTTP client bounds a call in flight by {@code timeout}: the remaining margin is the time a call may wait
-     * for a permit.
+     * The HTTP client bounds a call in flight by {@code timeout}: exceeding it guarantees that a sent call timed out
+     * by the limiter no longer has a request in flight when its permit is returned.
      */
     private static Duration maxCallDuration(LlmConfig config) {
         return config.getTimeout().multipliedBy(MAX_CALL_DURATION_TIMEOUT_FACTOR);

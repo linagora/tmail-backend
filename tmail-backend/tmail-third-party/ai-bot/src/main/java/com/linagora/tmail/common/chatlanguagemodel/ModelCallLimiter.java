@@ -47,9 +47,10 @@ import reactor.core.scheduler.Schedulers;
  * <p>A call beyond the limit is queued, without blocking the caller, and is sent once a call in flight completes
  * or fails.</p>
  *
- * <p>A call not ended within the maximum call duration after being made, time in the queue included, fails with a
- * {@link TimeoutException} and returns its permit: a stream closed without terminal callback can not hold a permit
- * forever. A callback received after the end of a call is ignored.</p>
+ * <p>A call waiting in the queue for the maximum call duration, or not ended within the maximum call duration after
+ * being sent, fails with a {@link TimeoutException}: a stream closed without terminal callback can not hold a permit
+ * forever. The maximum call duration must exceed the time the HTTP client lets a request run, so that a permit is
+ * not returned while its request may still be in flight. A callback received after the end of a call is ignored.</p>
  */
 public class ModelCallLimiter {
     private enum CallState {
@@ -137,7 +138,15 @@ public class ModelCallLimiter {
             return state.compareAndSet(CallState.QUEUED, CallState.SENT);
         }
 
+        /**
+         * Restarts the watchdog from the sending, then sends unless the call ended meanwhile: the request runs only
+         * while its call holds the permit.
+         */
         void send() {
+            startWatchdog();
+            if (state.get() != CallState.SENT) {
+                return;
+            }
             try {
                 model.generate(messages, this);
             } catch (Throwable e) {

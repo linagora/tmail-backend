@@ -23,7 +23,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -56,7 +55,7 @@ class ModelCallLimiterTest {
     };
 
     static class PendingCallsModel implements StreamingChatLanguageModel {
-        private final List<StreamingResponseHandler<AiMessage>> callsInFlight = new ArrayList<>();
+        private final List<StreamingResponseHandler<AiMessage>> callsInFlight = new CopyOnWriteArrayList<>();
 
         @Override
         public void generate(List<ChatMessage> messages, StreamingResponseHandler<AiMessage> handler) {
@@ -185,7 +184,7 @@ class ModelCallLimiterTest {
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
             assertThat(neverEndingCall.errors()).singleElement().isInstanceOf(TimeoutException.class));
         shortLimiter.limit(secondModel).generate("2", IGNORING_HANDLER);
-        assertThat(secondModel.sentCalls()).isEqualTo(1);
+        awaitSentCalls(secondModel, 1);
     }
 
     @Test
@@ -199,6 +198,7 @@ class ModelCallLimiterTest {
         shortLimiter.limit(secondModel).generate("2", IGNORING_HANDLER);
         shortLimiter.limit(secondModel).generate("3", IGNORING_HANDLER);
 
+        awaitSentCalls(secondModel, 1);
         assertThat(timedOutCall.completions()).isZero();
         assertThat(timedOutCall.errors()).hasSize(1);
         assertThat(secondModel.sentCalls()).isEqualTo(1);
@@ -217,9 +217,33 @@ class ModelCallLimiterTest {
         shortLimiter.limit(firstModel).generate("3", IGNORING_HANDLER);
         shortLimiter.limit(firstModel).generate("4", IGNORING_HANDLER);
 
+        awaitSentCalls(firstModel, 2);
         assertThat(queuedCall.errors()).singleElement().isInstanceOf(TimeoutException.class);
         assertThat(secondModel.sentCalls()).isZero();
         assertThat(firstModel.sentCalls()).isEqualTo(2);
+    }
+
+    @Test
+    void shouldCountTheMaxCallDurationOfASentCallFromItsSending() {
+        Duration maxCallDuration = Duration.ofSeconds(1);
+        ModelCallLimiter shortLimiter = new ModelCallLimiter(1, maxCallDuration);
+        RecordingHandler longQueuedCall = new RecordingHandler();
+        shortLimiter.limit(firstModel).generate("1", IGNORING_HANDLER);
+        shortLimiter.limit(secondModel).generate("2", longQueuedCall);
+        await().pollDelay(maxCallDuration.multipliedBy(6).dividedBy(10)).until(() -> true);
+
+        firstModel.complete(0);
+
+        assertThat(secondModel.sentCalls()).isEqualTo(1);
+        await().during(maxCallDuration.multipliedBy(6).dividedBy(10))
+            .atMost(maxCallDuration)
+            .until(() -> longQueuedCall.errors().isEmpty());
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+            assertThat(longQueuedCall.errors()).singleElement().isInstanceOf(TimeoutException.class));
+    }
+
+    private static void awaitSentCalls(PendingCallsModel model, int expectedSentCalls) {
+        await().atMost(Duration.ofSeconds(5)).until(() -> model.sentCalls() == expectedSentCalls);
     }
 
     private static void awaitQuietly(CountDownLatch latch) {
