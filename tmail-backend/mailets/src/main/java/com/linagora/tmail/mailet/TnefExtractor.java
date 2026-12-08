@@ -20,6 +20,7 @@ package com.linagora.tmail.mailet;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 
@@ -54,9 +55,17 @@ interface TnefExtractor {
     }
 
     /**
-     * @param structure walk of the TNEF part, which is well-formed and holds an allowed number of attachments
+     * A TNEF part to extract.
+     *
+     * @param structure walk of the TNEF part, which is well-formed and within the allowed limits
+     * @param elapsed time already spent unwrapping the TNEF parts of the mail
+     */
+    record TnefPart(Mail mail, byte[] bytes, UnwrapTnef.TnefStructure structure, Duration elapsed) {
+    }
+
+    /**
      * @return empty when the TNEF part should be left untouched
      * @throws IOException (or any runtime exception) when the extraction failed: the whole mail is left untouched
      */
-    Optional<Content> extract(Mail mail, byte[] tnef, UnwrapTnef.TnefStructure structure) throws IOException;
+    Optional<Content> extract(TnefPart tnefPart) throws IOException;
 }

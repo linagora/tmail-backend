@@ -48,12 +48,9 @@ import com.google.common.collect.ImmutableSet;
 /**
  * Parses TNEF parts with Apache POI, in the James JVM.
  */
-record PoiTnefExtractor(boolean includeRtfBody, int maxAttachments, long maxRtfSize) implements TnefExtractor {
+record PoiTnefExtractor(boolean includeRtfBody, long maxRtfSize) implements TnefExtractor {
     private static final Logger LOGGER = LoggerFactory.getLogger(UnwrapTnef.class);
 
-    // Objects (TNEF attributes and MAPI values) Apache POI may build for the message and for each attachment
-    private static final long TNEF_ELEMENTS_PER_ENTRY = 1_000;
-    private static final long MIN_TNEF_ELEMENTS = 10_000;
     private static final Set<String> COMPRESSED_RTF_CLASSES = ImmutableSet.of(CompressedRTF.class.getName(), MAPIRtfAttribute.class.getName());
 
     /**
@@ -82,8 +79,9 @@ record PoiTnefExtractor(boolean includeRtfBody, int maxAttachments, long maxRtfS
     }
 
     @Override
-    public Optional<Content> extract(Mail mail, byte[] tnef, UnwrapTnef.TnefStructure structure) throws IOException {
-        return parseWithinLimits(mail, tnef, structure)
+    public Optional<Content> extract(TnefPart tnefPart) throws IOException {
+        Mail mail = tnefPart.mail();
+        return parseWithinLimits(mail, tnefPart.bytes())
             .map(message -> {
                 List<ExtractedFile> extracted = new ArrayList<>();
                 addRtfBody(message, extracted);
@@ -92,13 +90,7 @@ record PoiTnefExtractor(boolean includeRtfBody, int maxAttachments, long maxRtfS
             });
     }
 
-    private Optional<HMEFMessage> parseWithinLimits(Mail mail, byte[] tnef, UnwrapTnef.TnefStructure structure) throws IOException {
-        long maxElements = Math.max(MIN_TNEF_ELEMENTS, TNEF_ELEMENTS_PER_ENTRY * (maxAttachments + 1L));
-        if (structure.elements() > maxElements) {
-            LOGGER.info("TNEF part of mail {} contains {} attributes and MAPI values (more than {}), leaving it untouched",
-                mail.getName(), structure.elements(), maxElements);
-            return Optional.empty();
-        }
+    private Optional<HMEFMessage> parseWithinLimits(Mail mail, byte[] tnef) throws IOException {
         long declaredRtfSize = UnwrapTnef.declaredRtfSize(tnef);
         if (declaredRtfSize > maxRtfSize) {
             LOGGER.info("TNEF part of mail {} declares {} bytes of compressed RTF (more than {}), leaving it untouched",

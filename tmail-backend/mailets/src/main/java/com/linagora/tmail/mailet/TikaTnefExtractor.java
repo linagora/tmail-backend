@@ -22,27 +22,28 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.PushbackInputStream;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.TimeoutException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 import org.apache.james.mailbox.tika.TikaConfiguration;
 import org.apache.james.util.ReactorUtils;
-import org.apache.mailet.Mail;
 import org.reactivestreams.Publisher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.io.ByteStreams;
 
 import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.http.HttpHeaderNames;
@@ -60,8 +61,9 @@ import reactor.netty.http.client.HttpClientResponse;
  * <ul>
  *     <li>its entries are not ordered: they are sorted by name, the rich text body first.</li>
  *     <li>a file having the same name as another one is prefixed with a random UUID, which is removed.</li>
+ *     <li>a file without name is named after its position (from 0, the rich text body being counted if any).</li>
  *     <li>empty files are omitted: missing files are reported as failures, so that the TNEF part is kept.</li>
- *     <li>the whole TNEF part is refused (422) when any of its files can not be extracted.</li>
+ *     <li>the whole TNEF part is refused (422) when any of its files can not be extracted: it is left untouched.</li>
  * </ul>
  */
 class TikaTnefExtractor implements TnefExtractor {
@@ -75,20 +77,114 @@ class TikaTnefExtractor implements TnefExtractor {
         boolean isRtfBody() {
             return UnwrapTnef.RTF_BODY_FILENAME.equals(name);
         }
+    }
 
-        /**
-         * Sanitized name, without the prefix Tika adds when another entry already has that name.
-         */
-        String filename(Set<String> names) {
-            return UnwrapTnef.sanitizeFilename(nameWithoutUuidPrefix(names));
+    /**
+     * Content of the archive returned by Tika.
+     */
+    private record Archive(List<Entry> entries) {
+        private static final Pattern UUID_PREFIXED = Pattern.compile("\\p{XDigit}{8}(?:-\\p{XDigit}{4}){3}-\\p{XDigit}{12}-(.*)", Pattern.DOTALL);
+        private static final Pattern POSITION = Pattern.compile("[0-9]{1,9}");
+
+        int rtfBodyCount() {
+            return entries.stream().anyMatch(Entry::isRtfBody) ? 1 : 0;
         }
 
-        private String nameWithoutUuidPrefix(Set<String> names) {
+        int attachmentCount() {
+            return entries.size() - rtfBodyCount();
+        }
+
+        Optional<ExtractedFile> rtfBody() {
+            return entries.stream()
+                .filter(Entry::isRtfBody)
+                .map(entry -> new ExtractedFile(entry.name(), entry.contents()))
+                .findFirst();
+        }
+
+        /**
+         * Attachments, with the filenames Apache POI would give them.
+         */
+        List<ExtractedFile> attachments() {
+            Set<String> names = entries.stream().map(Entry::name).collect(Collectors.toSet());
+            List<ExtractedFile> sorted = entries.stream()
+                .filter(entry -> !entry.isRtfBody())
+                .map(entry -> new ExtractedFile(filename(withoutUuidPrefix(entry.name(), names)), entry.contents()))
+                .sorted(Comparator.comparing(ExtractedFile::filename))
+                .toList();
+            return IntStream.range(0, sorted.size())
+                .mapToObj(index -> named(sorted.get(index), index))
+                .toList();
+        }
+
+        private static String withoutUuidPrefix(String name, Set<String> names) {
             Matcher matcher = UUID_PREFIXED.matcher(name);
-            if (matcher.matches() && names.contains(matcher.group(1))) {
-                return matcher.group(1);
+            return matcher.matches() && names.contains(matcher.group(1)) ? matcher.group(1) : name;
+        }
+
+        private String filename(String name) {
+            return positionOfUnnamedAttachment(name)
+                .map(Archive::generatedName)
+                .orElseGet(() -> UnwrapTnef.sanitizeFilename(name));
+        }
+
+        /**
+         * Numbers which can not be the position of a file of this archive are actual filenames.
+         */
+        private Optional<Integer> positionOfUnnamedAttachment(String name) {
+            return Optional.of(name)
+                .filter(value -> POSITION.matcher(value).matches())
+                .map(value -> Integer.parseInt(value) - rtfBodyCount())
+                .filter(position -> position >= 0 && position < attachmentCount());
+        }
+
+        private static ExtractedFile named(ExtractedFile file, int index) {
+            return file.filename().isEmpty() ? new ExtractedFile(generatedName(index), file.contents()) : file;
+        }
+
+        private static String generatedName(int index) {
+            return UnwrapTnef.DEFAULT_ATTACHMENT_NAME + "-" + (index + 1);
+        }
+    }
+
+    /**
+     * Remembers the last bytes read: a complete archive ends with its end of central directory record, whereas
+     * {@link ZipInputStream} does not read it and takes an archive cut between two entries for a complete one.
+     */
+    private static final class ArchiveEndInputStream extends InputStream {
+        private static final int END_RECORD_LENGTH = 22;
+        private static final int END_RECORD_SIGNATURE = 0x06054B50;
+        private static final int ENTRY_COUNT_OFFSET = 10;
+
+        private final InputStream in;
+        private final byte[] end = new byte[END_RECORD_LENGTH];
+
+        ArchiveEndInputStream(InputStream in) {
+            this.in = in;
+        }
+
+        @Override
+        public int read() throws IOException {
+            byte[] buffer = new byte[1];
+            return read(buffer, 0, 1) < 0 ? -1 : Byte.toUnsignedInt(buffer[0]);
+        }
+
+        @Override
+        public int read(byte[] bytes, int offset, int length) throws IOException {
+            int read = in.read(bytes, offset, length);
+            if (read > 0) {
+                int kept = Math.min(read, end.length);
+                System.arraycopy(end, kept, end, 0, end.length - kept);
+                System.arraycopy(bytes, offset + read - kept, end, end.length - kept, kept);
             }
-            return name;
+            return read;
+        }
+
+        void checkComplete(int entryCount) throws IOException {
+            ByteStreams.exhaust(this);
+            ByteBuffer endRecord = ByteBuffer.wrap(end).order(ByteOrder.LITTLE_ENDIAN);
+            if (endRecord.getInt(0) != END_RECORD_SIGNATURE || Short.toUnsignedInt(endRecord.getShort(ENTRY_COUNT_OFFSET)) != entryCount) {
+                throw new IOException("The response of Tika is not a complete zip archive");
+            }
         }
     }
 
@@ -100,9 +196,18 @@ class TikaTnefExtractor implements TnefExtractor {
         }
     }
 
+    /**
+     * Unchecked, for reactor not to wrap it.
+     */
+    private static final class RefusedByTika extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        RefusedByTika() {
+            super("TNEF part refused by Tika", null, false, false);
+        }
+    }
+
     private static final Logger LOGGER = LoggerFactory.getLogger(UnwrapTnef.class);
-    private static final Pattern UUID_PREFIXED = Pattern.compile("\\p{XDigit}{8}(?:-\\p{XDigit}{4}){3}-\\p{XDigit}{12}-(.*)", Pattern.DOTALL);
-    private static final Comparator<Entry> RTF_BODY_FIRST = Comparator.comparing(entry -> !entry.isRtfBody());
 
     private final HttpClient httpClient;
     private final Duration timeout;
@@ -122,48 +227,59 @@ class TikaTnefExtractor implements TnefExtractor {
     }
 
     @Override
-    public Optional<Content> extract(Mail mail, byte[] tnef, UnwrapTnef.TnefStructure structure) throws IOException {
+    public Optional<Content> extract(TnefPart tnefPart) throws IOException {
+        if (!includeRtfBody && tnefPart.structure().attachments() == 0) {
+            return Optional.empty();
+        }
+        String mailName = tnefPart.mail().getName();
         try {
-            return Optional.of(toContent(unpack(tnef), structure));
+            return Optional.of(toContent(unpack(tnefPart), tnefPart.structure()));
         } catch (LimitExceeded e) {
-            LOGGER.info("Tika response for a TNEF part of mail {} exceeds {}, leaving it untouched", mail.getName(), e.getMessage());
+            LOGGER.info("Tika response for a TNEF part of mail {} exceeds {}, leaving it untouched", mailName, e.getMessage());
+            return Optional.empty();
+        } catch (RefusedByTika e) {
+            LOGGER.warn("Tika can not parse a TNEF part of mail {}, leaving it untouched", mailName);
             return Optional.empty();
         }
     }
 
-    private Content toContent(List<Entry> entries, UnwrapTnef.TnefStructure structure) {
-        Set<String> names = entries.stream().map(Entry::name).collect(Collectors.toSet());
-        List<Entry> sorted = entries.stream()
-            .filter(entry -> includeRtfBody || !entry.isRtfBody())
-            .sorted(RTF_BODY_FIRST.thenComparing(entry -> entry.filename(names)))
-            .toList();
+    private Content toContent(Archive archive, UnwrapTnef.TnefStructure structure) {
         ImmutableList.Builder<ExtractedFile> files = ImmutableList.builder();
-        int index = 0;
-        for (Entry entry : sorted) {
-            index++;
-            files.add(new ExtractedFile(filenameOrDefault(entry.filename(names), index), entry.contents()));
-        }
+        archive.rtfBody()
+            .filter(rtfBody -> includeRtfBody)
+            .ifPresent(files::add);
+        files.addAll(archive.attachments());
         // An attached file named as the RTF body may be mistaken for it: the original part is then needlessly kept, at worst
-        int missing = structure.attachments() - countAttachments(entries);
+        int missing = structure.attachments() - archive.attachmentCount();
         return new Content(files.build(), Math.max(0, missing));
     }
 
-    private static String filenameOrDefault(String filename, int index) {
-        return filename.isEmpty() ? UnwrapTnef.DEFAULT_ATTACHMENT_NAME + "-" + index : filename;
-    }
-
-    private List<Entry> unpack(byte[] tnef) throws IOException, LimitExceeded {
+    private Archive unpack(TnefPart tnefPart) throws IOException, LimitExceeded {
         Flux<ByteBuffer> response = httpClient.put()
             .uri("/unpack")
-            .send(Mono.fromSupplier(() -> Unpooled.wrappedBuffer(tnef)))
+            .send(Mono.fromSupplier(() -> Unpooled.wrappedBuffer(tnefPart.bytes())))
             .response(TikaTnefExtractor::content)
-            // Deadline for the whole exchange, response included
-            .takeUntilOther(Mono.delay(timeout)
-                .then(Mono.error(() -> new TimeoutException("No complete response from Tika within " + timeout))));
+            .takeUntilOther(Mono.delay(remainingTime(tnefPart))
+                .then(Mono.error(this::timeoutException)));
         // Closing the stream cancels the call
         try (InputStream inputStream = ReactorUtils.toInputStream(response)) {
-            return readZip(inputStream);
+            return readArchive(inputStream);
         }
+    }
+
+    /**
+     * The timeout applies to all the TNEF parts of a mail, responses included.
+     */
+    private Duration remainingTime(TnefPart tnefPart) throws IOException {
+        Duration remaining = timeout.minus(tnefPart.elapsed());
+        if (!remaining.isPositive()) {
+            throw timeoutException();
+        }
+        return remaining;
+    }
+
+    private IOException timeoutException() {
+        return new IOException("TNEF parts not unpacked by Tika within " + timeout);
     }
 
     private static Publisher<ByteBuffer> content(HttpClientResponse response, ByteBufFlux content) {
@@ -173,55 +289,60 @@ class TikaTnefExtractor implements TnefExtractor {
                 .switchIfEmpty(Mono.error(() -> new IOException("Empty response from Tika")));
             // Nothing to extract
             case 204 -> Flux.empty();
+            case 422 -> Flux.error(new RefusedByTika());
             default -> Flux.error(new IOException("Unexpected response from Tika: " + response.status()));
         };
     }
 
-    private List<Entry> readZip(InputStream inputStream) throws IOException, LimitExceeded {
-        PushbackInputStream pushbackInputStream = new PushbackInputStream(inputStream);
+    private Archive readArchive(InputStream inputStream) throws IOException, LimitExceeded {
+        ArchiveEndInputStream archiveInputStream = new ArchiveEndInputStream(inputStream);
+        PushbackInputStream pushbackInputStream = new PushbackInputStream(archiveInputStream);
         int firstByte = pushbackInputStream.read();
         if (firstByte < 0) {
-            return ImmutableList.of();
+            return new Archive(ImmutableList.of());
         }
         pushbackInputStream.unread(firstByte);
-        List<Entry> entries = readEntries(new ZipInputStream(pushbackInputStream));
-        if (entries.isEmpty()) {
-            throw new IOException("The response of Tika is not a zip archive");
-        }
-        return entries;
+        Archive archive = readEntries(new ZipInputStream(pushbackInputStream));
+        archiveInputStream.checkComplete(archive.entries().size());
+        return archive;
     }
 
-    private List<Entry> readEntries(ZipInputStream zip) throws IOException, LimitExceeded {
+    private Archive readEntries(ZipInputStream zip) throws IOException, LimitExceeded {
         List<Entry> entries = new ArrayList<>();
         long remainingSize = limits.maxSize();
         for (ZipEntry zipEntry = zip.getNextEntry(); zipEntry != null; zipEntry = zip.getNextEntry()) {
-            Entry entry = new Entry(zipEntry.getName(), readEntry(zip, remainingSize));
+            Entry entry = readEntry(zip, zipEntry.getName(), remainingSize);
             entries.add(entry);
             remainingSize -= entry.contents().length;
             // The RTF body, if any, does not count
             checkAttachments(entries.size() - 1);
         }
-        checkAttachments(countAttachments(entries));
-        return entries;
+        Archive archive = new Archive(entries);
+        checkAttachments(archive.attachmentCount());
+        return archive;
     }
 
-    // Limits are bounded by Integer.MAX_VALUE - 1
-    private byte[] readEntry(ZipInputStream zip, long maxSize) throws IOException, LimitExceeded {
+    private Entry readEntry(ZipInputStream zip, String name, long maxSize) throws IOException, LimitExceeded {
+        Entry ignored = new Entry(name, new byte[0]);
+        if (!includeRtfBody && ignored.isRtfBody()) {
+            checkSize(ByteStreams.exhaust(ByteStreams.limit(zip, limits.maxSize() + 1)), limits.maxSize());
+            return ignored;
+        }
+        // Sizes are lower than Integer.MAX_VALUE
         byte[] contents = zip.readNBytes(Math.toIntExact(maxSize + 1));
-        if (contents.length > maxSize) {
+        checkSize(contents.length, maxSize);
+        return new Entry(name, contents);
+    }
+
+    private void checkSize(long size, long maxSize) throws LimitExceeded {
+        if (size > maxSize) {
             throw new LimitExceeded(limits.maxSize() + " bytes");
         }
-        return contents;
     }
 
     private void checkAttachments(int attachments) throws LimitExceeded {
         if (attachments > limits.maxAttachments()) {
             throw new LimitExceeded(limits.maxAttachments() + " attachments");
         }
-    }
-
-    private static int countAttachments(List<Entry> entries) {
-        boolean hasRtfBody = entries.stream().anyMatch(Entry::isRtfBody);
-        return entries.size() - (hasRtfBody ? 1 : 0);
     }
 }
