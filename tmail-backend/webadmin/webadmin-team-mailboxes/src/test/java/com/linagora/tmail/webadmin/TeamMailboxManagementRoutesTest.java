@@ -2468,21 +2468,16 @@ public class TeamMailboxManagementRoutesTest {
                 .containsEntry("message", "not-an-email is not a valid mail address");
         }
 
+        // Removing a right never extends access: a sender of another domain can be removed, eg one granted while
+        // cross-domain sharing was allowed
         @Test
-        void deleteExtraSenderShouldReturn400WhenTargetBelongsToAnotherDomain() {
+        void deleteExtraSenderShouldReturn204WhenTargetBelongsToAnotherDomain() {
             Mono.from(teamMailboxRepository.createTeamMailbox(TEAM_MAILBOX)).block();
 
-            Map<String, Object> errors = given()
+            given()
                 .delete("/ghost@nowhere.test")
             .then()
-                .statusCode(BAD_REQUEST_400)
-                .contentType(JSON)
-                .extract().body().jsonPath().getMap(".");
-
-            assertThat(errors)
-                .containsEntry("statusCode", BAD_REQUEST_400)
-                .containsEntry("type", "InvalidArgument")
-                .containsEntry("message", "Extra senders must belong to " + TEAM_MAILBOX_DOMAIN.asString());
+                .statusCode(NO_CONTENT_204);
         }
 
         @Test

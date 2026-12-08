@@ -914,8 +914,6 @@ public class TeamMailboxManagementRoutes implements Routes {
                     session);
             } catch (MailboxNotFoundException e) {
                 // Idempotent - treat as success
-            } catch (DifferentDomainException e) {
-                throw extraSenderOfDifferentDomainException(teamMailbox, e);
             }
             return Responses.returnNoContent(response);
         };
