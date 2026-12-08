@@ -1948,7 +1948,9 @@ class UnwrapTnefTest {
         private static final TnefAttributeId ATTACH_RENDER_DATA = new TnefAttributeId(LEVEL_ATTACHMENT, 0x9002, TYPE_BYTE);
         private static final TnefAttributeId ATTACH_TITLE = new TnefAttributeId(LEVEL_ATTACHMENT, 0x8010, TYPE_STRING);
         private static final TnefAttributeId ATTACH_DATA = new TnefAttributeId(LEVEL_ATTACHMENT, 0x800F, TYPE_BYTE);
+        private static final TnefAttributeId ATTACHMENT = new TnefAttributeId(LEVEL_ATTACHMENT, 0x9005, TYPE_BYTE);
         private static final short MAPI_ID_RTF_COMPRESSED = 0x1009;
+        private static final short MAPI_ID_ATTACH_LONG_FILENAME = 0x3707;
         private static final int UNCOMPRESSED_RTF_SIGNATURE = 0x414C454D; // "MELA"
         private static final int COMPRESSED_RTF_SIGNATURE = 0x75465A4C; // "LZFu"
 
@@ -2028,6 +2030,27 @@ class UnwrapTnefTest {
         TnefBuilder attachment(TnefFile file) {
             attachmentWithoutData(file.filename());
             writeAttribute(attachmentAttributes, ATTACH_DATA, file.content());
+            return this;
+        }
+
+        TnefBuilder attachmentWithLongFilename(String longFilename, TnefFile file) {
+            attachment(file);
+            byte[] value = (longFilename + "\0").getBytes(StandardCharsets.UTF_16LE);
+            int padding = (4 - value.length % 4) % 4;
+            writeAttribute(attachmentAttributes, ATTACHMENT, ByteBuffer.allocate(16 + value.length + padding).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(1) // property count
+                .putShort(MAPI_TYPE_UNICODE_STRING)
+                .putShort(MAPI_ID_ATTACH_LONG_FILENAME)
+                .putInt(1) // value count
+                .putInt(value.length)
+                .put(value)
+                .array());
+            return this;
+        }
+
+        TnefBuilder attachmentWithoutFilename(byte[] content) {
+            writeAttribute(attachmentAttributes, ATTACH_RENDER_DATA, new byte[14]);
+            writeAttribute(attachmentAttributes, ATTACH_DATA, content);
             return this;
         }
 

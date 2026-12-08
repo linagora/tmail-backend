@@ -21,6 +21,7 @@ package com.linagora.tmail.mailet;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.any;
 import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
+import static com.github.tomakehurst.wiremock.client.WireMock.binaryEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.putRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
@@ -38,11 +39,14 @@ import static org.assertj.core.api.Assertions.tuple;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.ServerSocket;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -53,7 +57,10 @@ import org.apache.james.mailbox.tika.TikaConfiguration;
 import org.apache.james.mailbox.tika.TikaExtension;
 import org.apache.mailet.Mail;
 import org.apache.mailet.base.test.FakeMailetConfig;
+import org.apache.poi.hmef.CompressedRTF;
 import org.apache.poi.hmef.attribute.MAPIAttribute;
+import org.apache.poi.hmef.attribute.MAPIRtfAttribute;
+import org.apache.poi.hmef.attribute.TNEFAttribute;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
@@ -83,6 +90,27 @@ class UnwrapTnefTikaTest {
     private Logger logger;
     private Level originalLogLevel;
     private ListAppender<ILoggingEvent> logs;
+    private int originalCompressedRtfLimit;
+    private int originalMapiRtfLimit;
+    private int originalMapiAttributeLimit;
+    private int originalTnefAttributeLimit;
+
+    @BeforeEach
+    void savePoiLimits() {
+        // UnwrapTnef adjusts these JVM-wide limits in POI mode, never restoring them
+        originalCompressedRtfLimit = CompressedRTF.getMaxRecordLength();
+        originalMapiRtfLimit = MAPIRtfAttribute.getMaxRecordLength();
+        originalMapiAttributeLimit = MAPIAttribute.getMaxRecordLength();
+        originalTnefAttributeLimit = TNEFAttribute.getMaxRecordLength();
+    }
+
+    @AfterEach
+    void restorePoiLimits() {
+        CompressedRTF.setMaxRecordLength(originalCompressedRtfLimit);
+        MAPIRtfAttribute.setMaxRecordLength(originalMapiRtfLimit);
+        MAPIAttribute.setMaxRecordLength(originalMapiAttributeLimit);
+        TNEFAttribute.setMaxRecordLength(originalTnefAttributeLimit);
+    }
 
     @BeforeEach
     void captureLogs() {
@@ -157,6 +185,76 @@ class UnwrapTnefTikaTest {
         }
 
         @Test
+        void unnamedFilesShouldBeNamedAsWithPoi() throws Exception {
+            // Files without name are named by Tika after their position, the RTF body being the first one
+            byte[] tnef = new TnefBuilder()
+                .rtfBody(rtf())
+                .attachment(file("a.txt", "a"))
+                .attachmentWithoutFilename("b".getBytes(StandardCharsets.US_ASCII))
+                .attachmentWithoutFilename("c".getBytes(StandardCharsets.US_ASCII))
+                .build();
+
+            assertThat(unwrap(tikaMailet(tika()), tnef))
+                .usingRecursiveComparison()
+                .isEqualTo(unwrap(poiMailet(DEFAULT_PARAMETERS), tnef));
+            assertThat(unwrap(tikaMailet(tika(), ImmutableMap.of("includeRtfBody", "false")), tnef))
+                .extracting(ExtractedPart::filename)
+                .containsExactly("a.txt", "attachment-2", "attachment-3");
+        }
+
+        @Test
+        void unnamedFileWithoutRtfBodyShouldBeNamedAsWithPoi() throws Exception {
+            byte[] tnef = new TnefBuilder().attachmentWithoutFilename("a".getBytes(StandardCharsets.US_ASCII)).build();
+
+            assertThat(unwrap(tikaMailet(tika()), tnef))
+                .usingRecursiveComparison()
+                .isEqualTo(unwrap(poiMailet(DEFAULT_PARAMETERS), tnef));
+        }
+
+        @Test
+        void rtfBodyShouldNotCountInGeneratedNames() throws Exception {
+            byte[] tnef = new TnefBuilder()
+                .rtfBody(rtf())
+                .attachment(file("\u0001\u0002", "a"))
+                .build();
+
+            assertThat(unwrap(tikaMailet(tika()), tnef))
+                .usingRecursiveComparison()
+                .isEqualTo(unwrap(poiMailet(DEFAULT_PARAMETERS), tnef));
+        }
+
+        @Test
+        void nonAsciiFilenamesShouldBeTheSameAsWithPoi() throws Exception {
+            byte[] tnef = new TnefBuilder()
+                .attachmentWithLongFilename("R\u00e9sum\u00e9 \u65e5\u672c.txt", file("RESUME~1.TXT", "a"))
+                .build();
+
+            assertThat(unwrap(tikaMailet(tika()), tnef))
+                .usingRecursiveComparison()
+                .isEqualTo(unwrap(poiMailet(DEFAULT_PARAMETERS), tnef));
+            assertThat(unwrap(tikaMailet(tika()), tnef))
+                .extracting(ExtractedPart::filename)
+                .containsExactly("R\u00e9sum\u00e9 \u65e5\u672c.txt");
+        }
+
+        @Test
+        void severalTnefPartsShouldAllBeUnwrapped() throws Exception {
+            assertThat(unwrap(tikaMailet(tika()), tnefWith("a.txt"), tnefWith("b.txt")))
+                .extracting(ExtractedPart::filename)
+                .containsExactly("a.txt", "b.txt");
+        }
+
+        @Test
+        void tnefPartRefusedByTikaShouldNotPreventUnwrappingTheOthers() throws Exception {
+            byte[] refused = new TnefBuilder().attachmentWithoutData("embedded.msg").build();
+
+            assertThat(unwrap(tikaMailet(tika()), tnefWith("a.txt"), refused, tnefWith("b.txt")))
+                .extracting(ExtractedPart::filename)
+                .containsExactly("a.txt", "winmail.dat", "b.txt");
+            assertRefusalLogged();
+        }
+
+        @Test
         void homonymousFilesShouldKeepTheirName() throws Exception {
             byte[] tnef = new TnefBuilder()
                 .attachment(file("a.txt", "one"))
@@ -173,7 +271,7 @@ class UnwrapTnefTikaTest {
         @Test
         void fileNamedLikeTheRtfBodyShouldNotBeLostWhenRtfBodyIsDisabled() throws Exception {
             byte[] tnef = new TnefBuilder()
-                .rtfBody(TnefBuilder.CompressedRtf.uncompressed("{\\rtf1 body}".getBytes(StandardCharsets.US_ASCII)))
+                .rtfBody(rtf())
                 .attachment(file("message.rtf", "attached"))
                 .build();
 
@@ -209,7 +307,7 @@ class UnwrapTnefTikaTest {
                 .attachment(file("good.txt", "good"))
                 .attachmentWithoutData("embedded.msg")
                 .build());
-            assertFailureLogged();
+            assertRefusalLogged();
         }
 
         @Test
@@ -218,7 +316,7 @@ class UnwrapTnefTikaTest {
                 .bigUncompressedRtfBody()
                 .attachment(file("good.txt", "good"))
                 .build());
-            assertFailureLogged();
+            assertRefusalLogged();
         }
 
         @Test
@@ -275,12 +373,145 @@ class UnwrapTnefTikaTest {
         }
 
         @ParameterizedTest
-        @ValueSource(ints = {302, 404, 422, 500, 503})
+        @ValueSource(ints = {302, 404, 500, 503})
         void unexpectedStatusShouldLeaveTheMailUntouched(int status) throws Exception {
             respond(aResponse().withStatus(status).withBody(zip(file("a.txt", "a"))));
 
             assertUntouched(mailet(DEFAULT_PARAMETERS), oneFile());
             assertFailureLogged();
+        }
+
+        @Test
+        void noContentShouldLeaveTheMailUntouchedWithoutWarning() throws Exception {
+            respond(aResponse().withStatus(204));
+
+            assertUntouched(mailet(DEFAULT_PARAMETERS), oneFile());
+            assertThat(warnings()).isEmpty();
+        }
+
+        @Test
+        void emptyResponseShouldLeaveTheMailUntouched() throws Exception {
+            respond(aResponse().withStatus(200));
+
+            assertUntouched(mailet(DEFAULT_PARAMETERS), oneFile());
+            assertFailureLogged();
+        }
+
+        @Test
+        void serverErrorOnOneTnefPartShouldLeaveTheWholeMailUntouched() throws Exception {
+            server.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(500)));
+            server.stubFor(any(anyUrl()).withRequestBody(binaryEqualTo(oneFile()))
+                .willReturn(aResponse().withBody(zip(file("a.txt", "a")))));
+
+            assertUntouched(mailet(DEFAULT_PARAMETERS), oneFile(), tnefWith("b.txt"));
+            assertFailureLogged();
+        }
+
+        @Test
+        void archiveCutBetweenEntriesShouldLeaveTheMailUntouched() throws Exception {
+            // All the attachments are there: only the RTF body is lost
+            byte[] complete = zip(file("a.txt", "a"), file("message.rtf", "rtf"));
+            byte[] firstEntry = Arrays.copyOf(complete, indexOfSecondEntry(complete));
+            respond(aResponse().withBody(firstEntry));
+
+            assertUntouched(mailet(DEFAULT_PARAMETERS), new TnefBuilder().rtfBody(rtf()).attachment(file("a.txt", "a")).build());
+            assertFailureLogged();
+        }
+
+        @Test
+        void archiveCutInAnEntryHeaderShouldLeaveTheMailUntouched() throws Exception {
+            byte[] complete = zip(file("a.txt", "a"), file("message.rtf", "rtf"));
+            respond(aResponse().withBody(Arrays.copyOf(complete, indexOfSecondEntry(complete) + 10)));
+
+            assertUntouched(mailet(DEFAULT_PARAMETERS), oneFile());
+            assertFailureLogged();
+        }
+
+        @Test
+        void timeoutShouldCoverAllTheTnefPartsOfAMail() throws Exception {
+            // Each call takes less than the timeout
+            respond(aResponse().withFixedDelay(600).withStatus(204));
+
+            assertUntouched(mailet(ImmutableMap.of("tikaTimeout", "1s")), oneFile(), oneFile(), oneFile(), oneFile(), oneFile());
+            assertFailureLogged();
+            assertThat(server.getAllServeEvents()).hasSizeLessThanOrEqualTo(2);
+        }
+
+        @Test
+        void mailWithMoreTnefPartsThanMaxTnefPartsShouldNotBeSent() throws Exception {
+            assertUntouched(mailet(ImmutableMap.of("maxTnefParts", "2")), oneFile(), oneFile(), oneFile());
+
+            assertThat(server.getAllServeEvents()).isEmpty();
+        }
+
+        @Test
+        void mailWithMoreTnefPartsThanTheDefaultShouldNotBeSent() throws Exception {
+            byte[][] tnefParts = new byte[21][];
+            Arrays.fill(tnefParts, oneFile());
+
+            assertUntouched(mailet(DEFAULT_PARAMETERS), tnefParts);
+
+            assertThat(server.getAllServeEvents()).isEmpty();
+        }
+
+        @Test
+        void tnefWithoutAttachmentShouldNotBeSentWhenRtfBodyIsDisabled() throws Exception {
+            assertUntouched(mailet(ImmutableMap.of("includeRtfBody", "false")), new TnefBuilder().rtfBody(rtf()).build());
+
+            assertThat(server.getAllServeEvents()).isEmpty();
+        }
+
+        @Test
+        void tnefWithMoreMapiValuesThanAllowedShouldNotBeSent() throws Exception {
+            int count = 10_001;
+            ByteBuffer properties = ByteBuffer.allocate(4 + 8 * count).order(ByteOrder.LITTLE_ENDIAN).putInt(count);
+            for (int i = 0; i < count; i++) {
+                properties.putShort((short) 0x0002).putShort((short) 0x1000).putInt(0);
+            }
+
+            assertUntouched(mailet(ImmutableMap.of("maxAttachments", "1")), new TnefBuilder()
+                .mapiProperties(properties.array())
+                .attachment(file("a.txt", "a"))
+                .build());
+
+            assertThat(server.getAllServeEvents()).isEmpty();
+        }
+
+        @Test
+        void ignoredRtfBodyShouldNotCountInTheSizeOfTheFiles() throws Exception {
+            respond(aResponse().withBody(zip(
+                new TnefFile("message.rtf", new byte[60_000]),
+                new TnefFile("a.txt", new byte[60_000]))));
+
+            assertThat(unwrap(mailet(ImmutableMap.of("includeRtfBody", "false", "maxOutputSize", "100K")), oneFile()))
+                .extracting(ExtractedPart::filename)
+                .containsExactly("a.txt");
+        }
+
+        @Test
+        void ignoredRtfBodyShouldBeBounded() throws Exception {
+            respond(aResponse().withBody(zip(new TnefFile("message.rtf", new byte[200_000]), file("a.txt", "a"))));
+
+            assertUntouched(mailet(ImmutableMap.of("includeRtfBody", "false", "maxOutputSize", "100K")), oneFile());
+            assertLimitLogged();
+        }
+
+        @Test
+        void nonAsciiEntryNamesShouldBeKept() throws Exception {
+            respond(aResponse().withBody(zip(new TnefFile("\u00e9t\u00e9 \u65e5\u672c.txt", new byte[1]))));
+
+            assertThat(unwrap(mailet(DEFAULT_PARAMETERS), oneFile()))
+                .extracting(ExtractedPart::filename)
+                .containsExactly("\u00e9t\u00e9 \u65e5\u672c.txt");
+        }
+
+        @Test
+        void numericNameOutOfTheRangeOfTikaPositionsShouldBeKept() throws Exception {
+            respond(aResponse().withBody(zip(file("2026", "a"))));
+
+            assertThat(unwrap(mailet(DEFAULT_PARAMETERS), oneFile()))
+                .extracting(ExtractedPart::filename)
+                .containsExactly("2026");
         }
 
         @Test
@@ -430,8 +661,22 @@ class UnwrapTnefTikaTest {
         assertFailureLogged();
     }
 
+    @Test
+    void maxTnefPartsShouldApplyInPoiModeToo() throws Exception {
+        assertUntouched(poiMailet(ImmutableMap.of("maxTnefParts", "1")), oneFile(), oneFile());
+        assertThat(unwrap(poiMailet(ImmutableMap.of("maxTnefParts", "2")), oneFile(), oneFile())).hasSize(2);
+    }
+
     @Nested
     class Configuration {
+        @ParameterizedTest
+        @ValueSource(strings = {"invalid", "0", "-1"})
+        void initShouldRejectInvalidMaxTnefParts(String value) {
+            assertThatThrownBy(() -> poiMailet(ImmutableMap.of("maxTnefParts", value)))
+                .isInstanceOf(MessagingException.class)
+                .hasMessageContaining("maxTnefParts");
+        }
+
         private final TikaConfiguration enabled = tikaAt("127.0.0.1", 9998);
 
         private UnwrapTnef guiceMailet(TikaConfiguration tikaConfiguration) {
@@ -522,21 +767,22 @@ class UnwrapTnefTikaTest {
         return builder.build();
     }
 
-    private static Mail tnefMail(byte[] tnef) throws Exception {
-        return mailOf(MimeMessageBuilder.mimeMessageBuilder()
-            .setMultipartWithBodyParts(
-                textPart("Hello"),
-                winmailDatPart().data(tnef)));
+    private static Mail tnefMail(byte[]... tnefParts) throws Exception {
+        MimeMessageBuilder.BodyPartBuilder[] parts = Stream.concat(
+                Stream.of(textPart("Hello")),
+                Arrays.stream(tnefParts).map(tnef -> winmailDatPart().data(tnef)))
+            .toArray(MimeMessageBuilder.BodyPartBuilder[]::new);
+        return mailOf(MimeMessageBuilder.mimeMessageBuilder().setMultipartWithBodyParts(parts));
     }
 
-    private static List<ExtractedPart> unwrap(UnwrapTnef mailet, byte[] tnef) throws Exception {
-        Mail mail = tnefMail(tnef);
+    private static List<ExtractedPart> unwrap(UnwrapTnef mailet, byte[]... tnefParts) throws Exception {
+        Mail mail = tnefMail(tnefParts);
         mailet.service(mail);
         return attachments(reparse(mail.getMessage()));
     }
 
-    private static void assertUntouched(UnwrapTnef mailet, byte[] tnef) throws Exception {
-        Mail mail = tnefMail(tnef);
+    private static void assertUntouched(UnwrapTnef mailet, byte[]... tnefParts) throws Exception {
+        Mail mail = tnefMail(tnefParts);
         byte[] before = asBytes(mail.getMessage());
 
         mailet.service(mail);
@@ -556,6 +802,12 @@ class UnwrapTnefTikaTest {
             .containsExactly("Failed to unwrap TNEF attachment(s) of mail mail, leaving it untouched");
     }
 
+    private void assertRefusalLogged() {
+        assertThat(warnings())
+            .extracting(ILoggingEvent::getFormattedMessage)
+            .containsExactly("Tika can not parse a TNEF part of mail mail, leaving it untouched");
+    }
+
     private void assertLimitLogged() {
         assertThat(warnings()).isEmpty();
         assertThat(logs.list)
@@ -568,7 +820,19 @@ class UnwrapTnefTikaTest {
     }
 
     private static byte[] oneFile() {
-        return new TnefBuilder().attachment(file("a.txt", "a")).build();
+        return tnefWith("a.txt");
+    }
+
+    private static byte[] tnefWith(String filename) {
+        return new TnefBuilder().attachment(file(filename, "a")).build();
+    }
+
+    private static TnefBuilder.CompressedRtf rtf() {
+        return TnefBuilder.CompressedRtf.uncompressed("{\\rtf1 body}".getBytes(StandardCharsets.US_ASCII));
+    }
+
+    private static int indexOfSecondEntry(byte[] zip) {
+        return new String(zip, StandardCharsets.ISO_8859_1).indexOf("PK\u0003\u0004", 1);
     }
 
     private static byte[] fixture() throws Exception {
