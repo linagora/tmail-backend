@@ -641,7 +641,7 @@ class UnwrapTnefTest {
             .filteredOn(event -> event.getLevel() == Level.WARN)
             .extracting(ILoggingEvent::getFormattedMessage)
             .contains("Failed to unwrap TNEF attachment(s) of mail mail, leaving it untouched");
-        assertThatThrownBy(() -> UnwrapTnef.TnefStructure.walk(tnef))
+        assertThatThrownBy(() -> TnefStructure.walk(tnef))
             .hasMessage("Malformed TNEF part: MAPI value declares 14680064 bytes, only 1 left");
     }
 
@@ -657,7 +657,7 @@ class UnwrapTnefTest {
             .put((byte) 'a')
             .array();
 
-        assertThatThrownBy(() -> UnwrapTnef.TnefStructure.walk(tnef))
+        assertThatThrownBy(() -> TnefStructure.walk(tnef))
             .hasMessage("Malformed TNEF part: TNEF attribute declares 14680064 bytes, only 1 left");
     }
 
@@ -665,7 +665,7 @@ class UnwrapTnefTest {
     void structureWalkShouldCountLikePoi() throws Exception {
         HMEFMessage fixture = new HMEFMessage(new ByteArrayInputStream(tnefBytes));
 
-        UnwrapTnef.TnefStructure structure = UnwrapTnef.TnefStructure.walk(tnefBytes);
+        TnefStructure structure = TnefStructure.walk(tnefBytes);
 
         assertThat(structure.attachments()).isEqualTo(fixture.getAttachments().size());
         assertThat(structure.elements()).isEqualTo(fixture.getMessageAttributes().size()
@@ -710,7 +710,7 @@ class UnwrapTnefTest {
             .build();
 
         HMEFMessage parsed = new HMEFMessage(new ByteArrayInputStream(tnef));
-        UnwrapTnef.TnefStructure structure = UnwrapTnef.TnefStructure.walk(tnef);
+        TnefStructure structure = TnefStructure.walk(tnef);
 
         assertThat(parsed.getMessageMAPIAttributes()).hasSize(4);
         assertThat(structure.elements()).isEqualTo(1 + 4);
@@ -719,8 +719,8 @@ class UnwrapTnefTest {
 
     @Test
     void attachmentPartShouldEncodeNonAsciiFilenames() throws Exception {
-        MimeBodyPart part = UnwrapTnef.attachmentPart("Résumé été.docx",
-            UnwrapTnef.guessContentType("Résumé été.docx"), "content".getBytes(StandardCharsets.US_ASCII));
+        MimeBodyPart part = new AttachmentPart(new AttachmentName("Résumé été.docx"),
+            new AttachmentName("Résumé été.docx").guessContentType(), "content".getBytes(StandardCharsets.US_ASCII)).toBodyPart();
         MimeMessage message = MimeMessageBuilder.mimeMessageBuilder()
             .setMultipartWithBodyParts(part)
             .build();
@@ -1002,7 +1002,7 @@ class UnwrapTnefTest {
     void declaredRtfSizeShouldAccountForTheRtfBodyOfTheFixture() throws Exception {
         int rtfBodyLength = new HMEFMessage(new ByteArrayInputStream(tnefBytes)).getBody().length();
 
-        assertThat(UnwrapTnef.declaredRtfSize(tnefBytes)).isEqualTo(rtfBodyLength);
+        assertThat(new CompressedRtfHeaders(tnefBytes).declaredSize()).isEqualTo(rtfBodyLength);
     }
 
     @Test
@@ -1333,8 +1333,8 @@ class UnwrapTnefTest {
 
     @Test
     void attachmentPartShouldNotLetContentTypeCarryLineBreaks() throws Exception {
-        MimeBodyPart part = UnwrapTnef.attachmentPart("file.txt", "text/plain\r\nBcc: x@y.com",
-            "content".getBytes(StandardCharsets.US_ASCII));
+        MimeBodyPart part = new AttachmentPart(new AttachmentName("file.txt"), "text/plain\r\nBcc: x@y.com",
+            "content".getBytes(StandardCharsets.US_ASCII)).toBodyPart();
         MimeMessage message = reparse(MimeMessageBuilder.mimeMessageBuilder()
             .setMultipartWithBodyParts(part)
             .build());
@@ -1346,8 +1346,8 @@ class UnwrapTnefTest {
 
     @Test
     void attachmentPartShouldFallbackToAGeneratedNameWhenFilenameIsOnlyControlCharacters() throws Exception {
-        MimeBodyPart part = UnwrapTnef.attachmentPart("\r\n\t", "text/plain",
-            "content".getBytes(StandardCharsets.US_ASCII));
+        MimeBodyPart part = new AttachmentPart(new AttachmentName("\r\n\t"), "text/plain",
+            "content".getBytes(StandardCharsets.US_ASCII)).toBodyPart();
 
         assertThat(part.getFileName()).isEqualTo("attachment");
     }
@@ -1376,7 +1376,7 @@ class UnwrapTnefTest {
 
     @Test
     void tnefNestedAtMaximumMimeDepthShouldBeUnwrapped() throws Exception {
-        Mail mail = nestedTnefMail(UnwrapTnef.MAX_MIME_DEPTH);
+        Mail mail = nestedTnefMail(TnefScanner.MAX_MIME_DEPTH);
 
         mailet.service(mail);
 
@@ -1387,7 +1387,7 @@ class UnwrapTnefTest {
 
     @Test
     void tnefNestedDeeperThanMaximumMimeDepthShouldBeLeftUntouched() throws Exception {
-        Mail mail = nestedTnefMail(UnwrapTnef.MAX_MIME_DEPTH + 1);
+        Mail mail = nestedTnefMail(TnefScanner.MAX_MIME_DEPTH + 1);
         byte[] before = asBytes(mail.getMessage());
 
         mailet.service(mail);
@@ -1451,7 +1451,7 @@ class UnwrapTnefTest {
         MimeMultipart deepBranch = MimeMessageBuilder.multipartBuilder()
             .addBody(textPart("Deep"))
             .build();
-        for (int level = 1; level < UnwrapTnef.MAX_MIME_DEPTH + 1; level++) {
+        for (int level = 1; level < TnefScanner.MAX_MIME_DEPTH + 1; level++) {
             deepBranch = MimeMessageBuilder.multipartBuilder()
                 .addBody(MimeMessageBuilder.bodyPartBuilder().data(deepBranch))
                 .build();
@@ -1498,8 +1498,8 @@ class UnwrapTnefTest {
 
     @Test
     void nonAsciiFilenameWithLineBreaksAndBidiOverrideShouldBeSanitizedAndRfc2231Encoded() throws Exception {
-        MimeBodyPart part = UnwrapTnef.attachmentPart("été\r\nBcc: x@y.com‮xcod.exe", "text/plain",
-            "content".getBytes(StandardCharsets.US_ASCII));
+        MimeBodyPart part = new AttachmentPart(new AttachmentName("été\r\nBcc: x@y.com‮xcod.exe"), "text/plain",
+            "content".getBytes(StandardCharsets.US_ASCII)).toBodyPart();
         MimeMessage message = reparse(MimeMessageBuilder.mimeMessageBuilder()
             .setMultipartWithBodyParts(part)
             .build());
@@ -1804,8 +1804,8 @@ class UnwrapTnefTest {
 
     @Test
     void attachmentPartShouldNotUseMessageContentTypes() throws Exception {
-        MimeBodyPart part = UnwrapTnef.attachmentPart("mail.eml", UnwrapTnef.guessContentType("mail.eml"),
-            "Subject: hi\r\n\r\nbody\r\n".getBytes(StandardCharsets.US_ASCII));
+        MimeBodyPart part = new AttachmentPart(new AttachmentName("mail.eml"), new AttachmentName("mail.eml").guessContentType(),
+            "Subject: hi\r\n\r\nbody\r\n".getBytes(StandardCharsets.US_ASCII)).toBodyPart();
 
         assertThat(new ContentType(part.getContentType()).getBaseType()).isEqualTo("application/octet-stream");
     }
@@ -1814,18 +1814,18 @@ class UnwrapTnefTest {
     class ContentTypeGuessing {
         @Test
         void shouldGuessOfficeTypes() {
-            assertThat(UnwrapTnef.guessContentType("report.DOCX"))
+            assertThat(new AttachmentName("report.DOCX").guessContentType())
                 .isEqualTo("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
         }
 
         @Test
         void shouldFallbackToOctetStreamForUnknownExtension() {
-            assertThat(UnwrapTnef.guessContentType("file.unknownext")).isEqualTo("application/octet-stream");
+            assertThat(new AttachmentName("file.unknownext").guessContentType()).isEqualTo("application/octet-stream");
         }
 
         @Test
         void shouldFallbackToOctetStreamWithoutExtension() {
-            assertThat(UnwrapTnef.guessContentType("README")).isEqualTo("application/octet-stream");
+            assertThat(new AttachmentName("README").guessContentType()).isEqualTo("application/octet-stream");
         }
     }
 

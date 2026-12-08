@@ -27,17 +27,13 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.IntConsumer;
-import java.util.function.IntSupplier;
 import java.util.stream.Stream;
 
 import org.apache.mailet.Mail;
 import org.apache.poi.hmef.Attachment;
 import org.apache.poi.hmef.CompressedRTF;
 import org.apache.poi.hmef.HMEFMessage;
-import org.apache.poi.hmef.attribute.MAPIAttribute;
 import org.apache.poi.hmef.attribute.MAPIRtfAttribute;
-import org.apache.poi.hmef.attribute.TNEFAttribute;
 import org.apache.poi.util.RecordFormatException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -53,35 +49,10 @@ record PoiTnefExtractor(boolean includeRtfBody, long maxRtfSize) implements Tnef
 
     private static final Set<String> COMPRESSED_RTF_CLASSES = ImmutableSet.of(CompressedRTF.class.getName(), MAPIRtfAttribute.class.getName());
 
-    /**
-     * Apache POI record limits are JVM-wide static settings: the TNEF and MAPI attribute limits are only ever raised
-     * (highest maxTnefSize wins), the compressed RTF limits are only ever lowered (smallest maxRtfSize wins).
-     */
-    static synchronized void adjustPoiRecordLimits(long maxTnefSize, long maxRtfSize) {
-        int minimumRecordLength = Math.toIntExact(maxTnefSize);
-        raiseLimit(MAPIAttribute::getMaxRecordLength, MAPIAttribute::setMaxRecordLength, minimumRecordLength);
-        raiseLimit(TNEFAttribute::getMaxRecordLength, TNEFAttribute::setMaxRecordLength, minimumRecordLength);
-        int maximumRtfLength = Math.toIntExact(maxRtfSize);
-        lowerLimit(MAPIRtfAttribute::getMaxRecordLength, MAPIRtfAttribute::setMaxRecordLength, maximumRtfLength);
-        lowerLimit(CompressedRTF::getMaxRecordLength, CompressedRTF::setMaxRecordLength, maximumRtfLength);
-    }
-
-    private static void raiseLimit(IntSupplier getter, IntConsumer setter, int minimum) {
-        if (getter.getAsInt() < minimum) {
-            setter.accept(minimum);
-        }
-    }
-
-    private static void lowerLimit(IntSupplier getter, IntConsumer setter, int maximum) {
-        if (getter.getAsInt() > maximum) {
-            setter.accept(maximum);
-        }
-    }
-
     @Override
     public Optional<Content> extract(TnefPart tnefPart) throws IOException {
         Mail mail = tnefPart.mail();
-        return parseWithinLimits(mail, tnefPart.bytes())
+        return parseWithinLimits(tnefPart)
             .map(message -> {
                 List<ExtractedFile> extracted = new ArrayList<>();
                 addRtfBody(message, extracted);
@@ -90,15 +61,15 @@ record PoiTnefExtractor(boolean includeRtfBody, long maxRtfSize) implements Tnef
             });
     }
 
-    private Optional<HMEFMessage> parseWithinLimits(Mail mail, byte[] tnef) throws IOException {
-        long declaredRtfSize = UnwrapTnef.declaredRtfSize(tnef);
+    private Optional<HMEFMessage> parseWithinLimits(TnefPart tnefPart) throws IOException {
+        long declaredRtfSize = new CompressedRtfHeaders(tnefPart.bytes()).declaredSize();
         if (declaredRtfSize > maxRtfSize) {
             LOGGER.info("TNEF part of mail {} declares {} bytes of compressed RTF (more than {}), leaving it untouched",
-                mail.getName(), declaredRtfSize, maxRtfSize);
+                tnefPart.mail().getName(), declaredRtfSize, maxRtfSize);
             return Optional.empty();
         }
 
-        return parseWithinRtfLimits(mail, tnef);
+        return parseWithinRtfLimits(tnefPart);
     }
 
     /**
@@ -106,15 +77,15 @@ record PoiTnefExtractor(boolean includeRtfBody, long maxRtfSize) implements Tnef
      * decompresses to more than their declared size: such TNEF parts are left untouched without warning, as any
      * legit but too big rich text body would be. Other parsing failures (corrupted TNEF) propagate.
      */
-    private Optional<HMEFMessage> parseWithinRtfLimits(Mail mail, byte[] tnefBytes) throws IOException {
+    private Optional<HMEFMessage> parseWithinRtfLimits(TnefPart tnefPart) throws IOException {
         try {
-            return Optional.of(new HMEFMessage(new ByteArrayInputStream(tnefBytes)));
+            return Optional.of(new HMEFMessage(new ByteArrayInputStream(tnefPart.bytes())));
         } catch (RecordFormatException e) {
             if (!isCompressedRtfRefusal(e)) {
                 throw e;
             }
             LOGGER.info("TNEF part of mail {} has a compressed RTF property refused by the Apache POI limits ({}), leaving it untouched",
-                mail.getName(), e.getMessage());
+                tnefPart.mail().getName(), e.getMessage());
             return Optional.empty();
         }
     }
@@ -134,7 +105,7 @@ record PoiTnefExtractor(boolean includeRtfBody, long maxRtfSize) implements Tnef
             return;
         }
         // POI decodes the RTF bytes as ISO-8859-1: encoding back yields the original bytes
-        extracted.add(new ExtractedFile(UnwrapTnef.RTF_BODY_FILENAME, rtfBody.getBytes(StandardCharsets.ISO_8859_1)));
+        extracted.add(new ExtractedFile(new AttachmentName(RTF_BODY_FILENAME), rtfBody.getBytes(StandardCharsets.ISO_8859_1)));
     }
 
     /**
@@ -147,7 +118,7 @@ record PoiTnefExtractor(boolean includeRtfBody, long maxRtfSize) implements Tnef
             ExtractedFile file;
             try {
                 // Throws IllegalArgumentException when the attachment has no data section (eg embedded messages)
-                file = new ExtractedFile(attachmentFilename(attachment, i), attachment.getContents());
+                file = new ExtractedFile(attachmentName(attachment, i), attachment.getContents());
             } catch (RuntimeException e) {
                 failures++;
                 LOGGER.warn("Could not extract attachment {} of the TNEF part of mail {}", i + 1, mail.getName(), e);
@@ -162,12 +133,13 @@ record PoiTnefExtractor(boolean includeRtfBody, long maxRtfSize) implements Tnef
      * Sanitized long filename, else sanitized short filename, else a generated name. Sanitized before guessing the
      * content type from it.
      */
-    private static String attachmentFilename(Attachment attachment, int index) {
+    private static AttachmentName attachmentName(Attachment attachment, int index) {
         return Stream.of(attachment.getLongFilename(), attachment.getFilename())
             .filter(Objects::nonNull)
-            .map(UnwrapTnef::sanitizeFilename)
+            .map(AttachmentName::new)
+            .map(AttachmentName::sanitized)
             .filter(name -> !name.isEmpty())
             .findFirst()
-            .orElse(UnwrapTnef.DEFAULT_ATTACHMENT_NAME + "-" + (index + 1));
+            .orElseGet(() -> new AttachmentName(AttachmentName.DEFAULT + "-" + (index + 1)));
     }
 }
