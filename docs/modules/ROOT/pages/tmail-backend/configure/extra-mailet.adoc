@@ -354,7 +354,8 @@ could invalidate the signature, so even TNEF parts located outside of the signed
 alone -, when the unwrapped message would be larger than `maxOutputSize`, or when a TNEF part can
 not be parsed (a warning is logged; the mail is never failed nor dropped). A given TNEF part is left
 untouched when it exceeds `maxTnefSize`, contains more than `maxAttachments` files, declares more
-than `maxRtfSize` bytes of compressed RTF, or contains nothing to extract.
+than `maxRtfSize` bytes of compressed RTF (only when `useTika` is `false`), or contains nothing to
+extract.
 
 The mail is also left untouched when it contains more than `maxTnefParts` TNEF parts, which bounds
 the parsing work (and the calls to Tika) that a single crafted mail can trigger. This applies whether
@@ -517,7 +518,7 @@ M, G.
 
 |maxRtfSize
 |16M
-|TNEF parts whose compressed RTF properties declare more decompressed bytes than this value, in
+|Only when `useTika` is `false`. TNEF parts whose compressed RTF properties declare more decompressed bytes than this value, in
 total, are left untouched. RTF stores inline pictures hex encoded, doubling their size: the rich
 text body of a mail with a 3 MB inline picture already exceeds 6 MB. Also caps the JVM-wide Apache
 POI compressed RTF limits (see above). Units: B, K, M, G.
