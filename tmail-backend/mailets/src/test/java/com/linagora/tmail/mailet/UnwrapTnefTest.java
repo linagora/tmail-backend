@@ -1923,7 +1923,7 @@ class UnwrapTnefTest {
             .addBody(MimeMessageBuilder.bodyPartBuilder().data("<p>Html</p>").type("text/html; charset=UTF-8"));
     }
 
-    private static MimeMessageBuilder.BodyPartBuilder textPart(String text) {
+    static MimeMessageBuilder.BodyPartBuilder textPart(String text) {
         return MimeMessageBuilder.bodyPartBuilder()
             .data(text)
             .type("text/plain; charset=UTF-8");
@@ -1939,7 +1939,7 @@ class UnwrapTnefTest {
      * Writes TNEF streams following the [MS-OXTNEF] layout: signature, key, then attributes made of
      * level (1 byte), id (2 bytes), type (2 bytes), length (4 bytes), data and checksum (2 bytes).
      */
-    private static class TnefBuilder {
+    static class TnefBuilder {
         private static final int LEVEL_MESSAGE = 0x01;
         private static final int LEVEL_ATTACHMENT = 0x02;
         private static final int TYPE_STRING = 0x0001;
@@ -2080,7 +2080,7 @@ class UnwrapTnefTest {
         return winmailDatPart().data(tnef.build());
     }
 
-    private static MimeMessageBuilder.BodyPartBuilder winmailDatPart() {
+    static MimeMessageBuilder.BodyPartBuilder winmailDatPart() {
         return MimeMessageBuilder.bodyPartBuilder()
             .type("application/ms-tnef")
             .filename("winmail.dat")
@@ -2173,11 +2173,11 @@ class UnwrapTnefTest {
         return asBytes(mail.getMessage()).length;
     }
 
-    private static Mail mailOf(MimeMessageBuilder builder) throws MessagingException, IOException {
+    static Mail mailOf(MimeMessageBuilder builder) throws MessagingException, IOException {
         return mailOf(builder.build());
     }
 
-    private static Mail mailOf(MimeMessage message) throws MessagingException, IOException {
+    static Mail mailOf(MimeMessage message) throws MessagingException, IOException {
         // Simulate a mail received from the wire
         return FakeMail.builder()
             .name("mail")
@@ -2185,17 +2185,17 @@ class UnwrapTnefTest {
             .build();
     }
 
-    private static byte[] asBytes(MimeMessage message) throws MessagingException, IOException {
+    static byte[] asBytes(MimeMessage message) throws MessagingException, IOException {
         ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
         message.writeTo(outputStream);
         return outputStream.toByteArray();
     }
 
-    private static MimeMessage reparse(MimeMessage message) throws MessagingException, IOException {
+    static MimeMessage reparse(MimeMessage message) throws MessagingException, IOException {
         return new MimeMessage(SESSION, new ByteArrayInputStream(asBytes(message)));
     }
 
-    private static List<ExtractedPart> attachments(Part part) throws MessagingException, IOException {
+    static List<ExtractedPart> attachments(Part part) throws MessagingException, IOException {
         List<ExtractedPart> result = new ArrayList<>();
         collectAttachments(part, result);
         return result;
