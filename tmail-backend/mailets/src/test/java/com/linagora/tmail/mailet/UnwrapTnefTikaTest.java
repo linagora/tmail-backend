@@ -203,6 +203,20 @@ class UnwrapTnefTikaTest {
         }
 
         @Test
+        void omittedEmptyFilesShouldNotCountInTheNameOfUnnamedFiles() throws Exception {
+            // Tika does not count the empty files it omits: the unnamed file is at position 0
+            byte[] tnef = new TnefBuilder()
+                .attachment(file("a.txt", ""))
+                .attachment(file("b.txt", ""))
+                .attachmentWithoutFilename("c".getBytes(StandardCharsets.US_ASCII))
+                .build();
+
+            assertThat(unwrap(tikaMailet(tika()), tnef))
+                .extracting(ExtractedPart::filename)
+                .containsExactly("winmail.dat", "attachment-1");
+        }
+
+        @Test
         void unnamedFileWithoutRtfBodyShouldBeNamedAsWithPoi() throws Exception {
             byte[] tnef = new TnefBuilder().attachmentWithoutFilename("a".getBytes(StandardCharsets.US_ASCII)).build();
 
@@ -405,6 +419,22 @@ class UnwrapTnefTikaTest {
 
             assertUntouched(mailet(DEFAULT_PARAMETERS), oneFile(), tnefWith("b.txt"));
             assertFailureLogged();
+        }
+
+        @Test
+        void refusalOfOneTnefPartShouldOnlyLeaveThatPartUntouched() throws Exception {
+            byte[] refused = tnefWith("b.txt");
+            server.stubFor(any(anyUrl()).willReturn(aResponse().withStatus(422)));
+            server.stubFor(any(anyUrl()).withRequestBody(binaryEqualTo(oneFile()))
+                .willReturn(aResponse().withBody(zip(file("a.txt", "a")))));
+
+            List<ExtractedPart> attachments = unwrap(mailet(DEFAULT_PARAMETERS), oneFile(), refused);
+
+            assertThat(attachments)
+                .extracting(ExtractedPart::filename)
+                .containsExactly("a.txt", "winmail.dat");
+            assertThat(attachments.get(1).content()).isEqualTo(refused);
+            assertRefusalLogged();
         }
 
         @Test
@@ -669,14 +699,6 @@ class UnwrapTnefTikaTest {
 
     @Nested
     class Configuration {
-        @ParameterizedTest
-        @ValueSource(strings = {"invalid", "0", "-1"})
-        void initShouldRejectInvalidMaxTnefParts(String value) {
-            assertThatThrownBy(() -> poiMailet(ImmutableMap.of("maxTnefParts", value)))
-                .isInstanceOf(MessagingException.class)
-                .hasMessageContaining("maxTnefParts");
-        }
-
         private final TikaConfiguration enabled = tikaAt("127.0.0.1", 9998);
 
         private UnwrapTnef guiceMailet(TikaConfiguration tikaConfiguration) {
@@ -724,6 +746,14 @@ class UnwrapTnefTikaTest {
             assertThatThrownBy(() -> guiceMailet(enabled).init(config(ImmutableMap.of("useTika", "true", "tikaTimeout", timeout))))
                 .isInstanceOf(MessagingException.class)
                 .hasMessageContaining("tikaTimeout");
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"invalid", "0", "-1"})
+        void initShouldRejectInvalidMaxTnefParts(String value) {
+            assertThatThrownBy(() -> poiMailet(ImmutableMap.of("maxTnefParts", value)))
+                .isInstanceOf(MessagingException.class)
+                .hasMessageContaining("maxTnefParts");
         }
 
         @Test
