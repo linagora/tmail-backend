@@ -49,7 +49,7 @@ services:
 
   sabre_dav:
     container_name: esn_sabre
-    image: linagora/esn-sabre:2.6.1
+    image: linagora/esn-sabre:2.6.2
     ports:
       - "8001:80"
     environment:
