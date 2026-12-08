@@ -14,7 +14,7 @@ services:
     build:
       context: ./side-service-conf
       dockerfile_inline: |
-        FROM linagora/twake-calendar-side-service:2.6.0
+        FROM linagora/twake-calendar-side-service:2.6.1
         COPY . /root/conf
     depends_on:
       mongo:
@@ -72,7 +72,7 @@ services:
     build:
       context: ./side-service-conf
       dockerfile_inline: |
-        FROM linagora/esn-sabre:2.6.1
+        FROM linagora/esn-sabre:2.6.2
         COPY jwt_publickey /var/www/config/esn.key.pub
     environment:
       - SABRE_ENV=dev
