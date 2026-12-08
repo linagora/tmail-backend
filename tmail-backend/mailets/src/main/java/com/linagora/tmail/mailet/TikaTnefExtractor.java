@@ -128,7 +128,8 @@ class TikaTnefExtractor implements TnefExtractor {
         }
 
         /**
-         * Numbers which can not be the position of a file of this archive are actual filenames.
+         * Numbers which can not be the position of a file of this archive are actual filenames: Tika does not count the
+         * empty files that it omits.
          */
         private Optional<Integer> positionOfUnnamedAttachment(String name) {
             return Optional.of(name)

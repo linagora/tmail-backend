@@ -160,7 +160,7 @@ import com.google.inject.Inject;
  *     <li><b>maxAttachments</b> (optional, default <code>100</code>): TNEF parts containing more files than this
  *     value are left untouched.</li>
  *     <li><b>maxTnefParts</b> (optional, default <code>20</code>): mails containing more TNEF parts than this value are
- *     left untouched.</li>
+ *     left untouched, whatever <code>useTika</code>.</li>
  *     <li><b>maxRtfSize</b> (optional, default <code>16M</code>): TNEF parts whose compressed RTF properties declare
  *     more decompressed bytes than this value, in total, are left untouched. RTF stores pictures hex encoded, doubling
  *     their size: a rich text body with a few megabytes of inline pictures takes about twice as much. Units: B, K, M,
@@ -169,7 +169,8 @@ import com.google.inject.Inject;
  *     once unwrapped are left untouched. Units: B, K, M, G.</li>
  *     <li><b>useTika</b> (optional, default <code>false</code>): delegates TNEF parsing to the Tika server of
  *     <code>tika.properties</code> instead of parsing with Apache POI in the James JVM: see {@link TikaTnefExtractor}.
- *     Everything stated above about Apache POI, its JVM-wide limits and <code>maxRtfSize</code> then does not apply.
+ *     The JVM-wide Apache POI limits and <code>maxRtfSize</code> then do not apply; the checks performed before parsing
+ *     still do.
  *     Initialization fails when Tika is not available.</li>
  *     <li><b>tikaTimeout</b> (optional, default <code>30s</code>, only when <code>useTika</code> is set): maximum
  *     time spent unwrapping the TNEF parts of a mail, all Tika calls included. The mail is left untouched beyond it.</li>

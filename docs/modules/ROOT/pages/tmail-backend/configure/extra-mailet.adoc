@@ -357,7 +357,8 @@ untouched when it exceeds `maxTnefSize`, contains more than `maxAttachments` fil
 than `maxRtfSize` bytes of compressed RTF, or contains nothing to extract.
 
 The mail is also left untouched when it contains more than `maxTnefParts` TNEF parts, which bounds
-the parsing work (and the calls to Tika) that a single crafted mail can trigger.
+the parsing work (and the calls to Tika) that a single crafted mail can trigger. This applies whether
+`useTika` is `true` or `false`.
 
 The mail is also left untouched when its MIME structure nests more than 16 multiparts: the mailet
 never walks deeper, protecting the server against maliciously nested mails. The MIME tree is walked
@@ -461,7 +462,8 @@ Differences with the default mode, observed with Tika 3.2.3:
 * If any file can not be extracted (for instance an embedded Outlook message), Tika refuses the whole
   TNEF part (HTTP 422): that part is left untouched, whereas the default mode extracts the other files.
 * Tika omits empty files: when files are missing from its response, the other ones are extracted, the
-  original `winmail.dat` is kept and a warning is logged.
+  original `winmail.dat` is kept and a warning is logged. Omitted files do not count when numbering files
+  without name.
 * Tika does not preserve the order of the files: they are sorted by name, after `message.rtf`.
 * Files without name are named `attachment-1`, `attachment-2`... as in the default mode, but when their name
   only holds characters that the mailet removes, the default mode tries their short name first (Tika
@@ -510,7 +512,8 @@ M, G.
 
 |maxTnefParts
 |20
-|Mails containing more TNEF parts than this value are left untouched.
+|Mails containing more TNEF parts than this value are left untouched. Applies whether `useTika` is
+`true` or `false`.
 
 |maxRtfSize
 |16M
