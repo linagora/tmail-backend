@@ -107,10 +107,13 @@ class TikaArchiveReader {
             return new TikaArchive(ImmutableList.of());
         }
         pushbackInputStream.unread(firstByte);
-        TikaArchive archive = readEntries(new ZipInputStream(pushbackInputStream));
-        ByteStreams.exhaust(inputStream);
-        archiveEnd.checkComplete(archive);
-        return archive;
+        // Closed to release its Inflater, once the archive is checked: this closes the underlying stream too
+        try (ZipInputStream zip = new ZipInputStream(pushbackInputStream)) {
+            TikaArchive archive = readEntries(zip);
+            ByteStreams.exhaust(inputStream);
+            archiveEnd.checkComplete(archive);
+            return archive;
+        }
     }
 
     private TikaArchive readEntries(ZipInputStream zip) throws IOException, LimitExceeded {
