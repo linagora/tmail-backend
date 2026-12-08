@@ -649,8 +649,8 @@ Revokes the send-as right previously granted to the given user. Idempotent (retu
 
 Return codes:
 
-- `204` the extra sender has been removed successfully
-- `400` the target user is not a valid mail address, belongs to another domain (when cross-domain sharing is disabled), is a system user or a team mailbox member
+- `204` the extra sender has been removed successfully. A user of another domain can be removed, whether cross-domain sharing is enabled or not
+- `400` the target user is not a valid mail address, is a system user or a team mailbox member
 - `404` the team mailbox does not exist
 
 == Deleted Messages Vault for Team Mailboxes
