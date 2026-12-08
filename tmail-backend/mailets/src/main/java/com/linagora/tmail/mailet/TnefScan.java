@@ -92,7 +92,10 @@ final class TnefScan {
      * @return whether the part, enclosed in the given container, is removable while its container is not
      */
     private boolean isOutermostRemovable(Part part, MimeContainer parent) {
-        return parent != null && isRemovable(part) && !isRemovable(parent.owner());
+        if (parent == null) {
+            return false;
+        }
+        return isRemovable(part) && !isRemovable(parent.owner());
     }
 
     void add(MimeContainer container) {

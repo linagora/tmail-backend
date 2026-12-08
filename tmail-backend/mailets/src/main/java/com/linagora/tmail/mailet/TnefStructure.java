@@ -50,6 +50,16 @@ final class TnefStructure {
         static final Element VALUE = new Element("MAPI value");
     }
 
+    private record Attribute(Level level, int id) {
+        boolean isAttachmentRendering() {
+            return id == TNEF_ID_ATTACH_RENDER_DATA;
+        }
+
+        boolean holdsMapiProperties() {
+            return id == TNEF_ID_MAPI_PROPERTIES || id == TNEF_ID_ATTACHMENT;
+        }
+    }
+
     private record MapiType(int code) {
         boolean isNull() {
             return code == MAPI_TYPE_NULL;
@@ -129,20 +139,29 @@ final class TnefStructure {
     }
 
     private void walkAttribute(Level level) throws IOException {
-        int id = readUnsignedShort(buffer);
+        Attribute attribute = new Attribute(level, readUnsignedShort(buffer));
         skip(buffer, Short.BYTES); // type
         int length = readLength(buffer, Element.ATTRIBUTE);
         ByteBuffer data = buffer.slice(buffer.position(), length).order(ByteOrder.LITTLE_ENDIAN);
         skip(buffer, length);
         skip(buffer, Short.BYTES); // checksum
         elements++;
-        // Like POI: a new attachment starts with each attachment rendering attribute, or with the first attachment attribute
-        if (level == Level.ATTACHMENT && (attachments == 0 || id == TNEF_ID_ATTACH_RENDER_DATA)) {
+        if (startsAttachment(attribute)) {
             attachments++;
         }
-        if (id == TNEF_ID_MAPI_PROPERTIES || id == TNEF_ID_ATTACHMENT) {
+        if (attribute.holdsMapiProperties()) {
             walkMapiProperties(data);
         }
+    }
+
+    /**
+     * Like POI: a new attachment starts with each attachment rendering attribute, or with the first attachment attribute.
+     */
+    private boolean startsAttachment(Attribute attribute) {
+        if (attribute.level() != Level.ATTACHMENT) {
+            return false;
+        }
+        return attachments == 0 || attribute.isAttachmentRendering();
     }
 
     private void walkMapiProperties(ByteBuffer data) throws IOException {
