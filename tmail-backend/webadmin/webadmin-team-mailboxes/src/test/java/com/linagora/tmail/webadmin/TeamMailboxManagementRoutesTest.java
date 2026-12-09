@@ -55,6 +55,9 @@ import org.apache.james.mailbox.SubscriptionManager;
 import org.apache.james.mailbox.inmemory.InMemoryMailboxManager;
 import org.apache.james.mailbox.inmemory.manager.InMemoryIntegrationResources;
 import org.apache.james.mailbox.model.MailboxACL;
+import org.apache.james.mailbox.model.MailboxMetaData;
+import org.apache.james.mailbox.model.MailboxPath;
+import org.apache.james.mailbox.model.search.MailboxQuery;
 import org.apache.james.mailbox.store.StoreSubscriptionManager;
 import org.apache.james.rrt.api.MappingConflictException;
 import org.apache.james.rrt.api.RecipientRewriteTableConfiguration;
@@ -80,6 +83,7 @@ import com.linagora.tmail.james.jmap.contact.InMemoryEmailAddressContactSearchEn
 import com.linagora.tmail.james.jmap.team.mailboxes.TeamMailboxAutocompleteCallback;
 import com.linagora.tmail.team.TeamMailboxMailReception;
 import com.linagora.tmail.team.TeamMailboxMember;
+import com.linagora.tmail.team.TeamMailboxNameSpace;
 import com.linagora.tmail.team.TeamMailboxRepositoryImpl;
 import com.linagora.tmail.team.TeamMailboxUserEntityValidator;
 
@@ -2407,6 +2411,64 @@ public class TeamMailboxManagementRoutesTest {
 
             given().put("/" + ANDRE.asString()).then().statusCode(NO_CONTENT_204);
             given().put("/" + ANDRE.asString()).then().statusCode(NO_CONTENT_204);
+        }
+    }
+
+    // A user who is not a member, granted rights on a folder then losing them, sees the team mailbox no more
+    @Nested
+    class NonMemberVisibilityTest {
+        @BeforeEach
+        void setUp() {
+            Mono.from(teamMailboxRepository.createTeamMailbox(TEAM_MAILBOX)).block();
+        }
+
+        private List<String> teamFoldersSeenBy(Username user) {
+            return Flux.from(mailboxManager.search(MailboxQuery.builder().matchesAllMailboxNames().build(), mailboxManager.createSystemSession(user)))
+                .map(MailboxMetaData::getPath)
+                .filter(path -> path.getNamespace().equals(TeamMailboxNameSpace.TEAM_MAILBOX_NAMESPACE()))
+                .map(MailboxPath::getName)
+                .collectList()
+                .block();
+        }
+
+        private void useBasePath(String path) {
+            RestAssured.requestSpecification = WebAdminUtils.buildRequestSpecification(webAdminServer)
+                .setBasePath(path)
+                .build();
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"lr", "aeiklprstwx"})
+        void grantingThenRevokingAnExtraAclShouldLeaveTheTeamMailboxUnseen(String rights) {
+            useBasePath(String.format(TEAM_MAILBOX_FOLDER_BASE_PATH, TEAM_MAILBOX_DOMAIN.asString(), TEAM_MAILBOX.mailboxName().asString(), "INBOX"));
+            given().body(rights).put("/extraAcl/" + ANDRE.asString()).then().statusCode(NO_CONTENT_204);
+            assertThat(teamFoldersSeenBy(ANDRE)).isNotEmpty();
+
+            given().delete("/extraAcl/" + ANDRE.asString()).then().statusCode(NO_CONTENT_204);
+
+            assertThat(teamFoldersSeenBy(ANDRE)).isEmpty();
+        }
+
+        @Test
+        void addingThenRemovingAnExtraSenderShouldLeaveTheTeamMailboxUnseen() {
+            useBasePath(String.format(TEAM_MAILBOX_EXTRA_SENDERS_BASE_PATH, TEAM_MAILBOX_DOMAIN.asString(), TEAM_MAILBOX.mailboxName().asString()));
+            given().put("/" + ANDRE.asString()).then().statusCode(NO_CONTENT_204);
+
+            given().delete("/" + ANDRE.asString()).then().statusCode(NO_CONTENT_204);
+
+            assertThat(teamFoldersSeenBy(ANDRE)).isEmpty();
+        }
+
+        @Test
+        void removingAnExtraSenderShouldNotTouchTheMembers() throws Exception {
+            Mono.from(teamMailboxRepository.addMember(TEAM_MAILBOX, TeamMailboxMember.asMember(BOB))).block();
+            useBasePath(String.format(TEAM_MAILBOX_EXTRA_SENDERS_BASE_PATH, TEAM_MAILBOX_DOMAIN.asString(), TEAM_MAILBOX.mailboxName().asString()));
+            given().put("/" + ANDRE.asString()).then().statusCode(NO_CONTENT_204);
+
+            given().delete("/" + ANDRE.asString()).then().statusCode(NO_CONTENT_204);
+
+            assertThat(mailboxManager.listRights(TEAM_MAILBOX.mailboxPath(), mailboxManager.createSystemSession(TEAM_MAILBOX.owner()))
+                .getEntries().get(MailboxACL.EntryKey.createUserEntryKey(BOB)).contains(MailboxACL.Right.Read)).isTrue();
         }
     }
 
