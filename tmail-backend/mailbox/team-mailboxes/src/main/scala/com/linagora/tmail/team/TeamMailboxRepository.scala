@@ -186,15 +186,19 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
         })
   }
 
+  // One folder at a time, the deepest first, the root last: membership is read on the root, so until an addition
+  // completes the user is not a member with that role yet, and adding it again finishes the job.
   override def addMember(teamMailbox: TeamMailbox, teamMailboxMember: TeamMailboxMember): Publisher[Void] = {
     val session = createSession(teamMailbox)
     val memberSession = mailboxManager.createSystemSession(teamMailboxMember.username)
     SMono.fromPublisher(exists(teamMailbox))
       .filter(teamMailboxExist => teamMailboxExist)
       .switchIfEmpty(SMono.error(TeamMailboxNotFoundException(teamMailbox)))
-      .flatMapMany(_ => listMailboxPaths(teamMailbox))
-      .flatMap(mailboxPath => addRightForMember(mailboxPath, teamMailboxMember.username, session, teamMailboxMember.role)
-        .`then`(subscribeForMember(mailboxPath, memberSession)), ReactorUtils.DEFAULT_CONCURRENCY)
+      .flatMapMany(_ => listMailboxPaths(teamMailbox)
+        .collectSeq()
+        .flatMapIterable(mailboxPaths => deepestFirst(mailboxPaths, session.getPathDelimiter)))
+      .concatMap(mailboxPath => addRightForMember(teamMailbox, mailboxPath, teamMailboxMember.username, session, teamMailboxMember.role)
+        .`then`(subscribeForMember(mailboxPath, memberSession)))
       .thenMany(SMono.empty)
   }
 
@@ -213,21 +217,29 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
       .filter(path => TeamMailboxRepositoryImpl.belongsTo(path, teamMailbox))
   }
 
-  private def addRightForMember(path: MailboxPath, user: Username, session: MailboxSession, teamMailboxRole: TeamMemberRole): SMono[Unit] =
+  private def addRightForMember(teamMailbox: TeamMailbox, path: MailboxPath, user: Username, session: MailboxSession, teamMailboxRole: TeamMemberRole): SMono[Unit] =
     SMono(mailboxManager.applyRightsCommandReactive(path,
       MailboxACL.command
         .forUser(user)
-        .rights(rightsToAdd(teamMailboxRole))
+        .rights(rightsToAdd(teamMailbox, path, teamMailboxRole))
         .asReplacement(),
       session))
       .`then`()
 
-  private def rightsToAdd(teamMailboxRole: TeamMemberRole): MailboxACL.Rfc4314Rights =
+  // Members and managers may delete the folders of the team, but the ones every team mailbox has. Granted here rather than
+  // left to PropagateDeleteRightTeamMailboxListener: the root, which tells the membership it reads, is granted last.
+  private def rightsToAdd(teamMailbox: TeamMailbox, path: MailboxPath, teamMailboxRole: TeamMemberRole): MailboxACL.Rfc4314Rights = {
+    val deleteMailbox = if (teamMailbox.defaultMailboxPaths.contains(path)) {
+      MailboxACL.NO_RIGHTS
+    } else {
+      new MailboxACL.Rfc4314Rights(Right.DeleteMailbox)
+    }
     teamMailboxRole.value match {
-      case MemberRole => TEAM_MAILBOX_MEMBER_RIGHTS  // The `DeleteMailbox` right will be added in PropagateDeleteMailboxRightListener
-      case ManagerRole => TEAM_MAILBOX_MANAGER_RIGHTS
+      case MemberRole => TEAM_MAILBOX_MEMBER_RIGHTS.union(deleteMailbox)
+      case ManagerRole => TEAM_MAILBOX_MANAGER_RIGHTS.union(deleteMailbox)
       case ReaderRole => TEAM_MAILBOX_READER_RIGHTS
     }
+  }
 
   private def subscribeForMember(path: MailboxPath, memberSession: MailboxSession): SMono[Unit] =
     SMono(subscriptionManager.subscribeReactive(path, memberSession)).`then`()
@@ -245,20 +257,29 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
   private def unSubscribeForMember(path: MailboxPath, memberSession: MailboxSession): SMono[Unit] =
     SMono(subscriptionManager.unsubscribeReactive(path, memberSession)).`then`()
 
+  // Every folder is visited, member or not: rights left on sub folders by a removal that failed half way, once the root
+  // rights were gone, are revoked by the next one. The root folder is only touched for a member, so that the Post right of
+  // an extra sender stays.
+  // One folder at a time, the deepest first, the root last: until a removal completes the user is still a member, and
+  // removing it again finishes the job.
   override def removeMember(teamMailbox: TeamMailbox, user: Username): Publisher[Void] = {
     val session = createSession(teamMailbox)
     val memberSession = mailboxManager.createSystemSession(user)
     SMono.fromPublisher(exists(teamMailbox))
       .filter(mailboxExists => mailboxExists)
       .switchIfEmpty(SMono.error(TeamMailboxNotFoundException(teamMailbox)))
-      .flatMap(_ => SMono.fromPublisher(isUserInTeamMailbox(teamMailbox, user))
-        .filter(userInTeamMailbox => userInTeamMailbox)
-        .flatMapMany(_ => listMailboxPaths(teamMailbox))
-        .flatMap(mailboxPath => removeRightForMember(mailboxPath, user, session)
-          .`then`(unSubscribeForMember(mailboxPath, memberSession)))
-        .`then`())
-      .`then`(SMono.empty)
+      .flatMap(_ => SMono.fromPublisher(isUserInTeamMailbox(teamMailbox, user)))
+      .flatMapMany(userInTeamMailbox => listMailboxPaths(teamMailbox)
+        .filter(mailboxPath => userInTeamMailbox || !mailboxPath.equals(teamMailbox.mailboxPath))
+        .collectSeq()
+        .flatMapIterable(mailboxPaths => deepestFirst(mailboxPaths, session.getPathDelimiter)))
+      .concatMap(mailboxPath => removeRightForMember(mailboxPath, user, session)
+        .`then`(unSubscribeForMember(mailboxPath, memberSession)))
+      .thenMany(SMono.empty)
   }
+
+  private def deepestFirst(mailboxPaths: Seq[MailboxPath], delimiter: Char): Seq[MailboxPath] =
+    mailboxPaths.sortBy(mailboxPath => (-mailboxPath.getName.count(_ == delimiter), mailboxPath.getName))
 
   override def listTeamMailboxes(): SFlux[TeamMailbox] = {
     val session = mailboxManager.createSystemSession(Username.of("team-mailboxes"))
