@@ -29,8 +29,14 @@ link:https://github.com/linagora/tmail-backend/blob/master/tmail-backend/apps/di
 The extension talks to Twake Workplace on the RabbitMQ server of `twp.rabbitmq.uri`, vhost included, in
 xref:tmail-backend/configure/rabbitmq.adoc[rabbitmq.properties], and on the one of `rabbitmq.uri` without it. It shares
 that connection with the other TMail components talking to Twake Workplace. `rabbitmq.uri` and `rabbitmq.management.uri`
-of `space.properties`, read by previous versions, are ignored, with a warning at startup: move their values to
-`twp.rabbitmq.uri` and `twp.rabbitmq.management.uri`.
+of `space.properties`, read by previous versions, are ignored, with a warning at startup.
+
+When upgrading, check that `twp.rabbitmq.uri` and `twp.rabbitmq.management.uri` point to the RabbitMQ server, vhost
+and credentials that ldap-rest and the other Twake Workplace components use. If they are not set, set them to the
+values of the old `rabbitmq.uri` and `rabbitmq.management.uri` of `space.properties`. If they are set to another
+server than those old values, the extension now talks to the server of `twp.rabbitmq.uri`: make sure it is the one
+ldap-rest publishes the space events to. Changing `twp.rabbitmq.uri` moves the connection of every TMail component
+talking to Twake Workplace, not only of this extension.
 
 |===
 | Key | Default | Description
