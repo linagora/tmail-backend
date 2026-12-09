@@ -38,6 +38,7 @@ import org.assertj.core.api.SoftAssertions
 import org.junit.jupiter.api.{BeforeEach, Test}
 import org.reactivestreams.Publisher
 import reactor.core.scala.publisher.{SFlux, SMono}
+import reactor.core.scheduler.Schedulers
 
 import scala.jdk.CollectionConverters._
 
@@ -1052,6 +1053,38 @@ class TeamMailboxRepositoryTest extends TeamMailboxRepositoryContract {
         .collectSeq()
         .block().asJava)
       .isEmpty()
+  }
+
+  @Test
+  def concurrentChangesOfAMembershipShouldBeSettledByTheNextOne(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    mailboxManager.createMailbox(TEAM_MAILBOX_MARKETING.mailboxPath("sub1.sub2"), mailboxManager.createSystemSession(TEAM_MAILBOX_MARKETING.admin))
+    val ownerSession = mailboxManager.createSystemSession(TEAM_MAILBOX_MARKETING.owner)
+    val customFolders = Seq(TEAM_MAILBOX_MARKETING.mailboxPath("sub1"), TEAM_MAILBOX_MARKETING.mailboxPath("sub1.sub2"))
+    val allFolders = TEAM_MAILBOX_MARKETING.defaultMailboxPaths ++ customFolders
+    val rightsOf = (path: MailboxPath) => mailboxManager.listRights(path, ownerSession).getEntries.get(EntryKey.createUserEntryKey(ANDRE))
+    val changes: Seq[() => Publisher[Void]] = Seq(
+      () => testee.addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asMember(ANDRE)),
+      () => testee.removeMember(TEAM_MAILBOX_MARKETING, ANDRE),
+      () => testee.addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asReader(ANDRE)),
+      () => testee.addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asManager(ANDRE)))
+    def race(): Unit = SFlux.fromIterable(Seq.fill(5)(changes).flatten)
+      .flatMap(change => SMono.fromPublisher(change()).subscribeOn(Schedulers.boundedElastic()).onErrorResume(_ => SMono.empty), 16)
+      .`then`()
+      .block()
+
+    race()
+    SMono.fromPublisher(testee.removeMember(TEAM_MAILBOX_MARKETING, ANDRE)).block()
+    assertThat(allFolders.filter(path => rightsOf(path) != null).asJava).isEmpty()
+
+    race()
+    SMono.fromPublisher(testee.addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asMember(ANDRE))).block()
+    SoftAssertions.assertSoftly(softly => {
+      TEAM_MAILBOX_MARKETING.defaultMailboxPaths.foreach(path => softly.assertThat(rightsOf(path)).as(path.asString())
+        .isEqualTo(TeamMailboxRepositoryImpl.TEAM_MAILBOX_MEMBER_RIGHTS))
+      customFolders.foreach(path => softly.assertThat(rightsOf(path)).as(path.asString())
+        .isEqualTo(TeamMailboxRepositoryImpl.TEAM_MAILBOX_MEMBER_RIGHTS.union(new MailboxACL.Rfc4314Rights(MailboxACL.Right.DeleteMailbox))))
+    })
   }
 
   @Test
