@@ -63,7 +63,7 @@ public record TWPCommonRabbitMQConfiguration(Optional<List<AmqpUri>> amqpUri,
         return uris.getFirst()
             .toRabbitMqConfiguration(tmailRabbitMQConfiguration, managementUri)
             .hosts(uris.stream()
-                .map(uri -> Host.from(uri.getUri().getHost(), uri.getPort()))
+                .map(uri -> Host.from(uri.getHost(),uri.getPort()))
                 .collect(ImmutableList.toImmutableList()))
             .build();
     }

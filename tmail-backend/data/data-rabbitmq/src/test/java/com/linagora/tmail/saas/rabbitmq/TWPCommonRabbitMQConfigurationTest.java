@@ -124,6 +124,17 @@ public class TWPCommonRabbitMQConfigurationTest {
     }
 
     @Test
+    void rabbitMQConfigurationShouldSupportTWPRabbitMQUriWithoutHost() {
+        PropertiesConfiguration rabbitConfiguration = new PropertiesConfiguration();
+        rabbitConfiguration.addProperty("twp.rabbitmq.uri", "amqp:///twp");
+
+        RabbitMQConfiguration twpRabbitMQ = TWPCommonRabbitMQConfiguration.from(rabbitConfiguration)
+            .rabbitMQConfiguration(TMAIL_RABBITMQ);
+
+        assertThat(twpRabbitMQ.getVhost()).contains("twp");
+    }
+
+    @Test
     void rabbitMQConfigurationShouldBeTMailOneWhenNoTWPRabbitMQUri() {
         RabbitMQConfiguration twpRabbitMQ = TWPCommonRabbitMQConfiguration.from(new PropertiesConfiguration())
             .rabbitMQConfiguration(TMAIL_RABBITMQ);
