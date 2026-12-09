@@ -38,6 +38,12 @@ server than those old values, the extension now talks to the server of `twp.rabb
 ldap-rest publishes the space events to. Changing `twp.rabbitmq.uri` moves the connection of every TMail component
 talking to Twake Workplace, not only of this extension.
 
+When the server changes, TMail no longer reads the `tmail-space` and `tmail-space-dead-letter` queues of the old one:
+the events they still hold, and those published there during the switch, are never applied. Before the upgrade, wait
+for the old `tmail-space` queue to be empty, and look at what its dead letter queue holds. After it, request a sync of
+the organizations with the xref:tmail-backend/webadmin.adoc#_twake_space[Twake Space webadmin routes] to bring back
+what was missed, then delete the old queues.
+
 |===
 | Key | Default | Description
 
@@ -132,8 +138,9 @@ The RabbitMQ user needs:
 `tmail-space-dead-letter` exchange.
 - `configure` and `read` on the `space` and `admin-panel` exchanges, plus `write` on `space` for the sync requests.
 - `configure` and `write` on the `activity` exchange, and on `tmail` when the team mailbox events are enabled.
-- With `twp.rabbitmq.uri`, the `management` tag: the `RabbitMQDeadLetterQueues` health check reads the length of
-`tmail-space-dead-letter` with this user, through `twp.rabbitmq.management.uri`.
+- The `management` tag: the `RabbitMQDeadLetterQueues` health check reads the length of `tmail-space-dead-letter`
+with this user, through `twp.rabbitmq.management.uri` with `twp.rabbitmq.uri`, and through `rabbitmq.management.uri`
+without it.
 
 === Failures
 
