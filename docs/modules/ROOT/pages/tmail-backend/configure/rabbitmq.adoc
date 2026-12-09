@@ -70,7 +70,8 @@ multi-node deployments.
 
 The Twake Workplace settings module may require RabbitMQ configuration to function properly. The following properties should be added to `rabbitmq.properties`:
 
-- `twp.rabbitmq.uri`: Optional. The URI(s) to connect to the RabbitMQ server for TWP settings. Multiple URIs can be specified by separating them with commas.
+- `twp.rabbitmq.uri`: Optional. The URI(s) to connect to the RabbitMQ server shared with the other Twake Workplace components, vhost included. Multiple URIs can be specified by separating them with commas.
+  The TWP settings, user deletion and SaaS subscription consumers, the Twake Space extension and the `AccountActivityListener` share one connection to it. Without it, they use the TMail connection.
   Default to TMail RabbitMQ URI if not specified.
 - `twp.rabbitmq.management.uri`: Optional. The URI for the RabbitMQ management API.
   If not specified, defaults to the TMail RabbitMQ management URI moved to the host of `twp.rabbitmq.uri` (its user

@@ -26,10 +26,6 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
-import jakarta.annotation.PreDestroy;
-
-import org.apache.james.backends.rabbitmq.RabbitMQConfiguration;
-import org.apache.james.backends.rabbitmq.RabbitMQConnectionFactory;
 import org.apache.james.backends.rabbitmq.ReceiverProvider;
 import org.apache.james.backends.rabbitmq.SimpleConnectionPool;
 import org.apache.james.mailbox.model.MailboxId;
@@ -49,7 +45,6 @@ import reactor.rabbitmq.OutboundMessage;
 import reactor.rabbitmq.RabbitFlux;
 import reactor.rabbitmq.ReceiverOptions;
 import reactor.rabbitmq.Sender;
-import reactor.rabbitmq.SenderOptions;
 
 /**
  * The RabbitMQ side of the space extension: the activity events TwakeSpace reads, and the sync requests ldap-rest
@@ -118,22 +113,19 @@ public class SpacePublisher {
     private static final String CONTENT_TYPE = "application/json";
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
-    public static SpacePublisher create(SpaceConfiguration configuration, RabbitMQConfiguration tmailRabbitMQConfiguration, Clock clock) {
-        RabbitMQConfiguration rabbitMQConfiguration = configuration.rabbitMQConfiguration(tmailRabbitMQConfiguration);
-        SimpleConnectionPool connectionPool = new SimpleConnectionPool(new RabbitMQConnectionFactory(rabbitMQConfiguration),
-            SimpleConnectionPool.Configuration.DEFAULT);
-        return new SpacePublisher(connectionPool, configuration, clock);
-    }
-
     private final SimpleConnectionPool connectionPool;
     private final Sender sender;
     private final SpaceConfiguration configuration;
     private final Clock clock;
     private final ConcurrentHashMap<String, Mono<AMQP.Exchange.DeclareOk>> exchangeDeclarations = new ConcurrentHashMap<>();
 
-    private SpacePublisher(SimpleConnectionPool connectionPool, SpaceConfiguration configuration, Clock clock) {
+    /**
+     * Publishes through {@code sender} and consumes through {@code connectionPool}, that it does not own: in TMail the
+     * connection shared with the other components talking to Twake Workplace.
+     */
+    public SpacePublisher(SimpleConnectionPool connectionPool, Sender sender, SpaceConfiguration configuration, Clock clock) {
         this.connectionPool = connectionPool;
-        this.sender = RabbitFlux.createSender(new SenderOptions().connectionMono(connectionPool.getResilientConnection()));
+        this.sender = sender;
         this.configuration = configuration;
         this.clock = clock;
     }
@@ -223,11 +215,5 @@ public class SpacePublisher {
             .deliveryMode(PERSISTENT_TEXT_PLAIN.getDeliveryMode())
             .build();
         return new OutboundMessage(envelope.exchange(), envelope.routingKey(), properties, OBJECT_MAPPER.writeValueAsBytes(body));
-    }
-
-    @PreDestroy
-    public void close() {
-        sender.close();
-        connectionPool.close();
     }
 }

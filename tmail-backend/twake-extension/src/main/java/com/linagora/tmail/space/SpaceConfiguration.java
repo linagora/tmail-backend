@@ -18,7 +18,6 @@
 
 package com.linagora.tmail.space;
 
-import java.net.URI;
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
@@ -29,20 +28,18 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 import org.apache.commons.configuration2.Configuration;
-import org.apache.james.backends.rabbitmq.RabbitMQConfiguration;
 import org.apache.james.util.DurationParser;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableSet;
-import com.linagora.tmail.AmqpUri;
 
 /**
  * Read from {@code space.properties}, once {@link SpaceModuleChooserConfiguration} enabled the extension. Every
  * setting has a default.
  */
-public record SpaceConfiguration(Optional<AmqpUri> rabbitMQUri,
-                                 Optional<URI> rabbitMQManagementUri,
-                                 String queue,
+public record SpaceConfiguration(String queue,
                                  String deadLetterQueue,
                                  String spaceExchange,
                                  String dnsExchange,
@@ -51,6 +48,9 @@ public record SpaceConfiguration(Optional<AmqpUri> rabbitMQUri,
                                  String teamMailboxPrefix,
                                  Duration retention,
                                  Set<String> reservedNames) {
+    private static final Logger LOGGER = LoggerFactory.getLogger(SpaceConfiguration.class);
+    // Read by previous versions: the extension now uses the RabbitMQ server of twp.rabbitmq.uri, see TWPRabbitMQModule
+    private static final List<String> IGNORED_PARAMETERS = List.of("rabbitmq.uri", "rabbitmq.management.uri");
     private static final Pattern PREFIX_PATTERN = Pattern.compile("([a-z0-9_]+-)?");
     // As the Twake Mail side service: leaves room in the 64 characters of a team mailbox name
     private static final int PREFIX_MAX_LENGTH = 32;
@@ -67,14 +67,16 @@ public record SpaceConfiguration(Optional<AmqpUri> rabbitMQUri,
         "mailer-daemon", "noreply", "no-reply", "root",
         "team-mailbox", "team-mailbox-admin");
 
-    public static final SpaceConfiguration DEFAULT = new SpaceConfiguration(Optional.empty(), Optional.empty(),
+    public static final SpaceConfiguration DEFAULT = new SpaceConfiguration(
         "tmail-space", "tmail-space-dead-letter", "space", "admin-panel", "dns.validated", "activity", "",
         Duration.ofDays(30));
 
     public static SpaceConfiguration from(Configuration configuration) {
+        IGNORED_PARAMETERS.stream()
+            .filter(configuration::containsKey)
+            .forEach(parameter -> LOGGER.warn("'{}' of space.properties is ignored: the Twake Space extension uses the RabbitMQ server "
+                + "of 'twp.rabbitmq.uri' in rabbitmq.properties, or the one of 'rabbitmq.uri' without it", parameter));
         return new SpaceConfiguration(
-            optional(configuration, "rabbitmq.uri").map(AmqpUri::from),
-            optional(configuration, "rabbitmq.management.uri").map(URI::create),
             optional(configuration, "queue").orElse(DEFAULT.queue()),
             optional(configuration, "deadLetterQueue").orElse(DEFAULT.deadLetterQueue()),
             optional(configuration, "space.exchange").orElse(DEFAULT.spaceExchange()),
@@ -98,10 +100,9 @@ public record SpaceConfiguration(Optional<AmqpUri> rabbitMQUri,
     }
 
     /** With the {@link #DEFAULT_RESERVED_NAMES} only. */
-    public SpaceConfiguration(Optional<AmqpUri> rabbitMQUri, Optional<URI> rabbitMQManagementUri, String queue,
-                              String deadLetterQueue, String spaceExchange, String dnsExchange, String dnsRoutingKey,
+    public SpaceConfiguration(String queue, String deadLetterQueue, String spaceExchange, String dnsExchange, String dnsRoutingKey,
                               String activityExchange, String teamMailboxPrefix, Duration retention) {
-        this(rabbitMQUri, rabbitMQManagementUri, queue, deadLetterQueue, spaceExchange, dnsExchange, dnsRoutingKey,
+        this(queue, deadLetterQueue, spaceExchange, dnsExchange, dnsRoutingKey,
             activityExchange, teamMailboxPrefix, retention, DEFAULT_RESERVED_NAMES);
     }
 
@@ -112,18 +113,6 @@ public record SpaceConfiguration(Optional<AmqpUri> rabbitMQUri,
         Preconditions.checkArgument(teamMailboxPrefix.length() <= PREFIX_MAX_LENGTH,
             "'teamMailbox.prefix' must be at most %s characters", PREFIX_MAX_LENGTH);
         Preconditions.checkArgument(!retention.isNegative(), "'retention' must not be negative");
-        Preconditions.checkArgument(rabbitMQUri.map(amqpUri -> amqpUri.getUri().getHost() != null).orElse(true),
-            "'rabbitmq.uri' must specify a host");
-    }
-
-    /**
-     * The RabbitMQ server of the extension: the one of {@code rabbitmq.uri}, its vhost included, with the other
-     * settings of {@code rabbitmq.properties}. Without {@code rabbitmq.uri}, the server of {@code rabbitmq.properties}.
-     */
-    public RabbitMQConfiguration rabbitMQConfiguration(RabbitMQConfiguration tmailRabbitMQConfiguration) {
-        return rabbitMQUri
-            .map(amqpUri -> amqpUri.toRabbitMqConfiguration(tmailRabbitMQConfiguration, rabbitMQManagementUri).build())
-            .orElse(tmailRabbitMQConfiguration);
     }
 
     private static Optional<String> optional(Configuration configuration, String parameter) {

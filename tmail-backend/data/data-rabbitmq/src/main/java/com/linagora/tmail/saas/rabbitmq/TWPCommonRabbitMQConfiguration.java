@@ -24,6 +24,8 @@ import java.util.Optional;
 
 import org.apache.commons.configuration2.Configuration;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.james.backends.rabbitmq.RabbitMQConfiguration;
+import org.apache.james.util.Host;
 
 import com.github.fge.lambdas.Throwing;
 import com.google.common.base.Splitter;
@@ -45,6 +47,25 @@ public record TWPCommonRabbitMQConfiguration(Optional<List<AmqpUri>> amqpUri,
         boolean quorumQueuesBypass = rabbitMQConfiguration.getBoolean(TWP_QUEUES_QUORUM_BYPASS_PROPERTY, TWP_QUEUES_QUORUM_BYPASS_DISABLED);
 
         return new TWPCommonRabbitMQConfiguration(readTWPRabbitMqUris(rabbitMQConfiguration), managementUri, quorumQueuesBypass);
+    }
+
+    /**
+     * The RabbitMQ server shared with the other Twake Workplace components: the one of {@code twp.rabbitmq.uri}, its
+     * vhost included, with the other settings of {@code rabbitmq.properties}. Without {@code twp.rabbitmq.uri}, TMail's own.
+     */
+    public RabbitMQConfiguration rabbitMQConfiguration(RabbitMQConfiguration tmailRabbitMQConfiguration) {
+        return amqpUri
+            .map(uris -> withTwpAmqpUris(tmailRabbitMQConfiguration, uris))
+            .orElse(tmailRabbitMQConfiguration);
+    }
+
+    private RabbitMQConfiguration withTwpAmqpUris(RabbitMQConfiguration tmailRabbitMQConfiguration, List<AmqpUri> uris) {
+        return uris.getFirst()
+            .toRabbitMqConfiguration(tmailRabbitMQConfiguration, managementUri)
+            .hosts(uris.stream()
+                .map(uri -> Host.from(uri.getHost(),uri.getPort()))
+                .collect(ImmutableList.toImmutableList()))
+            .build();
     }
 
     private static Optional<List<AmqpUri>> readTWPRabbitMqUris(Configuration rabbitConfiguration) {

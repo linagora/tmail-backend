@@ -207,6 +207,7 @@ import com.linagora.tmail.modules.data.TMailPostgresDeletedMessageVaultModule;
 import com.linagora.tmail.modules.data.TMailPostgresUsersRepositoryModule;
 import com.linagora.tmail.rate.limiter.api.postgres.module.PostgresRateLimitingModule;
 import com.linagora.tmail.rspamd.RspamdModule;
+import com.linagora.tmail.saas.rabbitmq.TWPRabbitMQModule;
 import com.linagora.tmail.smtp.TMailSMTPModule;
 import com.linagora.tmail.space.SpaceModule;
 import com.linagora.tmail.space.SpaceModuleChooserConfiguration;
@@ -487,6 +488,7 @@ public class PostgresTmailServer {
                 new ActiveMQQueueModule(),
                 new PostgresMemoryContentDeletionEventBusModule());
             case RABBITMQ, RABBITMQ_AND_REDIS -> Modules.combine(new RabbitMQModule(),
+                new TWPRabbitMQModule(),
                 new RabbitMQMailQueueModule(),
                 new FakeMailQueueViewModule(),
                 new RabbitMailQueueRoutesModule(),

@@ -21,25 +21,20 @@ package com.linagora.tmail.space;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static net.javacrumbs.jsonunit.assertj.JsonAssertions.assertThatJson;
 import static org.apache.james.backends.rabbitmq.RabbitMQExtension.IsolationPolicy.WEAK;
-import static org.apache.james.backends.rabbitmq.RabbitMQFixture.DEFAULT_MANAGEMENT_CREDENTIAL;
 import static org.apache.james.events.EventBusTestFixture.RETRY_BACKOFF_CONFIGURATION;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.awaitility.Awaitility.await;
 
-import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
-import org.apache.commons.configuration2.BaseHierarchicalConfiguration;
-import org.apache.james.backends.rabbitmq.RabbitMQConfiguration;
 import org.apache.james.backends.rabbitmq.RabbitMQExtension;
 import org.apache.james.core.Domain;
 import org.apache.james.core.Username;
@@ -68,7 +63,6 @@ import com.linagora.tmail.team.TeamMailboxRepositoryImpl;
 import com.rabbitmq.client.BuiltinExchangeType;
 
 import reactor.core.Disposable;
-import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.rabbitmq.BindingSpecification;
 import reactor.rabbitmq.ExchangeSpecification;
@@ -142,7 +136,7 @@ class TeamMailboxEventsListenerTest {
         teamSession = mailboxManager.createSystemSession(marketing.owner());
 
         exchange = "tmail-" + UUID.randomUUID();
-        spacePublisher = SpacePublisher.create(SpaceConfiguration.DEFAULT, rabbitMQExtension.getRabbitMQ().getConfiguration(), CLOCK);
+        spacePublisher = new SpacePublisher(rabbitMQExtension.getConnectionPool(), rabbitMQExtension.getSender(), SpaceConfiguration.DEFAULT, CLOCK);
         testee = new TeamMailboxEventsListener(mailboxManager, messageIdManager, CLOCK, enabled(exchange), spacePublisher);
         resources.getEventBus().register(testee);
 
@@ -164,7 +158,6 @@ class TeamMailboxEventsListenerTest {
     @AfterEach
     void tearDown() {
         consumer.dispose();
-        spacePublisher.close();
     }
 
     @Test
@@ -214,32 +207,6 @@ class TeamMailboxEventsListenerTest {
               "date": null,
               "timestamp": "2026-10-06T12:00:00Z"
             }""".formatted(mailboxId(marketing.inboxPath()).serialize(), messageId.serialize()));
-    }
-
-    @Test
-    void rabbitMQUriShouldTakePrecedenceOverTMailRabbitMQConfiguration() throws Exception {
-        RabbitMQConfiguration unreachableTMailRabbitMQ = RabbitMQConfiguration.builder()
-            .amqpUri(new URI("amqp://localhost:1"))
-            .managementUri(rabbitMQExtension.getRabbitMQ().managementUri())
-            .managementCredentials(DEFAULT_MANAGEMENT_CREDENTIAL)
-            .build();
-        BaseHierarchicalConfiguration configuration = new BaseHierarchicalConfiguration();
-        configuration.addProperty("rabbitmq.uri", rabbitMQExtension.getRabbitMQ().amqpUri().toString());
-        SpacePublisher otherSpacePublisher = SpacePublisher.create(SpaceConfiguration.from(configuration), unreachableTMailRabbitMQ, CLOCK);
-        RabbitMQTeamMailboxEventPublisher publisher = new RabbitMQTeamMailboxEventPublisher(otherSpacePublisher.sender(), enabled(exchange));
-        MessageId messageId = append(marketing.mailboxPath(DefaultMailboxes.DRAFTS), MESSAGE, IS_NOT_DELIVERY);
-
-        try {
-            publisher.publish(Flux.just(new TeamMailboxEvent(marketing, TeamMailboxEvent.Direction.SENT, marketing.sentPath(),
-                mailboxId(marketing.sentPath()), messageId, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
-                Optional.empty(), Optional.empty(), NOW))).block();
-        } finally {
-            otherSpacePublisher.close();
-        }
-
-        await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertThat(published)
-            .extracting(Published::messageId)
-            .containsExactly(messageId.serialize() + ":sent"));
     }
 
     @Test
