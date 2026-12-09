@@ -23,6 +23,7 @@ import static com.linagora.tmail.saas.rabbitmq.TWPConstants.TWP_INJECTION_KEY;
 import java.io.FileNotFoundException;
 
 import jakarta.inject.Named;
+import jakarta.inject.Provider;
 import jakarta.inject.Singleton;
 
 import org.apache.commons.configuration2.ex.ConfigurationException;
@@ -44,6 +45,9 @@ import reactor.rabbitmq.Sender;
  * The connection to the RabbitMQ server shared with the other Twake Workplace components, {@code twp.rabbitmq.uri} of
  * {@code rabbitmq.properties}, or TMail's own one without it. Every TMail component talking to Twake Workplace over
  * RabbitMQ injects its {@code @Named(TWP_INJECTION_KEY)} bindings, so that they all share one connection.
+ *
+ * <p>Installing it opens nothing: its singletons are only built when injected. Without {@code twp.rabbitmq.uri}, its
+ * pools are TMail's own ones, so that Twake Workplace costs no connection of its own.</p>
  */
 public class TWPRabbitMQModule extends AbstractModule {
     @Provides
@@ -63,15 +67,25 @@ public class TWPRabbitMQModule extends AbstractModule {
     @Provides
     @Named(TWP_INJECTION_KEY)
     @Singleton
-    SimpleConnectionPool provideTwpConnectionPool(@Named(TWP_INJECTION_KEY) RabbitMQConfiguration rabbitMQConfiguration) {
-        return new SimpleConnectionPool(new RabbitMQConnectionFactory(rabbitMQConfiguration), SimpleConnectionPool.Configuration.DEFAULT);
+    SimpleConnectionPool provideTwpConnectionPool(TWPCommonRabbitMQConfiguration twpCommonRabbitMQConfiguration,
+                                                  @Named(TWP_INJECTION_KEY) Provider<RabbitMQConfiguration> rabbitMQConfiguration,
+                                                  Provider<SimpleConnectionPool> tmailConnectionPool) {
+        if (twpCommonRabbitMQConfiguration.amqpUri().isEmpty()) {
+            return tmailConnectionPool.get();
+        }
+        return new SimpleConnectionPool(new RabbitMQConnectionFactory(rabbitMQConfiguration.get()), SimpleConnectionPool.Configuration.DEFAULT);
     }
 
     @Provides
     @Named(TWP_INJECTION_KEY)
     @Singleton
-    ReactorRabbitMQChannelPool provideTwpChannelPool(@Named(TWP_INJECTION_KEY) SimpleConnectionPool connectionPool,
+    ReactorRabbitMQChannelPool provideTwpChannelPool(TWPCommonRabbitMQConfiguration twpCommonRabbitMQConfiguration,
+                                                     Provider<ReactorRabbitMQChannelPool> tmailChannelPool,
+                                                     @Named(TWP_INJECTION_KEY) SimpleConnectionPool connectionPool,
                                                      MetricFactory metricFactory, GaugeRegistry gaugeRegistry) {
+        if (twpCommonRabbitMQConfiguration.amqpUri().isEmpty()) {
+            return tmailChannelPool.get();
+        }
         ReactorRabbitMQChannelPool channelPool = new ReactorRabbitMQChannelPool(connectionPool.getResilientConnection(),
             ReactorRabbitMQChannelPool.Configuration.DEFAULT, metricFactory, gaugeRegistry);
         channelPool.start();
