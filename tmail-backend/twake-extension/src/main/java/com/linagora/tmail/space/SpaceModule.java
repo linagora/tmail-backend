@@ -18,6 +18,8 @@
 
 package com.linagora.tmail.space;
 
+import static com.linagora.tmail.saas.rabbitmq.TWPConstants.TWP_INJECTION_KEY;
+
 import java.io.FileNotFoundException;
 import java.time.Clock;
 import java.util.Optional;
@@ -30,6 +32,7 @@ import org.apache.commons.configuration2.ex.ConfigurationException;
 import org.apache.james.backends.rabbitmq.MonitoredDeadLetterQueue;
 import org.apache.james.backends.rabbitmq.MonitoredRabbitMQConsumers;
 import org.apache.james.backends.rabbitmq.RabbitMQConfiguration;
+import org.apache.james.backends.rabbitmq.SimpleConnectionPool;
 import org.apache.james.events.EventListener;
 import org.apache.james.mailbox.ReadOnlyAnnotationPredicate;
 import org.apache.james.server.task.json.dto.AdditionalInformationDTO;
@@ -56,6 +59,7 @@ import com.linagora.tmail.webadmin.mailinglist.MailingListRepository;
 import com.linagora.tmail.webadmin.mailinglist.MailingListsNotConfiguredException;
 
 import reactor.core.publisher.Mono;
+import reactor.rabbitmq.Sender;
 
 /**
  * Gives each TwakeSpace space a team mailbox. The distributed and postgres servers install it when
@@ -116,8 +120,9 @@ public class SpaceModule extends AbstractModule {
 
     @Provides
     @Singleton
-    SpacePublisher providePublisher(SpaceConfiguration configuration, RabbitMQConfiguration rabbitMQConfiguration, Clock clock) {
-        return SpacePublisher.create(configuration, rabbitMQConfiguration, clock);
+    SpacePublisher providePublisher(@Named(TWP_INJECTION_KEY) SimpleConnectionPool connectionPool, @Named(TWP_INJECTION_KEY) Sender sender,
+                                    SpaceConfiguration configuration, Clock clock) {
+        return new SpacePublisher(connectionPool, sender, configuration, clock);
     }
 
     @Provides
@@ -137,7 +142,7 @@ public class SpaceModule extends AbstractModule {
     @Provides
     @Singleton
     @Named(SPACE_CONSUMER)
-    ManagedRabbitMQConsumer provideConsumer(SpacePublisher publisher, RabbitMQConfiguration rabbitMQConfiguration,
+    ManagedRabbitMQConsumer provideConsumer(SpacePublisher publisher, @Named(TWP_INJECTION_KEY) RabbitMQConfiguration rabbitMQConfiguration,
                                             SpaceConfiguration configuration, SpaceReconciler reconciler) {
         return SpaceEventsConsumer.create(publisher, rabbitMQConfiguration, configuration,
             new SpaceEventsConsumer(reconciler, publisher, configuration));
@@ -151,10 +156,10 @@ public class SpaceModule extends AbstractModule {
             connection -> Mono.fromRunnable(consumer::restart));
     }
 
-    // Read where the consumer declared it: on the server and vhost of rabbitmq.uri, which may not be TMail's
+    // Read where the consumer declared it: on the Twake Workplace server and vhost, which may not be TMail's
     @ProvidesIntoSet
-    MonitoredDeadLetterQueue spaceDeadLetterQueue(RabbitMQConfiguration rabbitMQConfiguration, SpaceConfiguration configuration) {
-        return new MonitoredDeadLetterQueue(configuration.rabbitMQConfiguration(rabbitMQConfiguration), configuration.deadLetterQueue());
+    MonitoredDeadLetterQueue spaceDeadLetterQueue(@Named(TWP_INJECTION_KEY) RabbitMQConfiguration rabbitMQConfiguration, SpaceConfiguration configuration) {
+        return new MonitoredDeadLetterQueue(rabbitMQConfiguration, configuration.deadLetterQueue());
     }
 
     @ProvidesIntoSet

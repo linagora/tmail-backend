@@ -26,23 +26,18 @@ link:https://github.com/linagora/tmail-backend/blob/master/tmail-backend/apps/di
 
 == space.properties
 
+The extension talks to Twake Workplace on the RabbitMQ server of `twp.rabbitmq.uri`, vhost included, in
+xref:tmail-backend/configure/rabbitmq.adoc[rabbitmq.properties], and on the one of `rabbitmq.uri` without it. It shares
+that connection with the other TMail components talking to Twake Workplace. `rabbitmq.uri` and `rabbitmq.management.uri`
+of `space.properties`, read by previous versions, are ignored, with a warning at startup: move their values to
+`twp.rabbitmq.uri` and `twp.rabbitmq.management.uri`.
+
 |===
 | Key | Default | Description
 
 | `enabled`
 | `false`
 | Loads the extension.
-
-| `rabbitmq.uri`
-| the server of `rabbitmq.properties`
-| AMQP URI of the RabbitMQ server holding the exchanges below, vhost included, like
-`amqp://user:password@rabbitmq:5672/twake`. SSL settings come from `rabbitmq.properties`. One
-connection serves every component of the extension.
-
-| `rabbitmq.management.uri`
-| the management URI of `rabbitmq.properties`, on the host of `rabbitmq.uri`
-| Management API of the server of `rabbitmq.uri`, like `http://rabbitmq:15672`. Only read with `rabbitmq.uri`: the
-health check calls it with the credentials of `rabbitmq.uri`.
 
 | `space.exchange`
 | `space`
@@ -131,8 +126,8 @@ The RabbitMQ user needs:
 `tmail-space-dead-letter` exchange.
 - `configure` and `read` on the `space` and `admin-panel` exchanges, plus `write` on `space` for the sync requests.
 - `configure` and `write` on the `activity` exchange, and on `tmail` when the team mailbox events are enabled.
-- With `rabbitmq.uri`, the `management` tag: the `RabbitMQDeadLetterQueues` health check reads the length of
-`tmail-space-dead-letter` with this user, through `rabbitmq.management.uri`.
+- With `twp.rabbitmq.uri`, the `management` tag: the `RabbitMQDeadLetterQueues` health check reads the length of
+`tmail-space-dead-letter` with this user, through `twp.rabbitmq.management.uri`.
 
 === Failures
 
@@ -338,4 +333,4 @@ was produced.
 
 Up to TMail 1.0.22, this listener was declared in `listeners.xml` as
 `com.linagora.tmail.team.events.TeamMailboxEventsListener`, with `amqpUri`, `exchange`, `receivedRoutingKey` and
-`sentRoutingKey`. Remove that declaration and use `rabbitmq.uri` and the `teamMailboxEvents.*` keys instead.
+`sentRoutingKey`. Remove that declaration and use `twp.rabbitmq.uri` and the `teamMailboxEvents.*` keys instead.

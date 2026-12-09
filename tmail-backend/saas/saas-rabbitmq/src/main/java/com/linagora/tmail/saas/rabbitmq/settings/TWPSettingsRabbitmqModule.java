@@ -29,11 +29,8 @@ import org.apache.commons.configuration2.ex.ConfigurationException;
 import org.apache.james.backends.rabbitmq.MonitoredDeadLetterQueue;
 import org.apache.james.backends.rabbitmq.MonitoredRabbitMQConsumers;
 import org.apache.james.backends.rabbitmq.RabbitMQConfiguration;
-import org.apache.james.backends.rabbitmq.RabbitMQConnectionFactory;
 import org.apache.james.backends.rabbitmq.ReactorRabbitMQChannelPool;
 import org.apache.james.backends.rabbitmq.SimpleConnectionPool;
-import org.apache.james.metrics.api.GaugeRegistry;
-import org.apache.james.metrics.api.MetricFactory;
 import org.apache.james.user.api.UsersRepository;
 import org.apache.james.utils.InitializationOperation;
 import org.apache.james.utils.InitilizationOperationBuilder;
@@ -92,45 +89,7 @@ public class TWPSettingsRabbitmqModule extends AbstractModule {
 
     @Provides
     @Singleton
-    TWPCommonRabbitMQConfiguration provideTwpCommonRabbitMQConfiguration(PropertiesProvider propertiesProvider) throws ConfigurationException, FileNotFoundException {
-        return TWPCommonRabbitMQConfiguration.from(propertiesProvider.getConfiguration("rabbitmq"));
-    }
-
-    @Provides
-    @Singleton
     TWPSettingsRabbitMQConfiguration provideTwpSettingsConfiguration(PropertiesProvider propertiesProvider) throws ConfigurationException, FileNotFoundException {
         return TWPSettingsRabbitMQConfiguration.from(propertiesProvider.getConfiguration("rabbitmq"));
-    }
-
-    @Provides
-    @Named(TWP_INJECTION_KEY)
-    @Singleton
-    public SimpleConnectionPool provideSimpleConnectionPool(@Named(TWP_INJECTION_KEY) RabbitMQConfiguration rabbitMQConfiguration) {
-        RabbitMQConnectionFactory rabbitMQConnectionFactory = new RabbitMQConnectionFactory(rabbitMQConfiguration);
-        return new SimpleConnectionPool(rabbitMQConnectionFactory, SimpleConnectionPool.Configuration.DEFAULT);
-    }
-
-    @Provides
-    @Named(TWP_INJECTION_KEY)
-    @Singleton
-    public ReactorRabbitMQChannelPool provideReactorRabbitMQChannelPool(@Named(TWP_INJECTION_KEY) SimpleConnectionPool simpleConnectionPool,
-                                                                        MetricFactory metricFactory,
-                                                                        GaugeRegistry gaugeRegistry) {
-
-        ReactorRabbitMQChannelPool channelPool = new ReactorRabbitMQChannelPool(
-            simpleConnectionPool.getResilientConnection(),
-            ReactorRabbitMQChannelPool.Configuration.DEFAULT,
-            metricFactory,
-            gaugeRegistry);
-        channelPool.start();
-        return channelPool;
-    }
-
-    @Provides
-    @Named(TWP_INJECTION_KEY)
-    @Singleton
-    public RabbitMQConfiguration provideTwpSettingsRabbitMQConfiguration(RabbitMQConfiguration commonRabbitMQConfiguration,
-                                                                         TWPCommonRabbitMQConfiguration twpCommonRabbitMQConfiguration) {
-        return twpCommonRabbitMQConfiguration.rabbitMQConfiguration(commonRabbitMQConfiguration);
     }
 }

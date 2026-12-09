@@ -19,6 +19,7 @@
 
 package com.linagora.tmail.activity;
 
+import static com.linagora.tmail.saas.rabbitmq.TWPConstants.TWP_INJECTION_KEY;
 import static com.rabbitmq.client.MessageProperties.PERSISTENT_TEXT_PLAIN;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
@@ -30,6 +31,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import jakarta.inject.Inject;
+import jakarta.inject.Named;
 
 import org.apache.commons.configuration2.HierarchicalConfiguration;
 import org.apache.commons.configuration2.tree.ImmutableNode;
@@ -74,7 +76,8 @@ import reactor.rabbitmq.Sender;
  * }</pre>
  *
  * It publishes on the RabbitMQ server shared with the other Twake Workplace components, {@code twp.rabbitmq.uri} of
- * {@code rabbitmq.properties}, or on the one of {@code rabbitmq.uri} without it: see {@link AccountActivitySender}.
+ * {@code rabbitmq.properties}, or on the one of {@code rabbitmq.uri} without it, through the connection shared by the
+ * TMail components talking to Twake Workplace.
  *
  * Each message delivered into a personal mailbox, except into the Spam and Trash ones (noise), is reported as a {@code com.twake.mail.email.received.v1} CloudEvent, routed
  * by its type, in the format of the calendar and contacts activity: {@code twakeactor} is the user whose
@@ -154,8 +157,8 @@ public class AccountActivityListener implements EventListener.ReactiveGroupEvent
     private final Duration publicationTimeout;
 
     @Inject
-    public AccountActivityListener(AccountActivitySender sender, Clock clock, HierarchicalConfiguration<ImmutableNode> configuration) {
-        this(sender.sender(), clock, Configuration.from(configuration));
+    public AccountActivityListener(@Named(TWP_INJECTION_KEY) Sender sender, Clock clock, HierarchicalConfiguration<ImmutableNode> configuration) {
+        this(sender, clock, Configuration.from(configuration));
     }
 
     public AccountActivityListener(Sender sender, Clock clock, Configuration configuration) {

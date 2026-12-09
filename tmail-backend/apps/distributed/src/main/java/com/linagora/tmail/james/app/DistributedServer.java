@@ -225,6 +225,7 @@ import com.linagora.tmail.modules.data.TMailCassandraDeletedMessageVaultModule;
 import com.linagora.tmail.modules.data.TMailCassandraDomainListModule;
 import com.linagora.tmail.rate.limiter.api.cassandra.module.CassandraRateLimitingModule;
 import com.linagora.tmail.rspamd.RspamdModule;
+import com.linagora.tmail.saas.rabbitmq.TWPRabbitMQModule;
 import com.linagora.tmail.smtp.TMailSMTPModule;
 import com.linagora.tmail.space.SpaceModule;
 import com.linagora.tmail.space.SpaceModuleChooserConfiguration;
@@ -421,6 +422,7 @@ public class DistributedServer {
             new EventBusDisconnectorModule(),
             new RabbitMQEmailAddressContactModule(),
             new RabbitMQModule(),
+            new TWPRabbitMQModule(),
             new RabbitMQMailQueueModule(),
             new RabbitMailQueueRoutesModule(),
             new ScheduledReconnectionHandler.Module(),

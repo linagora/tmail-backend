@@ -135,6 +135,30 @@ public class TWPCommonRabbitMQConfigurationTest {
     }
 
     @Test
+    void rabbitMQConfigurationManagementUriShouldBeOnTheHostOfTWPRabbitMQUri() {
+        PropertiesConfiguration rabbitConfiguration = new PropertiesConfiguration();
+        rabbitConfiguration.addProperty("twp.rabbitmq.uri", "amqp://twp:secret@twp-rabbitmq:5672/twp");
+
+        RabbitMQConfiguration twpRabbitMQ = TWPCommonRabbitMQConfiguration.from(rabbitConfiguration)
+            .rabbitMQConfiguration(TMAIL_RABBITMQ);
+
+        assertThat(twpRabbitMQ.getManagementUri()).isEqualTo(URI.create("https://twp-rabbitmq:15672/api"));
+        assertThat(twpRabbitMQ.getManagementCredentials().getUser()).isEqualTo("twp");
+    }
+
+    @Test
+    void rabbitMQConfigurationManagementUriShouldBeTheConfiguredOne() {
+        PropertiesConfiguration rabbitConfiguration = new PropertiesConfiguration();
+        rabbitConfiguration.addProperty("twp.rabbitmq.uri", "amqp://twp:secret@twp-rabbitmq:5672/twp");
+        rabbitConfiguration.addProperty("twp.rabbitmq.management.uri", "http://twp-management:8080");
+
+        RabbitMQConfiguration twpRabbitMQ = TWPCommonRabbitMQConfiguration.from(rabbitConfiguration)
+            .rabbitMQConfiguration(TMAIL_RABBITMQ);
+
+        assertThat(twpRabbitMQ.getManagementUri()).isEqualTo(URI.create("http://twp-management:8080"));
+    }
+
+    @Test
     void rabbitMQConfigurationShouldBeTMailOneWhenNoTWPRabbitMQUri() {
         RabbitMQConfiguration twpRabbitMQ = TWPCommonRabbitMQConfiguration.from(new PropertiesConfiguration())
             .rabbitMQConfiguration(TMAIL_RABBITMQ);
