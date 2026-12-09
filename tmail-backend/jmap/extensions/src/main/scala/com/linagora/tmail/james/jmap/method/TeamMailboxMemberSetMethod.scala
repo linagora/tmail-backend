@@ -68,13 +68,15 @@ class TeamMailboxMemberSetMethod @Inject()(val teamMailboxRepository: TeamMailbo
   override def doProcess(capabilities: Set[CapabilityIdentifier],
                          invocation: InvocationWithContext,
                          mailboxSession: MailboxSession,
-                         request: TeamMailboxMemberSetRequest): Publisher[InvocationWithContext] =
+                         request: TeamMailboxMemberSetRequest): Publisher[InvocationWithContext] = {
+    DelegatedAccountPrecondition.acceptOnlyOwnerRequest(mailboxSession, request.accountId)
     performUpdates(mailboxSession.getUser, request)
       .map(response => Invocation(
         methodName = methodName,
         arguments = Arguments(Serializer.serializeSetResponse(response).as[JsObject]),
         methodCallId = invocation.invocation.methodCallId))
       .map(InvocationWithContext(_, invocation.processingContext))
+  }
 
   private def performUpdates(username: Username, request: TeamMailboxMemberSetRequest): SMono[TeamMailboxMemberSetResponse] =
     SFlux.fromIterable(request.validatedUpdateRequest())
