@@ -73,6 +73,9 @@ import reactor.rabbitmq.Sender;
  * </listener>
  * }</pre>
  *
+ * It publishes on the RabbitMQ server shared with the other Twake Workplace components, {@code twp.rabbitmq.uri} of
+ * {@code rabbitmq.properties}, or on the one of {@code rabbitmq.uri} without it: see {@link AccountActivitySender}.
+ *
  * Each message delivered into a personal mailbox, except into the Spam and Trash ones (noise), is reported as a {@code com.twake.mail.email.received.v1} CloudEvent, routed
  * by its type, in the format of the calendar and contacts activity: {@code twakeactor} is the user whose
  * session added the message, {@code twakeresourceowner} the owner of the mailbox.
@@ -151,8 +154,8 @@ public class AccountActivityListener implements EventListener.ReactiveGroupEvent
     private final Duration publicationTimeout;
 
     @Inject
-    public AccountActivityListener(Sender sender, Clock clock, HierarchicalConfiguration<ImmutableNode> configuration) {
-        this(sender, clock, Configuration.from(configuration));
+    public AccountActivityListener(AccountActivitySender sender, Clock clock, HierarchicalConfiguration<ImmutableNode> configuration) {
+        this(sender.sender(), clock, Configuration.from(configuration));
     }
 
     public AccountActivityListener(Sender sender, Clock clock, Configuration configuration) {

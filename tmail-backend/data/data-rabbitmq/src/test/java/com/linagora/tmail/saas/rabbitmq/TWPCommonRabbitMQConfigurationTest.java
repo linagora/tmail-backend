@@ -26,11 +26,19 @@ import java.net.URI;
 import java.util.Optional;
 
 import org.apache.commons.configuration2.PropertiesConfiguration;
+import org.apache.james.backends.rabbitmq.RabbitMQConfiguration;
 import org.junit.jupiter.api.Test;
 
 import com.linagora.tmail.AmqpUri;
+import com.linagora.tmail.AmqpUserInfo;
 
 public class TWPCommonRabbitMQConfigurationTest {
+    private static final RabbitMQConfiguration TMAIL_RABBITMQ = RabbitMQConfiguration.builder()
+        .amqpUri(URI.create("amqp://tmail:tmailpass@tmail-rabbitmq:5672/tmail"))
+        .managementUri(URI.create("https://admin:admin@tmail-rabbitmq:15672/api"))
+        .managementCredentials(new AmqpUserInfo("admin", "admin").asManagementCredentials())
+        .build();
+
     @Test
     void shouldFallbackToDefaultConfig() {
         PropertiesConfiguration rabbitConfiguration = new PropertiesConfiguration();
@@ -101,6 +109,26 @@ public class TWPCommonRabbitMQConfigurationTest {
         TWPCommonRabbitMQConfiguration twpCommonRabbitMQConfiguration = TWPCommonRabbitMQConfiguration.from(rabbitConfiguration);
 
         assertThat(twpCommonRabbitMQConfiguration.quorumQueuesBypass()).isTrue();
+    }
+
+    @Test
+    void rabbitMQConfigurationShouldUseTheServerAndVhostOfTWPRabbitMQUri() {
+        PropertiesConfiguration rabbitConfiguration = new PropertiesConfiguration();
+        rabbitConfiguration.addProperty("twp.rabbitmq.uri", "amqp://twp:secret@twp-rabbitmq:5672/twp");
+
+        RabbitMQConfiguration twpRabbitMQ = TWPCommonRabbitMQConfiguration.from(rabbitConfiguration)
+            .rabbitMQConfiguration(TMAIL_RABBITMQ);
+
+        assertThat(twpRabbitMQ.getUri()).isEqualTo(URI.create("amqp://twp:secret@twp-rabbitmq:5672/twp"));
+        assertThat(twpRabbitMQ.getVhost()).contains("twp");
+    }
+
+    @Test
+    void rabbitMQConfigurationShouldBeTMailOneWhenNoTWPRabbitMQUri() {
+        RabbitMQConfiguration twpRabbitMQ = TWPCommonRabbitMQConfiguration.from(new PropertiesConfiguration())
+            .rabbitMQConfiguration(TMAIL_RABBITMQ);
+
+        assertThat(twpRabbitMQ).isEqualTo(TMAIL_RABBITMQ);
     }
 
 }

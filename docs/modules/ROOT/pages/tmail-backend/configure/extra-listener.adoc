@@ -267,7 +267,10 @@ xref:tmail-backend/configure/twake-space.adoc#_team_mailbox_events[Twake Space].
 This listener publishes the mail activity of an account on a RabbitMQ topic exchange, for the Twake Workplace
 components tracking user activity. It is triggered by mail deliveries, not by the INBOX creation.
 
-It requires TMail to run with RabbitMQ: it publishes on the RabbitMQ server of `rabbitmq.properties`.
+It requires TMail to run with RabbitMQ. It publishes on the RabbitMQ server shared with the other Twake Workplace
+components: the one of `twp.rabbitmq.uri` in `rabbitmq.properties`, its vhost included, when it is set, and the one of
+`rabbitmq.uri` otherwise. When TMail has its own vhost, set `twp.rabbitmq.uri` so that the events reach the Twake
+Workplace consumers: an `activity` exchange left in the TMail vhost by previous versions can be deleted.
 
 Each message delivered into a personal mailbox is published as a `com.twake.mail.email.received.v1`
 https://cloudevents.io[CloudEvent], with its type as routing key, as Twake ADR-067 defines it. Team mailboxes are not reported, nor deliveries into the

@@ -21,10 +21,6 @@ package com.linagora.tmail.saas.rabbitmq.settings;
 import static com.linagora.tmail.saas.rabbitmq.TWPConstants.TWP_INJECTION_KEY;
 
 import java.io.FileNotFoundException;
-import java.net.URI;
-import java.util.List;
-import java.util.Optional;
-import java.util.function.Function;
 
 import jakarta.inject.Named;
 import jakarta.inject.Singleton;
@@ -39,7 +35,6 @@ import org.apache.james.backends.rabbitmq.SimpleConnectionPool;
 import org.apache.james.metrics.api.GaugeRegistry;
 import org.apache.james.metrics.api.MetricFactory;
 import org.apache.james.user.api.UsersRepository;
-import org.apache.james.util.Host;
 import org.apache.james.utils.InitializationOperation;
 import org.apache.james.utils.InitilizationOperationBuilder;
 import org.apache.james.utils.PropertiesProvider;
@@ -48,7 +43,6 @@ import com.google.common.collect.ImmutableList;
 import com.google.inject.AbstractModule;
 import com.google.inject.Provides;
 import com.google.inject.multibindings.ProvidesIntoSet;
-import com.linagora.tmail.AmqpUri;
 import com.linagora.tmail.james.jmap.settings.JmapSettingsRepository;
 import com.linagora.tmail.saas.rabbitmq.TWPCommonRabbitMQConfiguration;
 
@@ -137,17 +131,6 @@ public class TWPSettingsRabbitmqModule extends AbstractModule {
     @Singleton
     public RabbitMQConfiguration provideTwpSettingsRabbitMQConfiguration(RabbitMQConfiguration commonRabbitMQConfiguration,
                                                                          TWPCommonRabbitMQConfiguration twpCommonRabbitMQConfiguration) {
-        Optional<List<AmqpUri>> maybeTwpAmqpUris = twpCommonRabbitMQConfiguration.amqpUri();
-
-        return maybeTwpAmqpUris.map(withTwpAmqpUris(commonRabbitMQConfiguration, twpCommonRabbitMQConfiguration.managementUri()))
-            .orElse(commonRabbitMQConfiguration);
-    }
-
-    private Function<List<AmqpUri>, RabbitMQConfiguration> withTwpAmqpUris(RabbitMQConfiguration commonRabbitMQConfiguration,
-                                                                           Optional<URI> managementUri) {
-        return uris -> uris.getFirst()
-            .toRabbitMqConfiguration(commonRabbitMQConfiguration, managementUri)
-            .hosts(uris.stream().map(uri -> Host.from(uri.getUri().getHost(), uri.getPort())).collect(ImmutableList.toImmutableList()))
-            .build();
+        return twpCommonRabbitMQConfiguration.rabbitMQConfiguration(commonRabbitMQConfiguration);
     }
 }

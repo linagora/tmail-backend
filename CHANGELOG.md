@@ -141,6 +141,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 
 #### Fixes
 
+- [FIX] ISSUE-3265 `AccountActivityListener` publishes on the RabbitMQ server of `twp.rabbitmq.uri` (`rabbitmq.properties`), shared with the other Twake Workplace components, and on the one of `rabbitmq.uri` only without it. When TMail had its own vhost, its `com.twake.mail.email.received.v1` events went to an `activity` exchange of that vhost that no Twake Workplace consumer reads: that exchange can be deleted.
 - [FIX] Team mailboxes: a custom folder can no longer be moved into a member's personal folders, which made that member its owner and let them revoke the other members.
 - [FIX] ISSUE-3018 Postgres app: Lucene search is refused at startup when a `rabbitmq.properties` is present (RabbitMQ or Redis event bus). The Lucene index is local to each node, so it is restricted to single-node deployments using the in-memory event bus. See the RabbitMQ configuration documentation.
 - [FIX] Calendar: an event held only by a subscribed calendar the user does not attend (such as the copy a colleague received from Webex) no longer makes accepting fail with "The attendee is not found in the event"; the event is imported.
