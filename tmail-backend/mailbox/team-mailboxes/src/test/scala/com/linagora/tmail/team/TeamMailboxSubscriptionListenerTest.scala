@@ -191,27 +191,69 @@ class TeamMailboxSubscriptionListenerTest {
   }
 
   @Test
-  def removingRightsShouldNotTriggerSubscription(): Unit = {
+  def removingRightsShouldUnsubscribe(): Unit = {
     SMono.fromPublisher(teamMailboxRepository.createTeamMailbox(MARKETING)).block()
     val ownerSession = mailboxManager.createSystemSession(MARKETING.owner)
     mailboxManager.createMailbox(MARKETING.mailboxPath("custom"), ownerSession)
-
-    // Grant then remove
     mailboxManager.applyRightsCommand(MARKETING.mailboxPath("custom"),
       MailboxACL.command().forUser(EXTRA_USER).rights(MailboxACL.FULL_RIGHTS).asReplacement(),
       ownerSession)
-    // Now remove – this fires ACLUpdated but the new ACL no longer contains EXTRA_USER
+
     mailboxManager.applyRightsCommand(MARKETING.mailboxPath("custom"),
       MailboxACL.command().forUser(EXTRA_USER).rights(MailboxACL.FULL_RIGHTS).asRemoval(),
       ownerSession)
 
-    // EXTRA_USER was subscribed on the grant step; verify they were subscribed (not the focus)
-    // The removal itself should not create a new subscription
     val extraSession = mailboxManager.createSystemSession(EXTRA_USER)
-    // Subscription was created on grant – the listener only subscribes on addition, not removal
-    // so we just verify the handler doesn't blow up and the grant subscription still stands
     assertThat(SFlux(subscriptionManager.subscriptionsReactive(extraSession)).collectSeq().block().asJava)
-      .contains(MARKETING.mailboxPath("custom"))
+      .doesNotContain(MARKETING.mailboxPath("custom"))
+  }
+
+  @Test
+  def removingTheLookupRightShouldUnsubscribe(): Unit = {
+    SMono.fromPublisher(teamMailboxRepository.createTeamMailbox(MARKETING)).block()
+    val ownerSession = mailboxManager.createSystemSession(MARKETING.owner)
+    mailboxManager.createMailbox(MARKETING.mailboxPath("custom"), ownerSession)
+    mailboxManager.applyRightsCommand(MARKETING.mailboxPath("custom"),
+      MailboxACL.command().forUser(EXTRA_USER).rights(Right.Lookup, Right.Read, Right.Post).asReplacement(),
+      ownerSession)
+
+    mailboxManager.applyRightsCommand(MARKETING.mailboxPath("custom"),
+      MailboxACL.command().forUser(EXTRA_USER).rights(Right.Lookup, Right.Read).asRemoval(),
+      ownerSession)
+
+    val extraSession = mailboxManager.createSystemSession(EXTRA_USER)
+    assertThat(SFlux(subscriptionManager.subscriptionsReactive(extraSession)).collectSeq().block().asJava)
+      .doesNotContain(MARKETING.mailboxPath("custom"))
+  }
+
+  // As seen on 1.0.23.1: the team mailbox stays in the folders an IMAP client lists (LSUB) once the extra sender is removed
+  @Test
+  def removingAnExtraSenderShouldUnsubscribeThemFromTheRoot(): Unit = {
+    SMono.fromPublisher(teamMailboxRepository.createTeamMailbox(MARKETING)).block()
+    val adminSession = mailboxManager.createSystemSession(MARKETING.admin)
+    mailboxManager.applyRightsCommand(MARKETING.mailboxPath,
+      MailboxACL.command().forUser(EXTRA_USER).rights(Right.Post).asAddition(),
+      adminSession)
+
+    mailboxManager.applyRightsCommand(MARKETING.mailboxPath,
+      MailboxACL.command().forUser(EXTRA_USER).rights(Right.Post).asRemoval(),
+      adminSession)
+
+    val extraSession = mailboxManager.createSystemSession(EXTRA_USER)
+    assertThat(SFlux(subscriptionManager.subscriptionsReactive(extraSession)).collectSeq().block().asJava)
+      .doesNotContain(MARKETING.mailboxPath)
+  }
+
+  @Test
+  def changingTheRightsOfAMemberShouldKeepTheSubscription(): Unit = {
+    SMono.fromPublisher(teamMailboxRepository.createTeamMailbox(MARKETING)).block()
+    SMono.fromPublisher(teamMailboxRepository.addMember(MARKETING, TeamMailboxMember.asMember(ALICE))).block()
+
+    SMono.fromPublisher(teamMailboxRepository.addMember(MARKETING, TeamMailboxMember.asReader(ALICE))).block()
+
+    val aliceSession = mailboxManager.createSystemSession(ALICE)
+    assertThat(SFlux(subscriptionManager.subscriptionsReactive(aliceSession)).collectSeq().block().asJava)
+      .contains(MARKETING.mailboxPath, MARKETING.inboxPath)
   }
 
   private def inboxChild(teamMailbox: TeamMailbox): MailboxPath =

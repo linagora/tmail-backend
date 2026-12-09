@@ -117,6 +117,7 @@ class TeamMailboxSubscriptionListener @Inject()(teamMailboxRepository: TeamMailb
                 .map(entry => Username.of(entry._1.getName))
                 .flatMap(username => subscribeUser(username, event.getMailboxPath)))
           })
+          .thenMany(unsubscribeRevokedUsers(event, systemUsernames))
           .thenMany(SMono.empty)
       case None => SMono.empty
     }
@@ -190,6 +191,25 @@ class TeamMailboxSubscriptionListener @Inject()(teamMailboxRepository: TeamMailb
         case _: TeamMailboxNotFoundException => SMono.empty
         case e => SMono.error(e)
       }
+
+  // A user whose entry is removed, or no longer grants Lookup, is unsubscribed: IMAP clients list the subscribed folders
+  // (LSUB), so an extra sender or an extra ACL user removed would still see the folder. Members are unsubscribed by the
+  // repository when removed, this changes nothing for them.
+  private def unsubscribeRevokedUsers(event: MailboxACLUpdated, systemUsernames: Set[String]): SFlux[Unit] =
+    SFlux.fromIterable(event.getAclDiff.getOldACL.getEntries.asScala.toSeq
+        .collect {
+          case (key, _) if NameType.user.equals(key.getNameType) && !key.isNegative && !systemUsernames.contains(key.getName)
+            && !Option(event.getAclDiff.getNewACL.getEntries.get(key)).exists(_.contains(Right.Lookup)) => Username.of(key.getName)
+        })
+      .flatMap(username => unsubscribeUser(username, event.getMailboxPath))
+
+  private def unsubscribeUser(username: Username, path: MailboxPath): SMono[Unit] =
+    SMono(subscriptionManager.unsubscribeReactive(path, mailboxManager.createSystemSession(username)))
+      .`then`()
+      .onErrorResume(error => {
+        logger.error(s"Failed to unsubscribe $username from $path", error)
+        SMono.empty
+      })
 
   private def subscribeUser(username: Username, path: MailboxPath): SMono[Unit] = {
     val session = mailboxManager.createSystemSession(username)
