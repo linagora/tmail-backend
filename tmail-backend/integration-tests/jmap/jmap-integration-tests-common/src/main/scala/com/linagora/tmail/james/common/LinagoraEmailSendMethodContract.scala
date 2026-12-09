@@ -1183,9 +1183,11 @@ trait LinagoraEmailSendMethodContract {
 
   @Test
   def emailSendShouldRejectASenderThatDoesNotParse(server: GuiceJamesServer): Unit =
+    // MIME4J writes the domain as is, while jakarta.mail rejects a domain ending with a dot.
+    // ('bob@domain.tld>' no longer fits: since MIME4J 0.8.16, formatting it drops the '>')
     assertSendRejected(server, Json.obj(
       "from" -> Json.arr(Json.obj("email" -> bobUsername.asString)),
-      "sender" -> Json.arr(Json.obj("email" -> s"${bobUsername.asString}>"))),
+      "sender" -> Json.arr(Json.obj("email" -> s"${bobUsername.asString}."))),
       Some(validSenderEnvelope), "forbiddenFrom", Seq("sender"))
 
   @Test
