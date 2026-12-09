@@ -38,6 +38,7 @@ import org.apache.james.core.{Domain, Username}
 import org.apache.james.jmap.core.ResponseObject.SESSION_STATE
 import org.apache.james.jmap.http.UserCredential
 import org.apache.james.jmap.rfc8621.contract.Fixture.{ACCEPT_RFC8621_VERSION_HEADER, ANDRE_PASSWORD, BOB_PASSWORD, authScheme, baseRequestSpecBuilder}
+import org.apache.james.jmap.rfc8621.contract.probe.DelegationProbe
 import org.apache.james.utils.DataProbeImpl
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.{BeforeEach, Test}
@@ -959,5 +960,55 @@ trait TeamMailboxMemberSetMethodContract {
            |    },
            |    "c1"
            |]""".stripMargin).withOptions(ImmutableList.of(IGNORING_ARRAY_ORDER)))
+  }
+
+  @Test
+  def updateShouldRejectDelegatee(server: GuiceJamesServer): Unit = {
+    server.getProbe(classOf[DelegationProbe])
+      .addAuthorizedUser(bobUsername, andreUsername)
+    val teamMailbox = TeamMailbox(domain, TeamMailboxName("hiring"))
+    server.getProbe(classOf[TeamMailboxProbe])
+      .create(teamMailbox)
+      .addManager(teamMailbox, bobUsername)
+
+    `given`(baseRequestSpecBuilder(server)
+      .setAuth(authScheme(UserCredential(andreUsername, ANDRE_PASSWORD)))
+      .addHeader(ACCEPT.toString, ACCEPT_RFC8621_VERSION_HEADER)
+      .build)
+      .body(
+        s"""{
+           |  "using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "com:linagora:params:jmap:team:mailboxes"],
+           |  "methodCalls": [
+           |    [
+           |      "TeamMailboxMember/set",
+           |      {
+           |        "accountId": "${bobAccountId}",
+           |        "update": {
+           |            "${teamMailbox.asString()}": {
+           |                "${andreUsername.asString()}": {"role": "manager"}
+           |            }
+           |        }
+           |      },
+           |      "c1"
+           |    ]
+           |  ]
+           |}""".stripMargin)
+    .when
+      .post
+    .`then`
+      .statusCode(SC_OK)
+      .contentType(JSON)
+      .body("methodResponses[0]", jsonEquals(
+        s"""[
+           |    "error",
+           |    {
+           |        "type": "forbidden",
+           |        "description": "Access to other accounts settings is forbidden"
+           |    },
+           |    "c1"
+           |]""".stripMargin))
+
+    assertThat(server.getProbe(classOf[TeamMailboxProbe]).listMembers(teamMailbox).asJava)
+      .containsOnly(bobUsername)
   }
 }
