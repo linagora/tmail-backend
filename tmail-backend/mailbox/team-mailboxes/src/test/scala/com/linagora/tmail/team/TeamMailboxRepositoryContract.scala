@@ -376,7 +376,7 @@ trait TeamMailboxRepositoryContract {
 
     SoftAssertions.assertSoftly(softly => {
       softly.assertThat(subFolder1EntriesRights.get(EntryKey.createUserEntryKey(ANDRE)).toString)
-        .isEqualTo("eiklprstw")
+        .isEqualTo("eiklprstwx")
 
       softly.assertThat(inboxEntriesRights.get(EntryKey.createUserEntryKey(ANDRE)).toString)
         .isEqualTo("eiklprstw")
@@ -486,11 +486,11 @@ trait TeamMailboxRepositoryContract {
 
     SoftAssertions.assertSoftly(softly => {
       softly.assertThat(subFolder1EntriesRights.get(EntryKey.createUserEntryKey(ANDRE)).toString)
-        .isEqualTo("eiklprstw")
+        .isEqualTo("eiklprstwx")
       softly.assertThat(subFolder2EntriesRights.get(EntryKey.createUserEntryKey(ANDRE)).toString)
-        .isEqualTo("eiklprstw")
+        .isEqualTo("eiklprstwx")
       softly.assertThat(subFolder3EntriesRights.get(EntryKey.createUserEntryKey(ANDRE)).toString)
-        .isEqualTo("eiklprstw")
+        .isEqualTo("eiklprstwx")
     })
   }
 
@@ -580,6 +580,45 @@ trait TeamMailboxRepositoryContract {
           .getEntries.get(EntryKey.createUserEntryKey(ANDRE)).toString)
         .isEqualTo("eiklprstw")
     })
+  }
+
+  @Test
+  def removeMemberShouldRevokeRightsLeftOnFoldersOnceRootRightsAreGone(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    SMono.fromPublisher(testee.addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asManager(BOB))).block()
+    val sub2Mailbox = TEAM_MAILBOX_MARKETING.mailboxPath("sub1.sub2")
+    mailboxManager.createMailbox(sub2Mailbox, mailboxManager.createSystemSession(BOB))
+    val ownerSession: MailboxSession = mailboxManager.createSystemSession(TEAM_MAILBOX_MARKETING.owner)
+    // A removal that failed half way: the root rights are revoked, the ones of the sub folders are not
+    mailboxManager.applyRightsCommand(TEAM_MAILBOX_MARKETING.mailboxPath,
+      MailboxACL.command().forUser(BOB).rights(TeamMailboxRepositoryImpl.TEAM_MAILBOX_MEMBER_RIGHTS_DELETE).asRemoval(),
+      ownerSession)
+    val subFolders = Seq(TEAM_MAILBOX_MARKETING.inboxPath, TEAM_MAILBOX_MARKETING.sentPath, TEAM_MAILBOX_MARKETING.mailboxPath("Drafts"),
+      TEAM_MAILBOX_MARKETING.mailboxPath("Outbox"), TEAM_MAILBOX_MARKETING.mailboxPath("Trash"),
+      TEAM_MAILBOX_MARKETING.mailboxPath("Templates"), TEAM_MAILBOX_MARKETING.mailboxPath("sub1"), sub2Mailbox)
+    val foldersGrantingBob = () => subFolders.filter(path => mailboxManager.listRights(path, ownerSession)
+      .getEntries.containsKey(EntryKey.createUserEntryKey(BOB))).asJava
+    assertThat(foldersGrantingBob()).containsExactlyInAnyOrderElementsOf(subFolders.asJava)
+
+    SMono.fromPublisher(testee.removeMember(TEAM_MAILBOX_MARKETING, BOB)).block()
+
+    assertThat(foldersGrantingBob()).isEmpty()
+  }
+
+  @Test
+  def removeMemberShouldNotRevokeThePostRightOfAnExtraSender(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    val session = mailboxManager.createSystemSession(TEAM_MAILBOX_MARKETING.admin)
+    mailboxManager.applyRightsCommand(
+      TEAM_MAILBOX_MARKETING.mailboxPath,
+      MailboxACL.command().forUser(BOB).rights(MailboxACL.Right.Post).asAddition(),
+      session)
+
+    SMono.fromPublisher(testee.removeMember(TEAM_MAILBOX_MARKETING, BOB)).block()
+
+    assertThat(mailboxManager.listRights(TEAM_MAILBOX_MARKETING.mailboxPath, session)
+        .getEntries.get(EntryKey.createUserEntryKey(BOB)))
+      .isEqualTo(new MailboxACL.Rfc4314Rights(MailboxACL.Right.Post))
   }
 
   @Test
@@ -969,6 +1008,50 @@ class TeamMailboxRepositoryTest extends TeamMailboxRepositoryContract {
     inMemoryMailboxManager = resource.getMailboxManager
     subscriptionManager = new StoreSubscriptionManager(resource.getMailboxManager.getMapperFactory, resource.getMailboxManager.getMapperFactory, resource.getMailboxManager.getEventBus)
     teamMailboxRepositoryImpl = new TeamMailboxRepositoryImpl(inMemoryMailboxManager, subscriptionManager, resource.getMailboxManager.getMapperFactory, TeamMailboxCallbackNoop.asSet)
+  }
+
+  // A repository whose rights changes on the team INBOX fail: an addition or a removal stops half way
+  private def failingOnInbox(): TeamMailboxRepository = {
+    val failing = java.lang.reflect.Proxy.newProxyInstance(getClass.getClassLoader, Array(classOf[MailboxManager]),
+      (_, method, args) =>
+        if (method.getName.equals("applyRightsCommandReactive") && TEAM_MAILBOX_MARKETING.inboxPath.equals(args(0))) {
+          reactor.core.publisher.Mono.error(new RuntimeException("Simulated failure"))
+        } else {
+          try method.invoke(inMemoryMailboxManager, (if (args == null) Array.empty[AnyRef] else args): _*)
+          catch { case e: java.lang.reflect.InvocationTargetException => throw e.getCause }
+        }).asInstanceOf[MailboxManager]
+    new TeamMailboxRepositoryImpl(failing, subscriptionManager, inMemoryMailboxManager.getMapperFactory, TeamMailboxCallbackNoop.asSet)
+  }
+
+  @Test
+  def addMemberFailingHalfWayShouldNotMakeAMemberYet(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+
+    assertThatThrownBy(() => SMono.fromPublisher(failingOnInbox().addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asMember(BOB))).block())
+      .hasMessageContaining("Simulated failure")
+
+    assertThat(SFlux.fromPublisher(testee.listMembers(TEAM_MAILBOX_MARKETING)).collectSeq().block().asJava)
+      .isEmpty()
+  }
+
+  @Test
+  def removeMemberFailingHalfWayShouldBeCompletedByTheNextRemoval(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    SMono.fromPublisher(testee.addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asManager(BOB))).block()
+
+    assertThatThrownBy(() => SMono.fromPublisher(failingOnInbox().removeMember(TEAM_MAILBOX_MARKETING, BOB)).block())
+      .hasMessageContaining("Simulated failure")
+    assertThat(SFlux.fromPublisher(testee.listMembers(TEAM_MAILBOX_MARKETING)).collectSeq().block().asJava)
+      .containsOnly(TeamMailboxMember.asManager(BOB))
+
+    SMono.fromPublisher(testee.removeMember(TEAM_MAILBOX_MARKETING, BOB)).block()
+
+    val ownerSession = inMemoryMailboxManager.createSystemSession(TEAM_MAILBOX_MARKETING.owner)
+    assertThat(SFlux.fromIterable(TEAM_MAILBOX_MARKETING.defaultMailboxPaths)
+        .filter(path => inMemoryMailboxManager.listRights(path, ownerSession).getEntries.containsKey(EntryKey.createUserEntryKey(BOB)))
+        .collectSeq()
+        .block().asJava)
+      .isEmpty()
   }
 
   @Test
