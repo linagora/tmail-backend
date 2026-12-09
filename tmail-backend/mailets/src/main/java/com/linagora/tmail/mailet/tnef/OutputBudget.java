@@ -16,7 +16,7 @@
  *  more details.                                                   *
  ********************************************************************/
 
-package com.linagora.tmail.mailet;
+package com.linagora.tmail.mailet.tnef;
 
 import java.util.Optional;
 
@@ -30,8 +30,8 @@ import jakarta.mail.MessagingException;
  * that no further TNEF part is parsed once the budget is exceeded. Header rewriting upon saving aside, it never
  * exceeds the actual output size, which is measured exactly before the unwrapped message replaces the original.
  */
-class OutputBudget {
-    static final class OutputSizeExceeded extends Exception {
+public class OutputBudget {
+    public static final class OutputSizeExceeded extends Exception {
         private static final long serialVersionUID = 1L;
 
         private final long estimatedSize;
@@ -41,7 +41,7 @@ class OutputBudget {
             this.estimatedSize = estimatedSize;
         }
 
-        long estimatedSize() {
+        public long estimatedSize() {
             return estimatedSize;
         }
     }
@@ -49,7 +49,7 @@ class OutputBudget {
     private final OutputSizeLimit limit;
     private long estimatedSize;
 
-    OutputBudget(TnefScan scan, OutputSizeLimit limit) throws MessagingException {
+    public OutputBudget(TnefScan scan, OutputSizeLimit limit) throws MessagingException {
         this.limit = limit;
         this.estimatedSize = TnefScan.partSize(scan.message()) - scan.removableSize();
     }
@@ -57,13 +57,13 @@ class OutputBudget {
     /**
      * @throws OutputSizeExceeded when the estimate, already a lower bound, exceeds the maximum output size
      */
-    void check() throws OutputSizeExceeded {
+    public void check() throws OutputSizeExceeded {
         if (estimatedSize > limit.maxSize()) {
             throw new OutputSizeExceeded(estimatedSize);
         }
     }
 
-    void account(TnefCandidate candidate, Optional<Extraction> extraction) throws MessagingException, OutputSizeExceeded {
+    public void account(TnefCandidate candidate, Optional<Extraction> extraction) throws MessagingException, OutputSizeExceeded {
         boolean tnefPartRemoved = extraction.map(value -> !value.keepOriginal()).orElse(false);
         // A kept TNEF message content is re-encoded in a new part: not counted
         if (!tnefPartRemoved && candidate.container() != null) {

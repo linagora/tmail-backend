@@ -16,7 +16,7 @@
  *  more details.                                                   *
  ********************************************************************/
 
-package com.linagora.tmail.mailet;
+package com.linagora.tmail.mailet.tnef;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;

@@ -16,7 +16,7 @@
  *  more details.                                                   *
  ********************************************************************/
 
-package com.linagora.tmail.mailet;
+package com.linagora.tmail.mailet.tnef;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -35,18 +35,19 @@ import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.internet.MimeMultipart;
 
 import com.google.common.collect.ImmutableList;
+import com.linagora.tmail.mailet.UnwrapTnef;
 
 /**
  * Computes the modifications replacing TNEF parts by the files they contain in the MIME tree of a message, without
  * touching it.
  */
-class MimeRewriter {
+public class MimeRewriter {
     private final List<UnwrapTnef.Action> replacements = new ArrayList<>();
     private final Set<MimeMultipart> modifiedMultiparts = new HashSet<>();
     // Parts taken out of hiding containers, to be attached next to the outermost one rather than in there
     private final Map<MimeMultipart, List<BodyPart>> movedParts = new HashMap<>();
 
-    void replace(TnefCandidate candidate, Extraction extraction) {
+    public void replace(TnefCandidate candidate, Extraction extraction) {
         replacements.add(replacement(candidate, extraction));
         markModified(candidate.container());
     }
@@ -54,7 +55,7 @@ class MimeRewriter {
     /**
      * @return the modifications, to be applied in order
      */
-    List<UnwrapTnef.Action> actions(TnefScan scan) {
+    public List<UnwrapTnef.Action> actions(TnefScan scan) {
         // Re-attach the modified multiparts once all their children were processed, innermost first
         List<UnwrapTnef.Action> reattachments = scan.containers().stream()
             .filter(container -> modifiedMultiparts.contains(container.multipart()))

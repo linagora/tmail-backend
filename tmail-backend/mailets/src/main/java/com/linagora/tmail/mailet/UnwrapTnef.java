@@ -37,6 +37,19 @@ import org.slf4j.LoggerFactory;
 
 import com.google.common.annotations.VisibleForTesting;
 import com.google.inject.Inject;
+import com.linagora.tmail.mailet.tnef.Extraction;
+import com.linagora.tmail.mailet.tnef.MimeRewriter;
+import com.linagora.tmail.mailet.tnef.OutputBudget;
+import com.linagora.tmail.mailet.tnef.OutputSizeLimit;
+import com.linagora.tmail.mailet.tnef.PoiRecordLimits;
+import com.linagora.tmail.mailet.tnef.PoiTnefExtractor;
+import com.linagora.tmail.mailet.tnef.TikaArchiveReader;
+import com.linagora.tmail.mailet.tnef.TikaTnefExtractor;
+import com.linagora.tmail.mailet.tnef.TnefCandidate;
+import com.linagora.tmail.mailet.tnef.TnefExtractor;
+import com.linagora.tmail.mailet.tnef.TnefScan;
+import com.linagora.tmail.mailet.tnef.TnefScanner;
+import com.linagora.tmail.mailet.tnef.TnefUnwrapper;
 
 /**
  * UnwrapTnef replaces TNEF attachments (<code>winmail.dat</code>, <code>application/ms-tnef</code>) sent by
@@ -183,7 +196,7 @@ public class UnwrapTnef extends GenericMailet {
      * A modification of the copy of the message being unwrapped.
      */
     @FunctionalInterface
-    interface Action {
+    public interface Action {
         void apply() throws MessagingException;
     }
 

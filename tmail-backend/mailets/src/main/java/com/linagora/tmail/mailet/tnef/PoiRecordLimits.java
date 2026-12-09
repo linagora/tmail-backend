@@ -16,7 +16,7 @@
  *  more details.                                                   *
  ********************************************************************/
 
-package com.linagora.tmail.mailet;
+package com.linagora.tmail.mailet.tnef;
 
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
@@ -30,8 +30,8 @@ import org.apache.poi.hmef.attribute.TNEFAttribute;
  * Apache POI record limits are JVM-wide static settings: the TNEF and MAPI attribute limits are only ever raised
  * (highest maxTnefSize wins), the compressed RTF limits are only ever lowered (smallest maxRtfSize wins).
  */
-record PoiRecordLimits(int maxTnefSize, int maxRtfSize) {
-    void adjust() {
+public record PoiRecordLimits(int maxTnefSize, int maxRtfSize) {
+    public void adjust() {
         synchronized (PoiRecordLimits.class) {
             raiseLimit(MAPIAttribute::getMaxRecordLength, MAPIAttribute::setMaxRecordLength);
             raiseLimit(TNEFAttribute::getMaxRecordLength, TNEFAttribute::setMaxRecordLength);

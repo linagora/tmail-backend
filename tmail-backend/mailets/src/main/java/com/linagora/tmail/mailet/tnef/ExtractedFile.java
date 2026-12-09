@@ -16,39 +16,28 @@
  *  more details.                                                   *
  ********************************************************************/
 
-package com.linagora.tmail.mailet;
+package com.linagora.tmail.mailet.tnef;
 
-import java.io.IOException;
-import java.time.Duration;
-import java.util.List;
-import java.util.Optional;
-
-import org.apache.mailet.Mail;
+import java.nio.charset.StandardCharsets;
 
 /**
- * Extracts the files of a TNEF part, for {@link UnwrapTnef} to attach them.
+ * A file extracted from a TNEF part, its name being already sanitized.
  */
-interface TnefExtractor {
-    String RTF_BODY_FILENAME = "message.rtf";
+record ExtractedFile(AttachmentName name, byte[] contents) {
+    // Base64 encoding as performed by jakarta.mail: 76 characters lines
+    private static final int BASE64_LINE_LENGTH = 76;
 
-    /**
-     * @param failures number of files of the TNEF part that could not be extracted
-     */
-    record Content(List<ExtractedFile> files, int failures) {
+    AttachmentPart toAttachmentPart() {
+        return new AttachmentPart(name, name.guessContentType(), contents);
     }
 
     /**
-     * A TNEF part to extract.
-     *
-     * @param structure walk of the TNEF part, which is well-formed and within the allowed limits
-     * @param elapsed time already spent unwrapping the TNEF parts of the mail
+     * Lower bound of the size of the attachment part: its base64 content with its line breaks, and its filename
+     * (written at least once, possibly encoded). Other headers and the boundary are not counted.
      */
-    record TnefPart(Mail mail, byte[] bytes, TnefStructure structure, Duration elapsed) {
+    long minimumEncodedSize() {
+        long base64Size = (contents.length + 2L) / 3 * 4;
+        long lineBreaksSize = 2 * (base64Size / BASE64_LINE_LENGTH);
+        return base64Size + lineBreaksSize + name.value().getBytes(StandardCharsets.UTF_8).length;
     }
-
-    /**
-     * @return empty when the TNEF part should be left untouched
-     * @throws IOException (or any runtime exception) when the extraction failed: the whole mail is left untouched
-     */
-    Optional<Content> extract(TnefPart tnefPart) throws IOException;
 }

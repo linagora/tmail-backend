@@ -16,12 +16,39 @@
  *  more details.                                                   *
  ********************************************************************/
 
-package com.linagora.tmail.mailet;
+package com.linagora.tmail.mailet.tnef;
 
-import jakarta.mail.Part;
+import java.io.IOException;
+import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
+
+import org.apache.mailet.Mail;
 
 /**
- * A TNEF part found in the MIME tree. The container is {@code null} when the message itself is the TNEF part.
+ * Extracts the files of a TNEF part, for {@link com.linagora.tmail.mailet.UnwrapTnef} to attach them.
  */
-record TnefCandidate(Part part, MimeContainer container) {
+public interface TnefExtractor {
+    String RTF_BODY_FILENAME = "message.rtf";
+
+    /**
+     * @param failures number of files of the TNEF part that could not be extracted
+     */
+    record Content(List<ExtractedFile> files, int failures) {
+    }
+
+    /**
+     * A TNEF part to extract.
+     *
+     * @param structure walk of the TNEF part, which is well-formed and within the allowed limits
+     * @param elapsed time already spent unwrapping the TNEF parts of the mail
+     */
+    record TnefPart(Mail mail, byte[] bytes, TnefStructure structure, Duration elapsed) {
+    }
+
+    /**
+     * @return empty when the TNEF part should be left untouched
+     * @throws IOException (or any runtime exception) when the extraction failed: the whole mail is left untouched
+     */
+    Optional<Content> extract(TnefPart tnefPart) throws IOException;
 }

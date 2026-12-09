@@ -16,7 +16,7 @@
  *  more details.                                                   *
  ********************************************************************/
 
-package com.linagora.tmail.mailet;
+package com.linagora.tmail.mailet.tnef;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -40,11 +40,12 @@ import org.slf4j.LoggerFactory;
 
 import com.google.common.base.Strings;
 import com.google.common.collect.ImmutableSet;
+import com.linagora.tmail.mailet.UnwrapTnef;
 
 /**
  * Parses TNEF parts with Apache POI, in the James JVM.
  */
-record PoiTnefExtractor(boolean includeRtfBody, long maxRtfSize) implements TnefExtractor {
+public record PoiTnefExtractor(boolean includeRtfBody, long maxRtfSize) implements TnefExtractor {
     private static final Logger LOGGER = LoggerFactory.getLogger(UnwrapTnef.class);
 
     private static final Set<String> COMPRESSED_RTF_CLASSES = ImmutableSet.of(CompressedRTF.class.getName(), MAPIRtfAttribute.class.getName());

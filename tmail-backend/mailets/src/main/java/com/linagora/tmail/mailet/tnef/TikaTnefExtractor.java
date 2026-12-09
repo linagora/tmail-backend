@@ -16,7 +16,7 @@
  *  more details.                                                   *
  ********************************************************************/
 
-package com.linagora.tmail.mailet;
+package com.linagora.tmail.mailet.tnef;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -29,6 +29,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.google.common.collect.ImmutableList;
+import com.linagora.tmail.mailet.UnwrapTnef;
 
 import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.http.HttpHeaderNames;
@@ -51,7 +52,7 @@ import reactor.netty.http.client.HttpClientResponse;
  *     <li>the whole TNEF part is refused (422) when any of its files can not be extracted: it is left untouched.</li>
  * </ul>
  */
-class TikaTnefExtractor implements TnefExtractor {
+public class TikaTnefExtractor implements TnefExtractor {
     /**
      * Unchecked, for reactor not to wrap it.
      */
@@ -69,7 +70,7 @@ class TikaTnefExtractor implements TnefExtractor {
     private final Duration timeout;
     private final TikaArchiveReader.Limits limits;
 
-    TikaTnefExtractor(TikaConfiguration tika, Duration timeout, TikaArchiveReader.Limits limits) {
+    public TikaTnefExtractor(TikaConfiguration tika, Duration timeout, TikaArchiveReader.Limits limits) {
         this.httpClient = HttpClient.create()
             .host(tika.getHost())
             .port(tika.getPort())

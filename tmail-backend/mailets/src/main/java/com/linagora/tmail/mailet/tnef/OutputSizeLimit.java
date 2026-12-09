@@ -16,7 +16,7 @@
  *  more details.                                                   *
  ********************************************************************/
 
-package com.linagora.tmail.mailet;
+package com.linagora.tmail.mailet.tnef;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -29,7 +29,7 @@ import jakarta.mail.internet.MimeMessage;
 /**
  * Maximum size of the unwrapped messages.
  */
-record OutputSizeLimit(long maxSize) {
+public record OutputSizeLimit(long maxSize) {
     /**
      * Counts the bytes written to it, failing as soon as they exceed the maximum size, without buffering them.
      */
@@ -71,7 +71,7 @@ record OutputSizeLimit(long maxSize) {
      * Exact check of the size of the unwrapped message, the {@link OutputBudget} being only a lower bound: serializes
      * it, without buffering, until the maximum output size is exceeded.
      */
-    void check(MimeMessage message) throws IOException, MessagingException, OutputBudget.OutputSizeExceeded {
+    public void check(MimeMessage message) throws IOException, MessagingException, OutputBudget.OutputSizeExceeded {
         SizeLimitedChannel channel = new SizeLimitedChannel(this);
         try {
             message.writeTo(Channels.newOutputStream(channel));

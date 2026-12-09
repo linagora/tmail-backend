@@ -16,7 +16,7 @@
  *  more details.                                                   *
  ********************************************************************/
 
-package com.linagora.tmail.mailet;
+package com.linagora.tmail.mailet.tnef;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -32,12 +32,13 @@ import org.slf4j.LoggerFactory;
 
 import com.google.common.base.Stopwatch;
 import com.google.common.collect.ImmutableList;
+import com.linagora.tmail.mailet.UnwrapTnef;
 
 /**
  * Extracts the files of the TNEF parts of a mail, within limits checked before parsing.
  */
-class TnefUnwrapper {
-    record Settings(boolean keepOriginal, long maxTnefSize, int maxAttachments) {
+public class TnefUnwrapper {
+    public record Settings(boolean keepOriginal, long maxTnefSize, int maxAttachments) {
         // Objects (TNEF attributes and MAPI values) Apache POI (Tika relies on it too) may build for the message and for
         // each attachment
         private static final long TNEF_ELEMENTS_PER_ENTRY = 1_000;
@@ -55,7 +56,7 @@ class TnefUnwrapper {
     private final Settings settings;
     private final Stopwatch stopwatch = Stopwatch.createStarted();
 
-    TnefUnwrapper(Mail mail, TnefExtractor extractor, Settings settings) {
+    public TnefUnwrapper(Mail mail, TnefExtractor extractor, Settings settings) {
         this.mail = mail;
         this.extractor = extractor;
         this.settings = settings;
@@ -64,7 +65,7 @@ class TnefUnwrapper {
     /**
      * @return empty when the TNEF part should be left untouched
      */
-    Optional<Extraction> unwrap(Part tnefPart) throws MessagingException, IOException {
+    public Optional<Extraction> unwrap(Part tnefPart) throws MessagingException, IOException {
         Optional<TnefExtractor.Content> maybeContent = extractWithinLimits(tnefPart);
         if (maybeContent.isEmpty() || maybeContent.get().files().isEmpty()) {
             return Optional.empty();

@@ -16,7 +16,7 @@
  *  more details.                                                   *
  ********************************************************************/
 
-package com.linagora.tmail.mailet;
+package com.linagora.tmail.mailet.tnef;
 
 import java.io.IOException;
 import java.util.List;
@@ -32,11 +32,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.google.common.collect.ImmutableList;
+import com.linagora.tmail.mailet.UnwrapTnef;
 
 /**
  * Looks for the TNEF parts of a mail.
  */
-record TnefScanner(Mail mail) {
+public record TnefScanner(Mail mail) {
     private static final Logger LOGGER = LoggerFactory.getLogger(UnwrapTnef.class);
 
     static final int MAX_MIME_DEPTH = 16;
@@ -66,7 +67,7 @@ record TnefScanner(Mail mail) {
      * a signed or encrypted part, or a structure deeper than {@link #MAX_MIME_DEPTH}, is met: the scan is then
      * aborted and the message is left untouched.
      */
-    TnefScan scan(MimeMessage message) throws MessagingException, IOException {
+    public TnefScan scan(MimeMessage message) throws MessagingException, IOException {
         TnefScan scan = new TnefScan(message);
         if (isSignedOrEncrypted(message)) {
             abortOnSignedOrEncryptedPart(scan);

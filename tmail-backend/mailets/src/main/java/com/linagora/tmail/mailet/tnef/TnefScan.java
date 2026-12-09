@@ -16,7 +16,7 @@
  *  more details.                                                   *
  ********************************************************************/
 
-package com.linagora.tmail.mailet;
+package com.linagora.tmail.mailet.tnef;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -34,7 +34,7 @@ import jakarta.mail.internet.MimePart;
  * Result of the walk of the MIME tree: TNEF candidates and multiparts (children first), recorded without parsing
  * any TNEF content. Aborted scans (signed or encrypted part, excessive depth) must leave the mail untouched.
  */
-final class TnefScan {
+public final class TnefScan {
     private final MimeMessage message;
     private final List<TnefCandidate> candidates = new ArrayList<>();
     private final List<MimeContainer> containers = new ArrayList<>();
@@ -102,7 +102,7 @@ final class TnefScan {
         containers.add(container);
     }
 
-    List<TnefCandidate> candidates() {
+    public List<TnefCandidate> candidates() {
         return candidates;
     }
 
@@ -118,7 +118,7 @@ final class TnefScan {
         return aborted;
     }
 
-    boolean hasCandidates() {
+    public boolean hasCandidates() {
         return !aborted && !candidates.isEmpty();
     }
 

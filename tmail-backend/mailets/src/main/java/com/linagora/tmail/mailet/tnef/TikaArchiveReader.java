@@ -16,7 +16,7 @@
  *  more details.                                                   *
  ********************************************************************/
 
-package com.linagora.tmail.mailet;
+package com.linagora.tmail.mailet.tnef;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -38,11 +38,11 @@ import reactor.core.publisher.Flux;
 /**
  * Reads a response of Tika, as a stream and within limits.
  */
-class TikaArchiveReader {
+public class TikaArchiveReader {
     /**
      * @param maxSize maximum size of the extracted files, in total
      */
-    record Limits(boolean includeRtfBody, int maxAttachments, long maxSize) {
+    public record Limits(boolean includeRtfBody, int maxAttachments, long maxSize) {
     }
 
     static final class LimitExceeded extends Exception {

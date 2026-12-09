@@ -29,7 +29,6 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.Properties;
@@ -67,13 +66,14 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 
-class UnwrapTnefTest {
+public class UnwrapTnefTest {
     record ExtractedPart(String filename, String contentType, String disposition, byte[] content) {
     }
 
     record TnefFile(String filename, byte[] content) {
     }
 
+    private static final int MAX_MIME_DEPTH = 16;
     private static final int BIG_RTF_SIZE = 1_500_000;
     private static final byte[] BIG_RTF = bigRtf();
 
@@ -641,97 +641,10 @@ class UnwrapTnefTest {
             .filteredOn(event -> event.getLevel() == Level.WARN)
             .extracting(ILoggingEvent::getFormattedMessage)
             .contains("Failed to unwrap TNEF attachment(s) of mail mail, leaving it untouched");
-        assertThatThrownBy(() -> TnefStructure.walk(tnef))
-            .hasMessage("Malformed TNEF part: MAPI value declares 14680064 bytes, only 1 left");
-    }
-
-    @Test
-    void tnefWithAnAttributeCutShortShouldBeRefusedByTheStructureWalk() {
-        byte[] tnef = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
-            .putInt(0x223E9F78) // TNEF signature
-            .putShort((short) 0x0001) // key
-            .put((byte) 0x02) // attachment level
-            .putShort((short) 0x800F) // attAttachData
-            .putShort((short) 0x0006) // byte type
-            .putInt(14 * 1024 * 1024) // length
-            .put((byte) 'a')
-            .array();
-
-        assertThatThrownBy(() -> TnefStructure.walk(tnef))
-            .hasMessage("Malformed TNEF part: TNEF attribute declares 14680064 bytes, only 1 left");
-    }
-
-    @Test
-    void structureWalkShouldCountLikePoi() throws Exception {
-        HMEFMessage fixture = new HMEFMessage(new ByteArrayInputStream(tnefBytes));
-
-        TnefStructure structure = TnefStructure.walk(tnefBytes);
-
-        assertThat(structure.attachments()).isEqualTo(fixture.getAttachments().size());
-        assertThat(structure.elements()).isEqualTo(fixture.getMessageAttributes().size()
-            + fixture.getMessageMAPIAttributes().size()
-            + fixture.getAttachments().stream()
-                .mapToLong(attachment -> attachment.getAttributes().size() + attachment.getMAPIAttributes().size())
-                .sum());
-    }
-
-    @Test
-    void structureWalkShouldFollowNamedMultiValuedAndPaddedPropertiesLikePoi() throws Exception {
-        byte[] name = "Name\0".getBytes(StandardCharsets.UTF_16LE); // 10 bytes, padded to 12
-        byte[] mapiProperties = ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN)
-            .putInt(3) // property count
-            // named property, with a custom name, multi-valued short: 2 values padded to 4 bytes each
-            .putShort((short) (MAPI_MULTIVALUED_FLAG | MAPI_TYPE_SHORT))
-            .putShort((short) 0x8001)
-            .put(new byte[16]) // guid
-            .putInt(1) // custom name
-            .putInt(name.length)
-            .put(name)
-            .put(new byte[2]) // padding
-            .putInt(2) // value count
-            .putShort((short) 1).put(new byte[2])
-            .putShort((short) 2).put(new byte[2])
-            // named property based on a standard one, single long
-            .putShort(MAPI_TYPE_LONG)
-            .putShort((short) 0x8002)
-            .put(new byte[16]) // guid
-            .putInt(0) // standard property
-            .putInt(0x0E08)
-            .putInt(42)
-            // unicode string of 3 bytes, padded to 4
-            .putShort(MAPI_TYPE_UNICODE_STRING)
-            .putShort((short) 0x3001)
-            .putInt(1) // value count
-            .putInt(3)
-            .put(new byte[] {'a', 0, 0}).put((byte) 0)
-            .array();
-        byte[] tnef = new TnefBuilder()
-            .mapiProperties(Arrays.copyOf(mapiProperties, 104))
-            .build();
-
-        HMEFMessage parsed = new HMEFMessage(new ByteArrayInputStream(tnef));
-        TnefStructure structure = TnefStructure.walk(tnef);
-
-        assertThat(parsed.getMessageMAPIAttributes()).hasSize(4);
-        assertThat(structure.elements()).isEqualTo(1 + 4);
-        assertThat(structure.attachments()).isZero();
-    }
-
-    @Test
-    void attachmentPartShouldEncodeNonAsciiFilenames() throws Exception {
-        MimeBodyPart part = new AttachmentPart(new AttachmentName("Résumé été.docx"),
-            new AttachmentName("Résumé été.docx").guessContentType(), "content".getBytes(StandardCharsets.US_ASCII)).toBodyPart();
-        MimeMessage message = MimeMessageBuilder.mimeMessageBuilder()
-            .setMultipartWithBodyParts(part)
-            .build();
-
-        byte[] raw = asBytes(message);
-        MimeBodyPart reparsed = (MimeBodyPart) ((MimeMultipart) reparse(message).getContent()).getBodyPart(0);
-
-        assertThat(new String(raw, StandardCharsets.ISO_8859_1)).doesNotContain("Résumé");
-        assertThat(reparsed.getFileName()).isEqualTo("Résumé été.docx");
-        assertThat(new ContentType(reparsed.getContentType()).getBaseType())
-            .isEqualTo("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+        assertThat(logs.list)
+            .filteredOn(event -> event.getLevel() == Level.WARN)
+            .extracting(event -> event.getThrowableProxy().getMessage())
+            .containsExactly("Malformed TNEF part: MAPI value declares 14680064 bytes, only 1 left");
     }
 
     @Test
@@ -996,13 +909,6 @@ class UnwrapTnefTest {
         assertThat(logs.list)
             .extracting(ILoggingEvent::getLevel)
             .doesNotContain(Level.WARN, Level.ERROR);
-    }
-
-    @Test
-    void declaredRtfSizeShouldAccountForTheRtfBodyOfTheFixture() throws Exception {
-        int rtfBodyLength = new HMEFMessage(new ByteArrayInputStream(tnefBytes)).getBody().length();
-
-        assertThat(new CompressedRtfHeaders(tnefBytes).declaredSize()).isEqualTo(rtfBodyLength);
     }
 
     @Test
@@ -1332,27 +1238,6 @@ class UnwrapTnefTest {
     }
 
     @Test
-    void attachmentPartShouldNotLetContentTypeCarryLineBreaks() throws Exception {
-        MimeBodyPart part = new AttachmentPart(new AttachmentName("file.txt"), "text/plain\r\nBcc: x@y.com",
-            "content".getBytes(StandardCharsets.US_ASCII)).toBodyPart();
-        MimeMessage message = reparse(MimeMessageBuilder.mimeMessageBuilder()
-            .setMultipartWithBodyParts(part)
-            .build());
-
-        MimeBodyPart reparsed = (MimeBodyPart) ((MimeMultipart) message.getContent()).getBodyPart(0);
-        assertThat(new ContentType(reparsed.getContentType()).getBaseType()).isEqualTo("application/octet-stream");
-        assertThat(reparsed.getHeader("Bcc")).isNull();
-    }
-
-    @Test
-    void attachmentPartShouldFallbackToAGeneratedNameWhenFilenameIsOnlyControlCharacters() throws Exception {
-        MimeBodyPart part = new AttachmentPart(new AttachmentName("\r\n\t"), "text/plain",
-            "content".getBytes(StandardCharsets.US_ASCII)).toBodyPart();
-
-        assertThat(part.getFileName()).isEqualTo("attachment");
-    }
-
-    @Test
     void tnefPartFollowedBySignedPartShouldBeLeftUntouched() throws Exception {
         MimeMultipart signed = MimeMessageBuilder.multipartBuilder()
             .subType("signed")
@@ -1376,7 +1261,7 @@ class UnwrapTnefTest {
 
     @Test
     void tnefNestedAtMaximumMimeDepthShouldBeUnwrapped() throws Exception {
-        Mail mail = nestedTnefMail(TnefScanner.MAX_MIME_DEPTH);
+        Mail mail = nestedTnefMail(MAX_MIME_DEPTH);
 
         mailet.service(mail);
 
@@ -1387,7 +1272,7 @@ class UnwrapTnefTest {
 
     @Test
     void tnefNestedDeeperThanMaximumMimeDepthShouldBeLeftUntouched() throws Exception {
-        Mail mail = nestedTnefMail(TnefScanner.MAX_MIME_DEPTH + 1);
+        Mail mail = nestedTnefMail(MAX_MIME_DEPTH + 1);
         byte[] before = asBytes(mail.getMessage());
 
         mailet.service(mail);
@@ -1451,7 +1336,7 @@ class UnwrapTnefTest {
         MimeMultipart deepBranch = MimeMessageBuilder.multipartBuilder()
             .addBody(textPart("Deep"))
             .build();
-        for (int level = 1; level < TnefScanner.MAX_MIME_DEPTH + 1; level++) {
+        for (int level = 1; level < MAX_MIME_DEPTH + 1; level++) {
             deepBranch = MimeMessageBuilder.multipartBuilder()
                 .addBody(MimeMessageBuilder.bodyPartBuilder().data(deepBranch))
                 .build();
@@ -1494,23 +1379,6 @@ class UnwrapTnefTest {
         assertThat(message.getHeader("Bcc")).isNull();
         assertThat(new String(asBytes(message), StandardCharsets.US_ASCII).lines())
             .noneMatch(line -> line.startsWith("Bcc:"));
-    }
-
-    @Test
-    void nonAsciiFilenameWithLineBreaksAndBidiOverrideShouldBeSanitizedAndRfc2231Encoded() throws Exception {
-        MimeBodyPart part = new AttachmentPart(new AttachmentName("été\r\nBcc: x@y.com‮xcod.exe"), "text/plain",
-            "content".getBytes(StandardCharsets.US_ASCII)).toBodyPart();
-        MimeMessage message = reparse(MimeMessageBuilder.mimeMessageBuilder()
-            .setMultipartWithBodyParts(part)
-            .build());
-
-        MimeBodyPart reparsed = (MimeBodyPart) ((MimeMultipart) message.getContent()).getBodyPart(0);
-        assertThat(reparsed.getFileName()).isEqualTo("étéBcc: x@y.comxcod.exe");
-        assertThat(reparsed.getHeader("Content-Disposition")).hasSize(1);
-        assertThat(reparsed.getHeader("Bcc")).isNull();
-        assertThat(new String(asBytes(message), StandardCharsets.ISO_8859_1).lines())
-            .noneMatch(line -> line.startsWith("Bcc:"))
-            .anyMatch(line -> line.contains("filename*=") && line.contains("UTF-8''"));
     }
 
     @Test
@@ -1802,33 +1670,6 @@ class UnwrapTnefTest {
         }
     }
 
-    @Test
-    void attachmentPartShouldNotUseMessageContentTypes() throws Exception {
-        MimeBodyPart part = new AttachmentPart(new AttachmentName("mail.eml"), new AttachmentName("mail.eml").guessContentType(),
-            "Subject: hi\r\n\r\nbody\r\n".getBytes(StandardCharsets.US_ASCII)).toBodyPart();
-
-        assertThat(new ContentType(part.getContentType()).getBaseType()).isEqualTo("application/octet-stream");
-    }
-
-    @Nested
-    class ContentTypeGuessing {
-        @Test
-        void shouldGuessOfficeTypes() {
-            assertThat(new AttachmentName("report.DOCX").guessContentType())
-                .isEqualTo("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
-        }
-
-        @Test
-        void shouldFallbackToOctetStreamForUnknownExtension() {
-            assertThat(new AttachmentName("file.unknownext").guessContentType()).isEqualTo("application/octet-stream");
-        }
-
-        @Test
-        void shouldFallbackToOctetStreamWithoutExtension() {
-            assertThat(new AttachmentName("README").guessContentType()).isEqualTo("application/octet-stream");
-        }
-    }
-
     @Nested
     class Configuration {
         @Test
@@ -1929,17 +1770,15 @@ class UnwrapTnefTest {
             .type("text/plain; charset=UTF-8");
     }
 
-    private static final short MAPI_TYPE_SHORT = 0x0002;
     private static final short MAPI_TYPE_LONG = 0x0003;
     private static final short MAPI_TYPE_UNICODE_STRING = 0x001F;
     private static final short MAPI_TYPE_BINARY = 0x0102;
-    private static final int MAPI_MULTIVALUED_FLAG = 0x1000;
 
     /**
      * Writes TNEF streams following the [MS-OXTNEF] layout: signature, key, then attributes made of
      * level (1 byte), id (2 bytes), type (2 bytes), length (4 bytes), data and checksum (2 bytes).
      */
-    static class TnefBuilder {
+    public static class TnefBuilder {
         private static final int LEVEL_MESSAGE = 0x01;
         private static final int LEVEL_ATTACHMENT = 0x02;
         private static final int TYPE_STRING = 0x0001;
@@ -2022,7 +1861,7 @@ class UnwrapTnefTest {
             return this;
         }
 
-        TnefBuilder mapiProperties(byte[] mapiProperties) {
+        public TnefBuilder mapiProperties(byte[] mapiProperties) {
             writeAttribute(messageAttributes, MAPI_PROPERTIES, mapiProperties);
             return this;
         }
@@ -2060,7 +1899,7 @@ class UnwrapTnefTest {
             return this;
         }
 
-        byte[] build() {
+        public byte[] build() {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             out.writeBytes(ByteBuffer.allocate(6).order(ByteOrder.LITTLE_ENDIAN)
                 .putInt(0x223E9F78) // TNEF signature

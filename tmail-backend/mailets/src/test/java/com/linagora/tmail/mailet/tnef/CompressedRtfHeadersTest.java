@@ -16,16 +16,32 @@
  *  more details.                                                   *
  ********************************************************************/
 
-package com.linagora.tmail.mailet;
+package com.linagora.tmail.mailet.tnef;
 
-import java.util.List;
+import static org.assertj.core.api.Assertions.assertThat;
 
-import jakarta.mail.internet.MimeBodyPart;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 
-/**
- * Attachment parts replacing a TNEF part.
- *
- * @param encodedSize lower bound of the encoded size of the parts
- */
-record Extraction(List<MimeBodyPart> parts, boolean keepOriginal, long encodedSize) {
+import org.apache.poi.hmef.HMEFMessage;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+class CompressedRtfHeadersTest {
+    private static byte[] tnefBytes;
+
+    @BeforeAll
+    static void loadFixture() throws IOException {
+        try (InputStream inputStream = CompressedRtfHeadersTest.class.getClassLoader().getResourceAsStream("tnef/quick-winmail.dat")) {
+            tnefBytes = inputStream.readAllBytes();
+        }
+    }
+
+    @Test
+    void declaredRtfSizeShouldAccountForTheRtfBodyOfTheFixture() throws Exception {
+        int rtfBodyLength = new HMEFMessage(new ByteArrayInputStream(tnefBytes)).getBody().length();
+
+        assertThat(new CompressedRtfHeaders(tnefBytes).declaredSize()).isEqualTo(rtfBodyLength);
+    }
 }

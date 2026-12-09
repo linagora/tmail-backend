@@ -16,28 +16,12 @@
  *  more details.                                                   *
  ********************************************************************/
 
-package com.linagora.tmail.mailet;
+package com.linagora.tmail.mailet.tnef;
 
-import java.nio.charset.StandardCharsets;
+import jakarta.mail.Part;
 
 /**
- * A file extracted from a TNEF part, its name being already sanitized.
+ * A TNEF part found in the MIME tree. The container is {@code null} when the message itself is the TNEF part.
  */
-record ExtractedFile(AttachmentName name, byte[] contents) {
-    // Base64 encoding as performed by jakarta.mail: 76 characters lines
-    private static final int BASE64_LINE_LENGTH = 76;
-
-    AttachmentPart toAttachmentPart() {
-        return new AttachmentPart(name, name.guessContentType(), contents);
-    }
-
-    /**
-     * Lower bound of the size of the attachment part: its base64 content with its line breaks, and its filename
-     * (written at least once, possibly encoded). Other headers and the boundary are not counted.
-     */
-    long minimumEncodedSize() {
-        long base64Size = (contents.length + 2L) / 3 * 4;
-        long lineBreaksSize = 2 * (base64Size / BASE64_LINE_LENGTH);
-        return base64Size + lineBreaksSize + name.value().getBytes(StandardCharsets.UTF_8).length;
-    }
+public record TnefCandidate(Part part, MimeContainer container) {
 }
