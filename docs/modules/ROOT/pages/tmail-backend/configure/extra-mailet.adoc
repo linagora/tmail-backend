@@ -354,7 +354,12 @@ could invalidate the signature, so even TNEF parts located outside of the signed
 alone -, when the unwrapped message would be larger than `maxOutputSize`, or when a TNEF part can
 not be parsed (a warning is logged; the mail is never failed nor dropped). A given TNEF part is left
 untouched when it exceeds `maxTnefSize`, contains more than `maxAttachments` files, declares more
-than `maxRtfSize` bytes of compressed RTF, or contains nothing to extract.
+than `maxRtfSize` bytes of compressed RTF (only when `useTika` is `false`), or contains nothing to
+extract.
+
+The mail is also left untouched when it contains more than `maxTnefParts` TNEF parts, which bounds
+the parsing work (and the calls to Tika) that a single crafted mail can trigger. This applies whether
+`useTika` is `true` or `false`.
 
 The mail is also left untouched when its MIME structure nests more than 16 multiparts: the mailet
 never walks deeper, protecting the server against maliciously nested mails. The MIME tree is walked
@@ -375,7 +380,8 @@ When some files of a TNEF part can not be extracted (for instance embedded Outlo
 the other files are extracted and the original `winmail.dat` part is kept as well, whatever the
 value of `keepOriginal`, so that no data is lost. A warning is logged.
 
-TNEF parsing relies on https://poi.apache.org/components/hmef/[Apache POI HMEF]. Apache POI
+By default, TNEF parsing relies on https://poi.apache.org/components/hmef/[Apache POI HMEF], in the
+James JVM. It can be delegated to a Tika server instead, see <<unwrap-tnef-tika>>. Apache POI
 bounds the size of the records it parses with JVM-wide static settings, shared by every Apache POI
 user of the JVM and every `UnwrapTnef` instance. Upon initialization the mailet:
 
@@ -411,6 +417,72 @@ RTF twice, plus its compressed form) and the extracted files (bounded by `maxOut
 default values and a 20 MB message, plan for up to about 160 MB of heap per mail processed
 concurrently by this mailet, in the worst case.
 
+[[unwrap-tnef-tika]]
+==== Parsing with Tika
+
+When `useTika` is `true`, each TNEF part is sent to the `/unpack` endpoint of the
+https://tika.apache.org/[Tika] server configured in `tika.properties` (`tika.host`, `tika.port`),
+rather than parsed in the James JVM. Tika relies on Apache POI too, but in its own process: the
+memory spent parsing crafted TNEF parts is no longer taken from the heap of James. Detection and
+rewriting of the message remain done by the mailet, as well as the checks performed before parsing:
+TNEF parts that are malformed, bigger than `maxTnefSize`, or holding too many files, attributes or MAPI
+values are not sent to Tika. The size declared by compressed RTF properties (`maxRtfSize`) is not
+checked in this mode: Tika has its own limit (see below).
+
+Requirements:
+
+* Tika must be enabled in `tika.properties`, and the application must support Tika (distributed and
+  Postgres applications, not the memory one): otherwise James refuses to start the mailet.
+* `/unpack` is enabled by default in the Tika server. If the Tika configuration restricts
+  `endpoints`, it needs to be listed there.
+* Rich text bodies bigger than 1 MB make Tika refuse the TNEF part by default, as this is the default
+  Apache POI limit for MAPI properties. To raise it, start Tika with a configuration file (`-c` option) like:
+
+....
+<properties>
+  <parsers>
+    <parser class="org.apache.tika.parser.DefaultParser"/>
+    <parser class="org.apache.tika.parser.microsoft.OfficeParser">
+      <params>
+        <!-- bytes, for any Apache POI record: also applies to the other Office formats -->
+        <param name="byteArrayMaxOverride" type="int">16777216</param>
+      </params>
+    </parser>
+  </parsers>
+</properties>
+....
+
+Failures never fail nor drop the mail: when Tika can not be reached, answers with an error or anything
+but a complete zip archive, or when unwrapping all the TNEF parts of the mail takes more than
+`tikaTimeout`, a warning is logged and the whole mail is left untouched. When Tika can not parse a TNEF
+part (HTTP 422), a warning is logged and only that part is left untouched. There is no fallback to
+parsing in the James JVM.
+
+Differences with the default mode, observed with Tika 3.2.3:
+
+* If any file can not be extracted (for instance an embedded Outlook message), Tika refuses the whole
+  TNEF part (HTTP 422): that part is left untouched, whereas the default mode extracts the other files.
+* Tika omits empty files: when files are missing from its response, the other ones are extracted, the
+  original `winmail.dat` is kept and a warning is logged. Omitted files do not count when numbering files
+  without name.
+* Tika does not preserve the order of the files: they are sorted by name, after `message.rtf`.
+* Files without name are named `attachment-1`, `attachment-2`... as in the default mode, but when their name
+  only holds characters that the mailet removes, the default mode tries their short name first (Tika
+  does not return it), and numbers them following their position in the TNEF part rather than once
+  sorted. As Tika names files without name after their position, a file actually named `1`, for instance,
+  may be renamed that way too.
+
+`includeRtfBody` works in both modes. With `includeRtfBody` set to `false`, the `message.rtf` returned
+by Tika is skipped without being held in memory, and TNEF parts without attachment are not sent to Tika.
+
+`maxTnefSize` and `maxAttachments` are checked before calling Tika. Its response is read as a stream,
+and the TNEF part is left untouched as soon as it holds more than `maxAttachments` files, or more than
+`maxOutputSize` bytes of files. Per mail processed concurrently, the mailet thus holds in the James
+heap at most, roughly: the message and its copy, one TNEF part (`maxTnefSize`), the files extracted from
+the previous TNEF parts (bounded by `maxOutputSize`) and the files of the TNEF part being unpacked (bounded
+by `maxOutputSize` too, the file being read taking up to twice its size). `maxRtfSize` is ignored, and the JVM-wide Apache POI
+limits of James are not modified. Size the heap of the Tika server accordingly.
+
 === Configuration
 
 ==== Parameters
@@ -439,9 +511,14 @@ M, G.
 |100
 |TNEF parts containing more files than this value are left untouched.
 
+|maxTnefParts
+|20
+|Mails containing more TNEF parts than this value are left untouched. Applies whether `useTika` is
+`true` or `false`.
+
 |maxRtfSize
 |16M
-|TNEF parts whose compressed RTF properties declare more decompressed bytes than this value, in
+|Only when `useTika` is `false`. TNEF parts whose compressed RTF properties declare more decompressed bytes than this value, in
 total, are left untouched. RTF stores inline pictures hex encoded, doubling their size: the rich
 text body of a mail with a 3 MB inline picture already exceeds 6 MB. Also caps the JVM-wide Apache
 POI compressed RTF limits (see above). Units: B, K, M, G.
@@ -449,6 +526,17 @@ POI compressed RTF limits (see above). Units: B, K, M, G.
 |maxOutputSize
 |20M
 |Mails which would be larger than this value once unwrapped are left untouched. Units: B, K, M, G.
+
+|useTika
+|false
+|Delegate TNEF parsing to the Tika server of `tika.properties`, see <<unwrap-tnef-tika>>. Every other
+parameter applies in both modes, except `maxRtfSize` (only when `false`) and `tikaTimeout` (only when
+`true`).
+
+|tikaTimeout
+|30s
+|Only when `useTika` is `true`. Maximum time spent unwrapping all the TNEF parts of a mail, calls to Tika
+included. Replaces the timeout of `tika.properties`, meant for indexing. Default unit: seconds.
 |===
 
 ==== Sample configuration
