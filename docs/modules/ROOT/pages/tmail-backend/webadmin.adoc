@@ -1702,6 +1702,41 @@ Return codes:
 
 - `200` the aggregated sum was returned (returns `{ "count": 0, "size": 0 }` when the domain has no usage or no users)
 
+== Mail usage reports
+
+Needs the mail usage module, see xref:tmail-backend/configure/twake-workplace.adoc#_mail_usage_reporting[mail usage reporting].
+
+=== Reporting the usage of every mailbox
+
+....
+curl -XPOST 'http://ip:port/quota/usage?action=report'
+....
+
+Reports the current size usage of every user and team mailbox to the Twake Workplace quota service. Run it once after
+enabling the module, for the mailboxes that already exist, then from a webadmin cron, to catch up the reports lost when
+a node crashes or RabbitMQ is down. It only covers the mailboxes that still exist: the lost report of a deleted team mailbox is not caught up.
+
+link:https://james.apache.org/server/manage-webadmin.html#Endpoints_returning_a_task[More details about endpoints returning a task].
+
+Return codes:
+
+- `201` the task was created, its id is returned
+- `400` the action is missing or unknown
+
+The task has the type `mail-usage-report` and the following `additionalInformation`:
+
+....
+{
+  "type": "mail-usage-report",
+  "timestamp": "2026-12-10T08:00:00Z",
+  "reportedMailboxes": 1250,
+  "failedMailboxes": 0
+}
+....
+
+A mailbox whose report failed is counted in `failedMailboxes`, and the task ends `failed`. It also ends `failed`, at once,
+when RabbitMQ cannot be reached as it starts. Users without a domain are not counted, as they are not reported.
+
 == User quota reports
 
 === Get count of users having specific quotas
