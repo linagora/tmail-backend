@@ -24,7 +24,7 @@ import org.apache.commons.configuration2.Configuration;
 
 import com.google.common.base.Preconditions;
 
-/** The {@code teamMailboxEvents.*} keys of {@code space.properties}. */
+/** The {@code space.teamMailboxEvents.*} keys of {@code twp.properties}. */
 public record TeamMailboxEventsConfiguration(boolean enabled, String exchange, String receivedRoutingKey, String sentRoutingKey) {
     private static final String ENABLED_PARAMETER = "teamMailboxEvents.enabled";
     private static final String EXCHANGE_PARAMETER = "teamMailboxEvents.exchange";

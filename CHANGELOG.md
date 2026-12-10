@@ -138,6 +138,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 - [ENHANCEMENT] Username change: on a keyword collision, the label of the new user is kept instead of being replaced by the one of the old user, as rate limits already do.
 - [ENHANCEMENT] ISSUE-3199 CalDAV client: events are looked up by UID with a single esn-sabre calendar home event query (`POST /calendars/{userId}/events`) instead of a PROPFIND followed by one `REPORT` per calendar. Requires esn-sabre 2.4.7.2 or later.
 - [ENHANCEMENT] Upload from URL only accepts the `gzip` and `deflate` encodings: a response using another one (`zstd`, `br`), as `Content-Encoding` or `Transfer-Encoding`, is refused.
+- [ENHANCEMENT] ISSUE-3274 The Twake Workplace extensions share one optional file, `twp.properties`: `space.*` for Twake Space, `mailUsage.*` for the mail usage reports. `space.properties` is deprecated, and still read when `twp.properties` holds no `space.*` key.
 - [REFACTORING] The `twake-space` Maven module is renamed `twake-extension` (artifact `twake-extension`, formerly `twake-space`), as it now hosts other Twake Workplace connectors. Java packages, configuration files (`space.properties`) and the Twake Space features are unchanged; only builds depending on the former artifact need to update it.
 
 #### Fixes

@@ -18,8 +18,6 @@
 
 package com.linagora.tmail.quota;
 
-import java.io.FileNotFoundException;
-
 import jakarta.inject.Named;
 import jakarta.inject.Singleton;
 
@@ -40,6 +38,7 @@ import com.google.inject.Provides;
 import com.google.inject.Scopes;
 import com.google.inject.multibindings.Multibinder;
 import com.google.inject.multibindings.ProvidesIntoSet;
+import com.linagora.tmail.twp.TWPExtensionConfiguration;
 
 /**
  * Reports the size usage of the user and team mailboxes to Twake Quota. Declared in {@code extensions.properties}:
@@ -48,7 +47,7 @@ import com.google.inject.multibindings.ProvidesIntoSet;
  * guice.extension.module=com.linagora.tmail.quota.MailUsageModule
  * }</pre>
  *
- * It needs TMail to run with RabbitMQ, and reads the optional {@code mail-usage.properties}.
+ * It needs TMail to run with RabbitMQ, and reads the optional {@code mailUsage.*} keys of {@code twp.properties}.
  */
 public class MailUsageModule extends AbstractModule {
     @Override
@@ -69,11 +68,9 @@ public class MailUsageModule extends AbstractModule {
     @Provides
     @Singleton
     MailUsageConfiguration provideConfiguration(PropertiesProvider propertiesProvider) throws ConfigurationException {
-        try {
-            return MailUsageConfiguration.from(propertiesProvider.getConfiguration("mail-usage"));
-        } catch (FileNotFoundException e) {
-            return MailUsageConfiguration.DEFAULT;
-        }
+        return TWPExtensionConfiguration.mailUsage(propertiesProvider)
+            .map(MailUsageConfiguration::from)
+            .orElse(MailUsageConfiguration.DEFAULT);
     }
 
     @ProvidesIntoSet

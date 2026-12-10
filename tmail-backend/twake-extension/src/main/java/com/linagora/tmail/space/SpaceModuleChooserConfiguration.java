@@ -18,26 +18,24 @@
 
 package com.linagora.tmail.space;
 
-import java.io.FileNotFoundException;
-
 import org.apache.commons.configuration2.ex.ConfigurationException;
 import org.apache.james.utils.PropertiesProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** The space extension is loaded when {@code space.properties} says {@code enabled=true}. */
+import com.linagora.tmail.twp.TWPExtensionConfiguration;
+
+/** The space extension is loaded when {@code twp.properties} says {@code space.enabled=true}. */
 public record SpaceModuleChooserConfiguration(boolean enabled) {
     private static final Logger LOGGER = LoggerFactory.getLogger(SpaceModuleChooserConfiguration.class);
     private static final boolean SPACE_DISABLED = false;
 
     public static SpaceModuleChooserConfiguration parse(PropertiesProvider propertiesProvider) throws ConfigurationException {
-        try {
-            boolean enabled = propertiesProvider.getConfiguration("space").getBoolean("enabled", SPACE_DISABLED);
-            LOGGER.info("Twake Space module is {}.", enabled ? "enabled" : "disabled");
-            return new SpaceModuleChooserConfiguration(enabled);
-        } catch (FileNotFoundException e) {
-            LOGGER.info("Twake Space module is disabled");
-            return new SpaceModuleChooserConfiguration(SPACE_DISABLED);
-        }
+        TWPExtensionConfiguration.warnAboutDeprecatedSpaceProperties(propertiesProvider);
+        boolean enabled = TWPExtensionConfiguration.space(propertiesProvider)
+            .map(configuration -> configuration.getBoolean("enabled", SPACE_DISABLED))
+            .orElse(SPACE_DISABLED);
+        LOGGER.info("Twake Space module is {}.", enabled ? "enabled" : "disabled");
+        return new SpaceModuleChooserConfiguration(enabled);
     }
 }

@@ -755,8 +755,8 @@ Return codes:
 curl -XPOST 'http://ip:port/spaces?action=purge'
 ....
 
-Deletes the team mailboxes, and their mail, of the spaces deleted for longer than the `retention` of
-`space.properties`, which frees their addresses. TMail does not run it on its own: a webadmin cron has to call it, see
+Deletes the team mailboxes, and their mail, of the spaces deleted for longer than the `space.retention` of
+`twp.properties`, which frees their addresses. TMail does not run it on its own: a webadmin cron has to call it, see
 xref:tmail-backend/configure/twake-space.adoc#_purge[configuring the purge].
 
 link:https://james.apache.org/server/manage-webadmin.html#Endpoints_returning_a_task[More details about endpoints returning a task].

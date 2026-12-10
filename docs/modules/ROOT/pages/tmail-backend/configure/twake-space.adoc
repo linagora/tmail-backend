@@ -12,24 +12,30 @@ the `TMailValidRcptHandler` RCPT hook.
 
 == Enabling the extension
 
-The extension is loaded when `space.properties` contains `enabled=true`. Without the file, or with `enabled=false`,
+The extension is loaded when `twp.properties` contains `space.enabled=true`. Without the file, or with `space.enabled=false`,
 nothing of it runs: no queue, no listener, no route.
 
-.Minimal space.properties
+.Minimal twp.properties
 [source,properties]
 ----
-enabled=true
+space.enabled=true
 ----
 
 The distributed application ships a commented
-link:https://github.com/linagora/tmail-backend/blob/master/tmail-backend/apps/distributed/src/main/conf/space.properties[space.properties].
+link:https://github.com/linagora/tmail-backend/blob/master/tmail-backend/apps/distributed/src/main/conf/twp.properties[twp.properties].
 
-== space.properties
+=== Migrating from space.properties
+
+The extension used to have its own file, `space.properties`. It is deprecated, but still read, with a warning at
+startup, as long as `twp.properties` holds no `space.*` key: from then on it is ignored as a whole. To migrate, move
+its keys to `twp.properties` with the `space.` prefix, except for `space.exchange` which keeps its name.
+
+== twp.properties
 
 The extension talks to Twake Workplace on the RabbitMQ server of `twp.rabbitmq.uri`, vhost included, in
 xref:tmail-backend/configure/rabbitmq.adoc[rabbitmq.properties], and on the one of `rabbitmq.uri` without it. It shares
 that connection with the other TMail components talking to Twake Workplace. `rabbitmq.uri` and `rabbitmq.management.uri`
-of `space.properties`, read by previous versions, are ignored, with a warning at startup.
+of the deprecated `space.properties`, read by previous versions, are ignored, with a warning at startup.
 
 When upgrading, check that `twp.rabbitmq.uri` and `twp.rabbitmq.management.uri` point to the RabbitMQ server, vhost
 and credentials that ldap-rest and the other Twake Workplace components use. If they are not set, set them to the
@@ -47,7 +53,7 @@ what was missed, then delete the old queues.
 |===
 | Key | Default | Description
 
-| `enabled`
+| `space.enabled`
 | `false`
 | Loads the extension.
 
@@ -55,59 +61,59 @@ what was missed, then delete the old queues.
 | `space`
 | Where the space events are read, and where `twake.space.sync.requested` is published.
 
-| `dns.exchange`
+| `space.dns.exchange`
 | `admin-panel`
 | Where the admin panel publishes its DNS validation event. Match its `RABBITMQ_PUBLISHER_EXCHANGE`.
 
-| `dns.routingKey`
+| `space.dns.routingKey`
 | `dns.validated`
 | Routing key of the DNS validation event. Match the admin panel's `RABBITMQ_DNS_ROUTING_KEY`.
 
-| `activity.exchange`
+| `space.activity.exchange`
 | `activity`
 | Where the `com.twake.mail.*` events for TwakeSpace are published.
 
-| `queue`
+| `space.queue`
 | `tmail-space`
 | Queue of the space and DNS events.
 
-| `deadLetterQueue`
+| `space.deadLetterQueue`
 | `tmail-space-dead-letter`
 | Where the events whose handling failed go. Also the name of its fanout dead letter exchange.
 
-| `teamMailbox.prefix`
+| `space.teamMailbox.prefix`
 | empty
 | Put before the name of each team mailbox, like `space-` for `space-sales@acme.com`, so that a space never takes the
 address of a person, a list or a role. Lowercase letters, digits or `_`, ending with a dash, at most 32 characters.
 Applies to new spaces only.
 
-| `teamMailbox.reservedNames`
+| `space.teamMailbox.reservedNames`
 | empty
 | Comma separated team mailbox names that a space never takes, on top of the built-in ones: `abuse`, `noc`,
 `security`, `postmaster`, `hostmaster`, `usenet`, `news`, `webmaster`, `www`, `uucp`, `ftp` (RFC 2142), `admin`,
 `administrator` (the addresses certificate authorities validate a domain with), `mailer-daemon`, `noreply`,
 `no-reply`, `root`, `team-mailbox` and `team-mailbox-admin`. A space whose name gives a reserved name gets the next
 free suffix instead, like `admin-2@acme.com` for a space named `Admin`. The name is compared prefix included, so with
-`teamMailbox.prefix=space-` no space name is reserved by default. Applies to new spaces only.
+`space.teamMailbox.prefix=space-` no space name is reserved by default. Applies to new spaces only.
 
-| `retention`
+| `space.retention`
 | `30d`
 | How long the team mailbox of a deleted space is kept before the xref:#_purge[purge] deletes it. Days unless a unit is
 given.
 
-| `teamMailboxEvents.enabled`
+| `space.teamMailboxEvents.enabled`
 | `false`
 | Publishes the xref:#_team_mailbox_events[team mailbox events].
 
-| `teamMailboxEvents.exchange`
+| `space.teamMailboxEvents.exchange`
 | `tmail`
 | Topic exchange of the team mailbox events.
 
-| `teamMailboxEvents.receivedRoutingKey`
+| `space.teamMailboxEvents.receivedRoutingKey`
 | `team-mailbox.message.received`
 | Routing key of `received` events.
 
-| `teamMailboxEvents.sentRoutingKey`
+| `space.teamMailboxEvents.sentRoutingKey`
 | `team-mailbox.message.sent`
 | Routing key of `sent` events.
 |===
@@ -186,7 +192,7 @@ TMail does not schedule the purge of the team mailboxes of deleted spaces: it *n
 team mailboxes of deleted spaces, and their mail, are kept forever, and their addresses are never freed.
 
 The cron calls `POST /spaces?action=purge`, which starts a task deleting the team mailboxes of spaces deleted for longer
-than `retention`. Running it more often than needed is harmless, and running it on two replicas at once too. Once a day
+than `space.retention`. Running it more often than needed is harmless, and running it on two replicas at once too. Once a day
 is enough.
 
 .Kubernetes CronJob
@@ -308,7 +314,7 @@ for a single space that is gone.
 
 == Team mailbox events
 
-With `teamMailboxEvents.enabled=true`, TMail publishes an event each time a team mailbox receives or sends a message,
+With `space.teamMailboxEvents.enabled=true`, TMail publishes an event each time a team mailbox receives or sends a message,
 whether or not it belongs to a space:
 
 - A message delivered into any folder of a team mailbox produces a `received` event.
@@ -346,4 +352,4 @@ was produced.
 
 Up to TMail 1.0.22, this listener was declared in `listeners.xml` as
 `com.linagora.tmail.team.events.TeamMailboxEventsListener`, with `amqpUri`, `exchange`, `receivedRoutingKey` and
-`sentRoutingKey`. Remove that declaration and use `twp.rabbitmq.uri` and the `teamMailboxEvents.*` keys instead.
+`sentRoutingKey`. Remove that declaration and use `twp.rabbitmq.uri` and the `space.teamMailboxEvents.*` keys instead.

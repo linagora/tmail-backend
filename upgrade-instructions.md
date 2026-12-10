@@ -14,6 +14,14 @@ You can also find more detailed instructions for releases under the respective s
 
 ## Unreleased
 
+### space.properties becomes twp.properties
+
+Concerned product: TMail with the Twake Space extension enabled (`enabled=true` in `space.properties`)
+
+`space.properties` is deprecated, but still read: nothing has to be done to upgrade. To migrate, move its keys to
+`twp.properties` with the `space.` prefix (`enabled` becomes `space.enabled`), except for `space.exchange` which keeps
+its name. Move them all at once: `space.properties` is ignored as soon as `twp.properties` holds one `space.*` key.
+
 ### AI quota refusals
 
 Concerned product: all TMail products running the AI features (`ai.properties`)

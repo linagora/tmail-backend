@@ -27,7 +27,7 @@ import org.apache.james.util.DurationParser;
 
 import com.google.common.base.Preconditions;
 
-/** Read from {@code mail-usage.properties}, optional. */
+/** The {@code mailUsage.*} keys of {@code twp.properties}, all optional. */
 public record MailUsageConfiguration(String exchange, Duration window, boolean publishConfirms) {
     private static final String EXCHANGE_PROPERTY = "exchange";
     private static final String WINDOW_PROPERTY = "window";
@@ -44,7 +44,7 @@ public record MailUsageConfiguration(String exchange, Duration window, boolean p
     }
 
     public MailUsageConfiguration {
-        Preconditions.checkArgument(!exchange.isBlank(), "'%s' must not be blank", EXCHANGE_PROPERTY);
-        Preconditions.checkArgument(!window.isNegative(), "'%s' must not be negative", WINDOW_PROPERTY);
+        Preconditions.checkArgument(!exchange.isBlank(), "'mailUsage.%s' must not be blank", EXCHANGE_PROPERTY);
+        Preconditions.checkArgument(!window.isNegative(), "'mailUsage.%s' must not be negative", WINDOW_PROPERTY);
     }
 }
