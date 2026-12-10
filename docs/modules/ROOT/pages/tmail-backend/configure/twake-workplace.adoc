@@ -54,6 +54,63 @@ For each event, TMail deletes the data of the user whose address is in the `inte
 
 See the xref:tmail-backend/configure/rabbitmq.adoc#_twake_workplace_settings_configuration[RabbitMQ TWP Settings Configuration] section to change the exchanges and routing keys.
 
+== Mail usage reporting
+
+The mail usage module reports the size usage of each user and team mailbox to the Twake Workplace quota service, which
+sums the usage of the Twake Workplace apps per organization and per member. It is disabled by default. To enable it,
+load its Guice module in `extensions.properties`:
+
+....
+guice.extension.module=com.linagora.tmail.quota.MailUsageModule
+....
+
+It requires TMail to run with RabbitMQ. It publishes on the server of `twp.rabbitmq.uri` in `rabbitmq.properties` when
+it is set, and on the one of `rabbitmq.uri` otherwise.
+
+A message added to or expunged from a mailbox, or a folder holding messages deleted, starts a window. At its end, the
+freshest size usage received for the mailbox is reported as `storage.usage.reported`, a persistent message whose AMQP
+`content-type` is `application/json`:
+
+[source,json]
+----
+{
+  "app": "mail",
+  "account": { "internalEmail": "bob@linagora.com" },
+  "usedBytes": 5368709120,
+  "measuredAt": "2026-12-10T12:00:00Z"
+}
+----
+
+A team mailbox is reported as `"account": { "teamMailbox": { "address": "marketing@linagora.com", "domain": "linagora.com" } }`.
+`usedBytes` is the whole usage of the mailbox and `measuredAt` the instant it was measured, so a lost report is fixed
+by the next one.
+
+A folder deletion is reported too, and a deleted team mailbox is reported with a `usedBytes` of `0`, so that it is no
+longer counted.
+
+Each node reports a mailbox at most once per window, so several nodes handling changes of the same mailbox each send
+a report: a consumer keeps the one with the latest `measuredAt`. A node that stops
+ends its windows at once and sends their reports. The windows are kept in memory, and a failed report is only logged, so
+the reports of a crashed node or a RabbitMQ outage are lost until the next change: the
+xref:tmail-backend/webadmin.adoc#_mail_usage_reports[mail usage report task], run from a webadmin cron, catches them
+up for the mailboxes that still exist. The lost report of a deleted team mailbox is not caught up. Run the task once
+after enabling the module, for the mailboxes that already exist.
+
+Only the users of a domain are reported, as Twake Quota knows them by their email address.
+
+`mail-usage.properties` is optional:
+
+- `exchange`: the topic exchange to publish on, declared durable if missing. Defaults to `quota`.
+- `window`: how long the changes of a mailbox are gathered into one report. Defaults to `1m`.
+- `publishConfirms`: whether to wait for RabbitMQ to confirm each report, at a performance cost. Without it, a
+report RabbitMQ loses is not logged, nor counted as failed by the report task. Defaults to `false`.
+
+....
+exchange=quota
+window=1m
+publishConfirms=false
+....
+
 == Configuring Software as a Service Integration
 
 SaaS (Software as a Service) integration allows TMail to manage user plans and associated capabilities based on their SaaS subscriptions, (e.g., free, standard, premium). This integration is optional, disabled by default, and can be enabled by loading the corresponding Guice module.
