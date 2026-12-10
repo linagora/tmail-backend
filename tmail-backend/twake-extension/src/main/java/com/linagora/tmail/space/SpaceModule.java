@@ -20,14 +20,12 @@ package com.linagora.tmail.space;
 
 import static com.linagora.tmail.saas.rabbitmq.TWPConstants.TWP_INJECTION_KEY;
 
-import java.io.FileNotFoundException;
 import java.time.Clock;
 import java.util.Optional;
 
 import jakarta.inject.Named;
 import jakarta.inject.Singleton;
 
-import org.apache.commons.configuration2.Configuration;
 import org.apache.commons.configuration2.ex.ConfigurationException;
 import org.apache.james.backends.rabbitmq.MonitoredDeadLetterQueue;
 import org.apache.james.backends.rabbitmq.MonitoredRabbitMQConsumers;
@@ -55,6 +53,7 @@ import com.google.inject.multibindings.Multibinder;
 import com.google.inject.multibindings.OptionalBinder;
 import com.google.inject.multibindings.ProvidesIntoSet;
 import com.linagora.tmail.rabbitmq.ManagedRabbitMQConsumer;
+import com.linagora.tmail.twp.TWPExtensionConfiguration;
 import com.linagora.tmail.webadmin.mailinglist.MailingListRepository;
 import com.linagora.tmail.webadmin.mailinglist.MailingListsNotConfiguredException;
 
@@ -63,7 +62,7 @@ import reactor.rabbitmq.Sender;
 
 /**
  * Gives each TwakeSpace space a team mailbox. The distributed and postgres servers install it when
- * {@code space.properties} says {@code enabled=true}, see {@link SpaceModuleChooserConfiguration}: do not declare it in
+ * {@code twp.properties} says {@code space.enabled=true}, see {@link SpaceModuleChooserConfiguration}: do not declare it in
  * {@code extensions.properties} too.
  */
 public class SpaceModule extends AbstractModule {
@@ -97,7 +96,7 @@ public class SpaceModule extends AbstractModule {
     @Provides
     @Singleton
     SpaceConfiguration provideConfiguration(PropertiesProvider propertiesProvider) throws ConfigurationException {
-        return readConfiguration(propertiesProvider)
+        return TWPExtensionConfiguration.space(propertiesProvider)
             .map(SpaceConfiguration::from)
             .orElse(SpaceConfiguration.DEFAULT);
     }
@@ -105,17 +104,9 @@ public class SpaceModule extends AbstractModule {
     @Provides
     @Singleton
     TeamMailboxEventsConfiguration provideTeamMailboxEventsConfiguration(PropertiesProvider propertiesProvider) throws ConfigurationException {
-        return readConfiguration(propertiesProvider)
+        return TWPExtensionConfiguration.space(propertiesProvider)
             .map(TeamMailboxEventsConfiguration::from)
             .orElse(TeamMailboxEventsConfiguration.DEFAULT);
-    }
-
-    private Optional<Configuration> readConfiguration(PropertiesProvider propertiesProvider) throws ConfigurationException {
-        try {
-            return Optional.of(propertiesProvider.getConfiguration("space"));
-        } catch (FileNotFoundException e) {
-            return Optional.empty();
-        }
     }
 
     @Provides

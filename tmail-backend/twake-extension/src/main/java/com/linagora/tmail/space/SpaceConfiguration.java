@@ -36,8 +36,8 @@ import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableSet;
 
 /**
- * Read from {@code space.properties}, once {@link SpaceModuleChooserConfiguration} enabled the extension. Every
- * setting has a default.
+ * The {@code space.*} keys of {@code twp.properties}, or the deprecated {@code space.properties}, once
+ * {@link SpaceModuleChooserConfiguration} enabled the extension. Every setting has a default.
  */
 public record SpaceConfiguration(String queue,
                                  String deadLetterQueue,
@@ -74,12 +74,13 @@ public record SpaceConfiguration(String queue,
     public static SpaceConfiguration from(Configuration configuration) {
         IGNORED_PARAMETERS.stream()
             .filter(configuration::containsKey)
-            .forEach(parameter -> LOGGER.warn("'{}' of space.properties is ignored: the Twake Space extension uses the RabbitMQ server "
+            .forEach(parameter -> LOGGER.warn("The Twake Space setting '{}' is ignored: the Twake Space extension uses the RabbitMQ server "
                 + "of 'twp.rabbitmq.uri' in rabbitmq.properties, or the one of 'rabbitmq.uri' without it", parameter));
         return new SpaceConfiguration(
             optional(configuration, "queue").orElse(DEFAULT.queue()),
             optional(configuration, "deadLetterQueue").orElse(DEFAULT.deadLetterQueue()),
-            optional(configuration, "space.exchange").orElse(DEFAULT.spaceExchange()),
+            // 'space.exchange' in both files: twp.properties comes here without its 'space.' prefix
+            optional(configuration, "space.exchange").or(() -> optional(configuration, "exchange")).orElse(DEFAULT.spaceExchange()),
             optional(configuration, "dns.exchange").orElse(DEFAULT.dnsExchange()),
             optional(configuration, "dns.routingKey").orElse(DEFAULT.dnsRoutingKey()),
             optional(configuration, "activity.exchange").orElse(DEFAULT.activityExchange()),
@@ -109,15 +110,15 @@ public record SpaceConfiguration(String queue,
     public SpaceConfiguration {
         reservedNames = ImmutableSet.copyOf(reservedNames);
         Preconditions.checkArgument(PREFIX_PATTERN.matcher(teamMailboxPrefix).matches(),
-            "'teamMailbox.prefix' must be lowercase letters, digits or '_', ending with a dash");
+            "Twake Space: 'teamMailbox.prefix' must be lowercase letters, digits or '_', ending with a dash");
         Preconditions.checkArgument(teamMailboxPrefix.length() <= PREFIX_MAX_LENGTH,
-            "'teamMailbox.prefix' must be at most %s characters", PREFIX_MAX_LENGTH);
-        Preconditions.checkArgument(!retention.isNegative(), "'retention' must not be negative");
+            "Twake Space: 'teamMailbox.prefix' must be at most %s characters", PREFIX_MAX_LENGTH);
+        Preconditions.checkArgument(!retention.isNegative(), "Twake Space: 'retention' must not be negative");
     }
 
     private static Optional<String> optional(Configuration configuration, String parameter) {
         Optional<String> value = Optional.ofNullable(configuration.getString(parameter, null));
-        Preconditions.checkArgument(value.map(v -> !v.isBlank()).orElse(true), "'%s' must not be blank", parameter);
+        Preconditions.checkArgument(value.map(v -> !v.isBlank()).orElse(true), "Twake Space: '%s' must not be blank", parameter);
         return value;
     }
 }

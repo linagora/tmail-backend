@@ -259,7 +259,7 @@ Each label supports the following fields:
 
 == Team Mailbox Events Listener
 
-The team mailbox events listener moved to the Twake Space extension, and is configured in `space.properties`. See
+The team mailbox events listener moved to the Twake Space extension, and is configured in `twp.properties`. See
 xref:tmail-backend/configure/twake-space.adoc#_team_mailbox_events[Twake Space].
 
 == Account Activity Listener

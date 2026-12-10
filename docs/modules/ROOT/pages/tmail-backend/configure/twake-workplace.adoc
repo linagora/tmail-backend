@@ -98,17 +98,17 @@ after enabling the module, for the mailboxes that already exist.
 
 Only the users of a domain are reported, as Twake Quota knows them by their email address.
 
-`mail-usage.properties` is optional:
+The `mailUsage.*` keys of `twp.properties` are optional:
 
-- `exchange`: the topic exchange to publish on, declared durable if missing. Defaults to `quota`.
-- `window`: how long the changes of a mailbox are gathered into one report. Defaults to `1m`.
-- `publishConfirms`: whether to wait for RabbitMQ to confirm each report, at a performance cost. Without it, a
+- `mailUsage.exchange`: the topic exchange to publish on, declared durable if missing. Defaults to `quota`.
+- `mailUsage.window`: how long the changes of a mailbox are gathered into one report. Defaults to `1m`.
+- `mailUsage.publishConfirms`: whether to wait for RabbitMQ to confirm each report, at a performance cost. Without it, a
 report RabbitMQ loses is not logged, nor counted as failed by the report task. Defaults to `false`.
 
 ....
-exchange=quota
-window=1m
-publishConfirms=false
+mailUsage.exchange=quota
+mailUsage.window=1m
+mailUsage.publishConfirms=false
 ....
 
 == Configuring Software as a Service Integration
