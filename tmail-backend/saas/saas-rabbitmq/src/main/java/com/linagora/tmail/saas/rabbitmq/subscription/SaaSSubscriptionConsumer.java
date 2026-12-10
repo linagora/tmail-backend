@@ -48,19 +48,25 @@ public class SaaSSubscriptionConsumer implements Closeable, Startable {
 
     private final ManagedRabbitMQConsumer consumer;
     private final SaaSMessageHandler saasSubscriptionHandler;
+    private final SaaSMessageHandler overrideRemovedHandler;
+    private final String overrideRemovedRoutingKey;
     private final SubscriptionConsumerConfig consumerConfig;
 
     public SaaSSubscriptionConsumer(@Named(TWP_INJECTION_KEY) ReactorRabbitMQChannelPool channelPool,
                                     @Named(TWP_INJECTION_KEY) RabbitMQConfiguration rabbitMQConfiguration,
                                     TWPCommonRabbitMQConfiguration twpCommonRabbitMQConfiguration,
                                     SaaSSubscriptionRabbitMQConfiguration saasSubscriptionRabbitMQConfiguration, SaaSMessageHandler saasSubscriptionHandler,
+                                    SaaSMessageHandler overrideRemovedHandler,
                                     SubscriptionConsumerConfig consumerConfig) {
         this.saasSubscriptionHandler = saasSubscriptionHandler;
+        this.overrideRemovedHandler = overrideRemovedHandler;
+        this.overrideRemovedRoutingKey = saasSubscriptionRabbitMQConfiguration.overrideRemovedRoutingKey();
         this.consumerConfig = consumerConfig;
         this.consumer = new ManagedRabbitMQConsumer.Factory(channelPool)
             .create(ManagedRabbitMQConsumer.Parameters.builder()
                 .queueDeclaration(QueueDeclaration.builder()
                     .binding(saasSubscriptionRabbitMQConfiguration.exchange(), saasSubscriptionRabbitMQConfiguration.routingKey())
+                    .binding(saasSubscriptionRabbitMQConfiguration.exchange(), overrideRemovedRoutingKey)
                     .queue(consumerConfig.queue())
                     .deadLetterQueue(consumerConfig.deadLetterQueue())
                     .build())
@@ -93,6 +99,9 @@ public class SaaSSubscriptionConsumer implements Closeable, Startable {
     }
 
     private Mono<Void> consumeSubscriptionUpdate(AcknowledgableDelivery ackDelivery) {
+        if (overrideRemovedRoutingKey.equals(ackDelivery.getEnvelope().getRoutingKey())) {
+            return overrideRemovedHandler.handleMessage(ackDelivery.getBody());
+        }
         return saasSubscriptionHandler.handleMessage(ackDelivery.getBody());
     }
 

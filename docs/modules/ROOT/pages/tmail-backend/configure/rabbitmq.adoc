@@ -84,6 +84,7 @@ The Twake Workplace settings module may require RabbitMQ configuration to functi
 - `twp.settings.routingKey`: Optional. The routing key for TWP settings. Default to `user.settings.updated`.
 - `twp.saas.subscription.exchange`: Optional. The exchange name for SaaS subscriptions. Default to `saas.subscription`.
 - `twp.saas.subscription.routingKey`: Optional. The routing key for SaaS subscriptions. Default to `saas.subscription.routingKey`.
+- `twp.saas.subscription.overrideRemoved.routingKey`: Optional. The routing key, on the SaaS subscription exchange, for a user going back to their domain's plan. TMail then removes the user's storage quota and rate limits, so the domain's apply. Default to `subscription.override.removed`.
 - `twp.saas.domain.subscription.routingKey`: Optional. The routing key for SaaS domain subscriptions. Default to `domain.subscription.changed`.
 - `twp.saas.configuration.exchange`: Optional. The exchange name for SaaS domain configuration. Default to `configuration`.
 - `twp.saas.configuration.routingKey`: Optional. The routing key for SaaS domain configuration. Default to `domain.dns.configuration.status`.
@@ -102,6 +103,7 @@ twp.settings.exchange=settings
 twp.settings.routingKey=user.settings.updated
 twp.saas.subscription.exchange=saas.subscription
 twp.saas.subscription.routingKey=saas.subscription.routingKey
+twp.saas.subscription.overrideRemoved.routingKey=subscription.override.removed
 twp.saas.domain.subscription.routingKey=domain.subscription.changed
 twp.saas.configuration.exchange=configuration
 twp.saas.configuration.routingKey=domain.dns.configuration.status

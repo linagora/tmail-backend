@@ -572,12 +572,76 @@ public interface SaaSSubscriptionConsumerContract {
     }
 
     private void publishAmqpSaaSSubscriptionMessage(String message) {
+        publish(SaaSSubscriptionRabbitMQConfiguration.TWP_SAAS_SUBSCRIPTION_ROUTING_KEY_DEFAULT, message);
+    }
+
+    private void publishOverrideRemoved(Username username) {
+        publish(SaaSSubscriptionRabbitMQConfiguration.TWP_SAAS_SUBSCRIPTION_OVERRIDE_REMOVED_ROUTING_KEY_DEFAULT,
+            String.format("""
+                {
+                    "twakeId": "alice",
+                    "internalEmail": "%s",
+                    "domain": "james.org"
+                }
+                """, username.asString()));
+    }
+
+    private void publish(String routingKey, String message) {
         rabbitMQExtension.getSender()
             .send(Mono.just(new OutboundMessage(
                 SaaSSubscriptionRabbitMQConfiguration.TWP_SAAS_SUBSCRIPTION_EXCHANGE_DEFAULT,
-                SaaSSubscriptionRabbitMQConfiguration.TWP_SAAS_SUBSCRIPTION_ROUTING_KEY_DEFAULT,
+                routingKey,
                 message.getBytes(UTF_8))))
             .block();
+    }
+
+    @Test
+    default void overrideRemovedShouldDropTheUserStorageQuotaAndRateLimits() throws MailboxException {
+        maxQuotaManager().setMaxStorage(userQuotaRootResolver().forUser(ALICE), QuotaSizeLimit.size(1234));
+        Mono.from(rateLimitingRepository().setRateLimiting(ALICE, RATE_LIMITING_1)).block();
+
+        publishOverrideRemoved(ALICE);
+
+        await.untilAsserted(() -> {
+            assertThat(maxQuotaManager().getMaxStorage(userQuotaRootResolver().forUser(ALICE))).isEmpty();
+            assertThat(Mono.from(rateLimitingRepository().getRateLimiting(ALICE)).block())
+                .isEqualTo(RateLimitingDefinition.EMPTY_RATE_LIMIT);
+        });
+    }
+
+    @Test
+    default void overrideRemovedShouldKeepOtherUsersLimits() throws MailboxException {
+        maxQuotaManager().setMaxStorage(userQuotaRootResolver().forUser(BOB), QuotaSizeLimit.size(1234));
+        Mono.from(rateLimitingRepository().setRateLimiting(BOB, RATE_LIMITING_1)).block();
+        maxQuotaManager().setMaxStorage(userQuotaRootResolver().forUser(ALICE), QuotaSizeLimit.size(1234));
+
+        publishOverrideRemoved(ALICE);
+
+        await.untilAsserted(() -> assertThat(maxQuotaManager().getMaxStorage(userQuotaRootResolver().forUser(ALICE))).isEmpty());
+        assertThat(maxQuotaManager().getMaxStorage(userQuotaRootResolver().forUser(BOB)))
+            .contains(QuotaSizeLimit.size(1234));
+        assertThat(Mono.from(rateLimitingRepository().getRateLimiting(BOB)).block()).isEqualTo(RATE_LIMITING_1);
+    }
+
+    @Test
+    default void redeliveredOverrideRemovedShouldChangeNothing() throws MailboxException {
+        maxQuotaManager().setMaxStorage(userQuotaRootResolver().forUser(ALICE), QuotaSizeLimit.size(1234));
+
+        publishOverrideRemoved(ALICE);
+        publishOverrideRemoved(ALICE);
+        publishAmqpSaaSSubscriptionMessage(String.format("""
+            {
+                "internalEmail": "%s",
+                "isPaying": true,
+                "canUpgrade": false,
+                "features": {}
+            }
+            """, BOB.asString()));
+
+        await.untilAsserted(() -> assertThat(Mono.from(saasAccountRepository().getSaaSAccount(BOB)).block()).isNotNull());
+        assertThat(maxQuotaManager().getMaxStorage(userQuotaRootResolver().forUser(ALICE))).isEmpty();
+        assertThat(Mono.from(rateLimitingRepository().getRateLimiting(ALICE)).block())
+            .isEqualTo(RateLimitingDefinition.EMPTY_RATE_LIMIT);
     }
 
     @Test
