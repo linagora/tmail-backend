@@ -49,6 +49,14 @@ public class SaaSSubscriptionDeserializer {
         }
     }
 
+    public static SaaSSubscriptionOverrideRemovedMessage parseAMQPOverrideRemovedMessage(byte[] messagePayload) {
+        try {
+            return DESERIALIZER.objectMapper.readValue(messagePayload, SaaSSubscriptionOverrideRemovedMessage.class);
+        } catch (Exception e) {
+            throw new SaaSSubscriptionMessageParseException("Failed to parse SaaS subscription override removed message: " + new String(messagePayload, StandardCharsets.UTF_8), e);
+        }
+    }
+
     public static SaaSDomainSubscriptionMessage parseAMQPDomainMessage(String messagePayload) {
         return parseAMQPDomainMessage(messagePayload.getBytes(StandardCharsets.UTF_8));
     }

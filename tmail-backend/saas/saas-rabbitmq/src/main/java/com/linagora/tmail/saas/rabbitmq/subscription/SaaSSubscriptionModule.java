@@ -68,6 +68,9 @@ public class SaaSSubscriptionModule extends AbstractModule {
                 maxQuotaManager,
                 userQuotaRootResolver,
                 rateLimitingRepository),
+            new SaaSSubscriptionOverrideRemovedHandler(maxQuotaManager,
+                userQuotaRootResolver,
+                rateLimitingRepository),
             SubscriptionConsumerConfig.DEFAULT);
     }
 

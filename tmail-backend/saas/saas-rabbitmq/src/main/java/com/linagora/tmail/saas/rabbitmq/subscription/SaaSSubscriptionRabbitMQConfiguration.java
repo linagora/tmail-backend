@@ -24,10 +24,13 @@ public record SaaSSubscriptionRabbitMQConfiguration(String exchange,
                                                     String routingKey,
                                                     String domainRoutingKey,
                                                     String configurationExchange,
-                                                    String domainConfigurationRoutingKey) {
+                                                    String domainConfigurationRoutingKey,
+                                                    String overrideRemovedRoutingKey) {
 
     private static final String TWP_SAAS_SUBSCRIPTION_EXCHANGE_PROPERTY = "twp.saas.subscription.exchange";
     private static final String TWP_SAAS_SUBSCRIPTION_ROUTING_KEY_PROPERTY = "twp.saas.subscription.routingKey";
+    private static final String TWP_SAAS_SUBSCRIPTION_OVERRIDE_REMOVED_ROUTING_KEY_PROPERTY = "twp.saas.subscription.overrideRemoved.routingKey";
+    public static final String TWP_SAAS_SUBSCRIPTION_OVERRIDE_REMOVED_ROUTING_KEY_DEFAULT = "subscription.override.removed";
     private static final String TWP_SAAS_DOMAIN_SUBSCRIPTION_ROUTING_KEY_PROPERTY = "twp.saas.domain.subscription.routingKey";
     public static final String TWP_SAAS_SUBSCRIPTION_EXCHANGE_DEFAULT = "saas.subscription";
     public static final String TWP_SAAS_SUBSCRIPTION_ROUTING_KEY_DEFAULT = "saas.subscription.routingKey";
@@ -41,7 +44,8 @@ public record SaaSSubscriptionRabbitMQConfiguration(String exchange,
         TWP_SAAS_SUBSCRIPTION_ROUTING_KEY_DEFAULT,
         TWP_SAAS_DOMAIN_SUBSCRIPTION_ROUTING_KEY_DEFAULT,
         TWP_SAAS_CONFIGURATION_EXCHANGE_DEFAULT,
-        TWP_SAAS_DOMAIN_CONFIGURATION_ROUTING_KEY_DEFAULT);
+        TWP_SAAS_DOMAIN_CONFIGURATION_ROUTING_KEY_DEFAULT,
+        TWP_SAAS_SUBSCRIPTION_OVERRIDE_REMOVED_ROUTING_KEY_DEFAULT);
 
     public static SaaSSubscriptionRabbitMQConfiguration from(Configuration rabbitMQConfiguration) {
         String exchange = rabbitMQConfiguration.getString(TWP_SAAS_SUBSCRIPTION_EXCHANGE_PROPERTY, TWP_SAAS_SUBSCRIPTION_EXCHANGE_DEFAULT);
@@ -49,7 +53,8 @@ public record SaaSSubscriptionRabbitMQConfiguration(String exchange,
         String domainRoutingKey = rabbitMQConfiguration.getString(TWP_SAAS_DOMAIN_SUBSCRIPTION_ROUTING_KEY_PROPERTY, TWP_SAAS_DOMAIN_SUBSCRIPTION_ROUTING_KEY_DEFAULT);
         String configurationExchange = rabbitMQConfiguration.getString(TWP_SAAS_CONFIGURATION_EXCHANGE_PROPERTY, TWP_SAAS_CONFIGURATION_EXCHANGE_DEFAULT);
         String configurationRoutingKey = rabbitMQConfiguration.getString(TWP_SAAS_DOMAIN_CONFIGURATION_ROUTING_KEY_PROPERTY, TWP_SAAS_DOMAIN_CONFIGURATION_ROUTING_KEY_DEFAULT);
+        String overrideRemovedRoutingKey = rabbitMQConfiguration.getString(TWP_SAAS_SUBSCRIPTION_OVERRIDE_REMOVED_ROUTING_KEY_PROPERTY, TWP_SAAS_SUBSCRIPTION_OVERRIDE_REMOVED_ROUTING_KEY_DEFAULT);
 
-        return new SaaSSubscriptionRabbitMQConfiguration(exchange, routingKey, domainRoutingKey, configurationExchange, configurationRoutingKey);
+        return new SaaSSubscriptionRabbitMQConfiguration(exchange, routingKey, domainRoutingKey, configurationExchange, configurationRoutingKey, overrideRemovedRoutingKey);
     }
 }

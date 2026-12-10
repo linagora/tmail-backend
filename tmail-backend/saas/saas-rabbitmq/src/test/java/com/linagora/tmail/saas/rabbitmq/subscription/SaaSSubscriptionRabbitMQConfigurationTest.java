@@ -53,6 +53,16 @@ class SaaSSubscriptionRabbitMQConfigurationTest {
     }
 
     @Test
+    void configureOverrideRemovedRoutingKeyShouldWork() {
+        PropertiesConfiguration rabbitConfiguration = new PropertiesConfiguration();
+        rabbitConfiguration.addProperty("twp.saas.subscription.overrideRemoved.routingKey", "custom.override.removed");
+
+        SaaSSubscriptionRabbitMQConfiguration configuration = SaaSSubscriptionRabbitMQConfiguration.from(rabbitConfiguration);
+
+        assertThat(configuration.overrideRemovedRoutingKey()).isEqualTo("custom.override.removed");
+    }
+
+    @Test
     void configureDomainRoutingKeyShouldWork() {
         PropertiesConfiguration rabbitConfiguration = new PropertiesConfiguration();
         rabbitConfiguration.addProperty("twp.saas.domain.subscription.routingKey", "SaaSDomainSubscriptionRoutingKey");
