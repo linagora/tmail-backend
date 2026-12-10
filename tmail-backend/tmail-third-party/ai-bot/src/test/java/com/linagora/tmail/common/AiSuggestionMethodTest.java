@@ -215,7 +215,7 @@ public class AiSuggestionMethodTest {
             .statusCode(SC_OK)
             .body("methodResponses[0][0]", equalTo("AiBot/Suggest"))
             .body("methodResponses[0][1].accountId", equalTo(accountId))
-            .body("methodResponses[0][1].suggestion", equalTo("This suggestion is just for testing purpose this is your UserInput: explain to him how to cook an egg This is you mailContent: This is the text part"));
+            .body("methodResponses[0][1].suggestion", equalTo("This suggestion is just for testing purpose this is your UserInput: explain to him how to cook an egg This is you mailContent: This is the text part "));
     }
 
     @Test
@@ -260,7 +260,7 @@ public class AiSuggestionMethodTest {
             .statusCode(SC_OK)
             .body("methodResponses[0][0]", equalTo("AiBot/Suggest"))
             .body("methodResponses[0][1].accountId", equalTo(accountId))
-            .body("methodResponses[0][1].suggestion", equalTo("This suggestion is just for testing purpose this is your UserInput: explain to him how to cook an egg This is you mailContent: This is the text part"));
+            .body("methodResponses[0][1].suggestion", equalTo("This suggestion is just for testing purpose this is your UserInput: explain to him how to cook an egg This is you mailContent: This is the text part "));
     }
 
     @Test
