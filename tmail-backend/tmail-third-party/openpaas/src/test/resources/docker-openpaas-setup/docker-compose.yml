@@ -72,7 +72,7 @@ services:
     build:
       context: ./side-service-conf
       dockerfile_inline: |
-        FROM linagora/esn-sabre:2.6.2
+        FROM linagora/esn-sabre:2.6.3
         COPY jwt_publickey /var/www/config/esn.key.pub
     environment:
       - SABRE_ENV=dev
