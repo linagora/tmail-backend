@@ -21,12 +21,8 @@ package com.linagora.tmail.mailet.rag;
 import jakarta.inject.Inject;
 
 import org.apache.james.events.Group;
-import org.apache.james.mailbox.SessionProvider;
-import org.apache.james.mailbox.store.MailboxSessionMapperFactory;
 
-import com.linagora.tmail.james.jmap.settings.JmapSettingsRepository;
-import com.linagora.tmail.rag.httpclient.OpenRagClient;
-import com.linagora.tmail.rag.utils.Partition;
+import com.linagora.tmail.rag.deletion.RagDocumentDeleter;
 
 /**
  * Backward-compatible wrapper for the renamed RagDeletionListener.
@@ -39,12 +35,8 @@ import com.linagora.tmail.rag.utils.Partition;
 public class RagDeletionListener extends com.linagora.tmail.rag.listener.RagDeletionListener {
 
     @Inject
-    public RagDeletionListener(JmapSettingsRepository jmapSettingsRepository,
-                               SessionProvider sessionProvider,
-                               MailboxSessionMapperFactory mapperFactory,
-                               Partition.Factory partitionFactory,
-                               OpenRagClient openRagClient) {
-        super(jmapSettingsRepository, sessionProvider, mapperFactory, partitionFactory, openRagClient);
+    public RagDeletionListener(RagDocumentDeleter ragDocumentDeleter) {
+        super(ragDocumentDeleter);
     }
 
     @Override

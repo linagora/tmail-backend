@@ -377,6 +377,28 @@ When disabled, the listener will not process any emails for that user.
 
 Older received emails are not pushed to the database for now.
 
+#### Removing the user's documents
+
+With `com.linagora.tmail.rag.RagDeletionModule`, the documents of a user are removed from OpenRAG, whatever their
+`ai.rag.enabled` setting:
+
+- when one of their messages is deleted;
+- when they turn `ai.rag.enabled` from `true` to `false` with `Settings/set`: a `RagPurgeTask` removing all their documents is submitted;
+- when their data is deleted (`POST /users/{username}?action=deleteData`): the `RagUserDeletionTaskStep` runs before their mailboxes are deleted.
+
+OpenRAG documents can not be listed by owner, so the purge goes through the messages of the user. Documents of users
+deleted before this behaviour are thus out of reach of TMail.
+
+To remove the documents of every user whose `ai.rag.enabled` setting is off (e.g. users who opted out before this
+behaviour), run the following WebAdmin task:
+
+```bash
+curl -XPOST http://ip:port/rag?action=purge
+```
+
+It returns the task id. The task details report `purgedUserCount`, `purgedMessageCount` and `failedMessageCount`; the
+task is `failed` when some documents could not be removed and can then be run again.
+
 To enable this functionality, add the following mount to your Docker command:
 ```bash
       --mount type=bind,source="$PWD/sample_conf/listener.xml",target="/root/conf/listeners.xml" \

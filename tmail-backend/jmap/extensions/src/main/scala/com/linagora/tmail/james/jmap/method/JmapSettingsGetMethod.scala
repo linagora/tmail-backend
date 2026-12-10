@@ -25,7 +25,7 @@ import com.linagora.tmail.james.jmap.CheckedRefined.given
 import com.linagora.tmail.james.jmap.json.{JmapSettingsSerializer => Serializer}
 import com.linagora.tmail.james.jmap.method.CapabilityIdentifier.LINAGORA_SETTINGS
 import com.linagora.tmail.james.jmap.model.{JmapSettingsGet, JmapSettingsGetResult, JmapSettingsObject}
-import com.linagora.tmail.james.jmap.settings.{JmapSettings, JmapSettingsKey, JmapSettingsRepository, JmapSettingsStateFactory, JmapSettingsValue, ReadOnlyPropertyProviderAggregator, SettingsTypeName}
+import com.linagora.tmail.james.jmap.settings.{JmapSettings, JmapSettingsKey, JmapSettingsRepository, JmapSettingsStateFactory, JmapSettingsUpdateListener, JmapSettingsValue, ReadOnlyPropertyProviderAggregator, SettingsTypeName}
 import eu.timepit.refined.auto._
 import jakarta.inject.Inject
 import org.apache.james.core.Username
@@ -81,6 +81,8 @@ class JmapSettingsMethodModule extends AbstractModule {
     Multibinder.newSetBinder(binder(), classOf[Method])
       .addBinding()
       .to(classOf[SettingsSetMethod])
+
+    Multibinder.newSetBinder(binder(), classOf[JmapSettingsUpdateListener])
 
     Multibinder.newSetBinder(binder(), classOf[TypeName])
       .addBinding()

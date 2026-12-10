@@ -62,6 +62,7 @@ import com.linagora.tmail.extension.WireMockAiServerExtension;
 import com.linagora.tmail.james.jmap.settings.JmapSettingsRepository;
 import com.linagora.tmail.james.jmap.settings.JmapSettingsRepositoryJavaUtils;
 import com.linagora.tmail.james.jmap.settings.MemoryJmapSettingsRepository;
+import com.linagora.tmail.rag.deletion.RagDocumentDeleter;
 import com.linagora.tmail.rag.httpclient.OpenRagClient;
 import com.linagora.tmail.rag.utils.Partition;
 import com.linagora.tmail.rag.utils.Workspace;
@@ -116,7 +117,7 @@ public class RagDeletionListenerTest {
         when(mapperFactory.getMailboxMapper(session)).thenReturn(mailboxMapper);
         when(messageIdMapper.findMailboxesReactive(TestMessageId.of(1))).thenReturn(reactor.core.publisher.Flux.empty());
 
-        RagDeletionListener ragDeletionListener = new RagDeletionListener(jmapSettingsRepository, sessionProvider, mapperFactory, partitionFactory, openRagClient);
+        RagDeletionListener ragDeletionListener = new RagDeletionListener(new RagDocumentDeleter(sessionProvider, mapperFactory, partitionFactory, openRagClient));
         eventBus.register(ragDeletionListener);
     }
 
@@ -150,7 +151,7 @@ public class RagDeletionListenerTest {
     }
 
     @Test
-    void shouldNotDeleteRagDocumentWhenAiRagSettingIsDisabled() {
+    void shouldDeleteRagDocumentWhenAiRagSettingIsDisabled() {
         wireMockRagServerExtension.setRagIndexerDeleteResponse(204, "");
 
         Username username = Username.of("bob@domain.tld");
@@ -171,12 +172,12 @@ public class RagDeletionListenerTest {
             "bodyBlobId",
             Optional.empty());
 
+        // The user may have indexed the message before opting out
         eventBus.dispatch(messageContentDeletionEvent, Set.of()).block();
 
         Awaitility.await()
-            .pollDelay(1, TimeUnit.SECONDS)
-            .atMost(2, TimeUnit.SECONDS)
-            .untilAsserted(() -> verify(0, deleteRequestedFor(urlMatching("/indexer/partition/.*/file/.*"))));
+            .atMost(10, TimeUnit.SECONDS)
+            .untilAsserted(() -> verify(1, deleteRequestedFor(urlMatching("/indexer/partition/.*/file/.*"))));
     }
 
     @Test
@@ -249,7 +250,7 @@ public class RagDeletionListenerTest {
     }
 
     @Test
-    void shouldNotDeleteRagDocumentWhenAiRagSettingIsNotSet() {
+    void shouldDeleteRagDocumentWhenAiRagSettingIsNotSet() {
         wireMockRagServerExtension.setRagIndexerDeleteResponse(204, "");
 
         Username username = Username.of("bob@domain.tld");
@@ -270,12 +271,12 @@ public class RagDeletionListenerTest {
             "bodyBlobId",
             Optional.empty());
 
+        // The user may have indexed the message before opting out
         eventBus.dispatch(messageContentDeletionEvent, Set.of()).block();
 
         Awaitility.await()
-            .pollDelay(1, TimeUnit.SECONDS)
-            .atMost(2, TimeUnit.SECONDS)
-            .untilAsserted(() -> verify(0, deleteRequestedFor(urlMatching("/indexer/partition/.*/file/.*"))));
+            .atMost(10, TimeUnit.SECONDS)
+            .untilAsserted(() -> verify(1, deleteRequestedFor(urlMatching("/indexer/partition/.*/file/.*"))));
     }
 
     @Test
@@ -324,7 +325,7 @@ public class RagDeletionListenerTest {
         // Alice's workspace partition is Bob's fallback partition
         Partition.Factory partitionFactory = Partition.Factory.fromWorkspacePattern("{workspace}", "{localPart}.twake.{domainName}",
             username -> Mono.justOrEmpty(Workspace.fromAttributeValue(username.equals(alice) ? "https://bob.twake.domain.tld/" : "https://other.example/")));
-        RagDeletionListener listener = new RagDeletionListener(jmapSettingsRepository, sessionProvider, mapperFactory, partitionFactory, openRagClient);
+        RagDeletionListener listener = new RagDeletionListener(new RagDocumentDeleter(sessionProvider, mapperFactory, partitionFactory, openRagClient));
 
         Mono.from(listener.reactiveEvent(contentDeletionEvent(bob))).block();
 
@@ -335,7 +336,7 @@ public class RagDeletionListenerTest {
     private RagDeletionListener workspaceListener() {
         Partition.Factory sharedWorkspacePartitionFactory = Partition.Factory.fromWorkspacePattern("{workspace}", "{localPart}.twake.{domainName}",
             any -> Mono.justOrEmpty(Workspace.fromAttributeValue("https://workplace.domain.tld/")));
-        return new RagDeletionListener(jmapSettingsRepository, sessionProvider, mapperFactory, sharedWorkspacePartitionFactory, openRagClient);
+        return new RagDeletionListener(new RagDocumentDeleter(sessionProvider, mapperFactory, sharedWorkspacePartitionFactory, openRagClient));
     }
 
     private static MailboxEvents.MessageContentDeletionEvent contentDeletionEvent(Username username) {

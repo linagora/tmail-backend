@@ -23,7 +23,7 @@ import com.linagora.tmail.james.jmap.json.JmapSettingsSerializer
 import com.linagora.tmail.james.jmap.method.CapabilityIdentifier.LINAGORA_SETTINGS
 import com.linagora.tmail.james.jmap.model.SettingsSet.OBJECT_ID
 import com.linagora.tmail.james.jmap.model.{SettingsSetError, SettingsSetRequest, SettingsSetResponse, SettingsSetUpdateRequest, SettingsUpdateResponse}
-import com.linagora.tmail.james.jmap.settings.{JmapSettingsKey, JmapSettingsRepository, ReadOnlyPropertyProviderAggregator, SettingsTypeName}
+import com.linagora.tmail.james.jmap.settings.{JmapSettings, JmapSettingsKey, JmapSettingsRepository, JmapSettingsUpdateListener, ReadOnlyPropertyProviderAggregator, SettingsTypeName}
 import eu.timepit.refined.auto._
 import jakarta.inject.{Inject, Named}
 import org.apache.james.core.Username
@@ -40,6 +40,7 @@ import org.apache.james.jmap.method.{InvocationWithContext, MethodRequiringAccou
 import org.apache.james.jmap.routes.SessionSupplier
 import org.apache.james.mailbox.MailboxSession
 import org.apache.james.metrics.api.MetricFactory
+import org.slf4j.{Logger, LoggerFactory}
 import play.api.libs.json.JsObject
 import reactor.core.scala.publisher.{SFlux, SMono}
 
@@ -103,12 +104,17 @@ case class SettingsUpdateFailure(id: String, exception: Throwable) extends Setti
   override def oldState: Option[UuidState] = None
 }
 
+object SettingsSetMethod {
+  private val LOGGER: Logger = LoggerFactory.getLogger(classOf[SettingsSetMethod])
+}
+
 class SettingsSetMethod @Inject()(@Named(InjectionKeys.JMAP) eventBus: EventBus,
                                   val jmapSettingsRepository: JmapSettingsRepository,
                                   val readOnlyPropertyProviderAggregator: ReadOnlyPropertyProviderAggregator,
                                   val metricFactory: MetricFactory,
                                   val sessionSupplier: SessionSupplier,
-                                  val sessionTranslator: SessionTranslator) extends MethodRequiringAccountId[SettingsSetRequest] {
+                                  val sessionTranslator: SessionTranslator,
+                                  val updateListeners: java.util.Set[JmapSettingsUpdateListener]) extends MethodRequiringAccountId[SettingsSetRequest] {
 
   override val methodName: MethodName = MethodName("Settings/set")
 
@@ -120,6 +126,13 @@ class SettingsSetMethod @Inject()(@Named(InjectionKeys.JMAP) eventBus: EventBus,
   override def doProcess(capabilities: Set[CapabilityIdentifier], invocation: InvocationWithContext, mailboxSession: MailboxSession, request: SettingsSetRequest): SMono[InvocationWithContext] = {
     DelegatedAccountPrecondition.acceptOnlyOwnerRequest(mailboxSession, request.accountId)
 
+    settingsBeforeUpdate(mailboxSession.getUser)
+      .flatMap(before => processUpdate(invocation, mailboxSession, request)
+        .flatMap(result => notifyUpdateListeners(mailboxSession.getUser, before)
+          .`then`(SMono.just(result))))
+  }
+
+  private def processUpdate(invocation: InvocationWithContext, mailboxSession: MailboxSession, request: SettingsSetRequest): SMono[InvocationWithContext] =
     (for {
       updateResults <- update(mailboxSession, request)
       currentStateIfAllUpdatesFailed <- retrieveCurrentStateIfAllUpdatesFailed(mailboxSession, updateResults)
@@ -131,7 +144,30 @@ class SettingsSetMethod @Inject()(@Named(InjectionKeys.JMAP) eventBus: EventBus,
         .`then`(SMono.just(InvocationWithContext(response, invocation.processingContext)))
     })
       .flatMap(publisher => publisher)
-  }
+
+  private def settingsBeforeUpdate(username: Username): SMono[Option[JmapSettings]] =
+    if (updateListeners.isEmpty) {
+      SMono.just(None)
+    } else {
+      currentSettings(username).map(Some(_))
+    }
+
+  private def currentSettings(username: Username): SMono[JmapSettings] =
+    SMono(jmapSettingsRepository.get(username))
+      .defaultIfEmpty(JmapSettingsUpdateListener.NO_SETTINGS)
+
+  private def notifyUpdateListeners(username: Username, maybeBefore: Option[JmapSettings]): SMono[Unit] =
+    SMono.justOrEmpty(maybeBefore)
+      .flatMap(before => currentSettings(username)
+        .filter(after => after.settings != before.settings)
+        .flatMap(after => SFlux.fromIterable(updateListeners.asScala)
+          .flatMap(listener => SMono(listener.onUpdate(username, before, after))
+            .onErrorResume(error => {
+              SettingsSetMethod.LOGGER.error("Settings update listener {} failed for {}", listener.getClass.getName, username.asString(), error)
+              SMono.empty
+            }))
+          .`then`()))
+      .`then`()
 
   private def dispatchSettingsChangeEvent(username: Username, oldState: UuidState, newState: UuidState): SMono[Void] = {
     def noSettingsChange: Boolean = oldState.equals(newState)
