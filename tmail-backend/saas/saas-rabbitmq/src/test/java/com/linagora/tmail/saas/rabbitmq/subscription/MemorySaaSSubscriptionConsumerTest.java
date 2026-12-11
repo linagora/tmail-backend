@@ -74,7 +74,8 @@ class MemorySaaSSubscriptionConsumerTest implements SaaSSubscriptionConsumerCont
                 maxQuotaManager,
                 userQuotaRootResolver,
                 rateLimitingRepository),
-            new SaaSSubscriptionOverrideRemovedHandler(maxQuotaManager,
+            new SaaSSubscriptionOverrideRemovedHandler(saasAccountRepository,
+                maxQuotaManager,
                 userQuotaRootResolver,
                 rateLimitingRepository),
             SubscriptionConsumerConfig.DEFAULT);
