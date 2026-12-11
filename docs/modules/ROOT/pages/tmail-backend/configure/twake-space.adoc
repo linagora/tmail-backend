@@ -15,6 +15,9 @@ the `TMailValidRcptHandler` RCPT hook.
 The extension is loaded when `twp.properties` contains `space.enabled=true`. Without the file, or with `space.enabled=false`,
 nothing of it runs: no queue, no listener, no route.
 
+If the deprecated `space.properties` is still there, removing `twp.properties` is not enough to disable the extension:
+set `space.enabled=false` in `twp.properties`, or remove `space.properties` too.
+
 .Minimal twp.properties
 [source,properties]
 ----

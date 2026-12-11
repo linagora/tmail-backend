@@ -27,6 +27,7 @@ import java.time.Duration;
 import org.apache.james.server.core.configuration.Configuration;
 import org.apache.james.server.core.filesystem.FileSystemImpl;
 import org.apache.james.utils.PropertiesProvider;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -36,6 +37,8 @@ import com.linagora.tmail.space.SpaceConfiguration;
 import com.linagora.tmail.space.SpaceModuleChooserConfiguration;
 
 class TWPExtensionConfigurationTest {
+    private static final String FAIL_ON_MISSING_CONFIGURATION = "james.fail.on.missing.configuration";
+
     @TempDir
     Path workingDirectory;
 
@@ -48,6 +51,11 @@ class TWPExtensionConfigurationTest {
             .workingDirectory(workingDirectory.toString())
             .build();
         testee = new PropertiesProvider(new FileSystemImpl(configuration.directories()), configuration.configurationPath());
+    }
+
+    @AfterEach
+    void tearDown() {
+        System.clearProperty(FAIL_ON_MISSING_CONFIGURATION);
     }
 
     @Test
@@ -93,6 +101,30 @@ class TWPExtensionConfigurationTest {
     void twpPropertiesShouldWinOverTheDeprecatedSpaceProperties() throws Exception {
         write("twp.properties", "space.enabled=false");
         write("space.properties", "enabled=true");
+
+        assertThat(SpaceModuleChooserConfiguration.parse(testee).enabled()).isFalse();
+    }
+
+    @Test
+    void ignoredSpacePropertiesShouldNotBeLoaded() throws Exception {
+        write("twp.properties", "space.enabled=true");
+        write("space.properties", "space.queue=${env:REMOVED_SPACE_QUEUE}");
+
+        assertThat(SpaceModuleChooserConfiguration.parse(testee).enabled()).isTrue();
+    }
+
+    @Test
+    void spacePropertiesShouldNotRequireTwpPropertiesWhenFailingOnMissingConfiguration() throws Exception {
+        System.setProperty(FAIL_ON_MISSING_CONFIGURATION, "true");
+        write("space.properties", "enabled=true");
+
+        assertThat(SpaceModuleChooserConfiguration.parse(testee).enabled()).isTrue();
+    }
+
+    @Test
+    void twpPropertiesShouldNotRequireSpacePropertiesWhenFailingOnMissingConfiguration() throws Exception {
+        System.setProperty(FAIL_ON_MISSING_CONFIGURATION, "true");
+        write("twp.properties", "mailUsage.exchange=storage");
 
         assertThat(SpaceModuleChooserConfiguration.parse(testee).enabled()).isFalse();
     }
