@@ -49,14 +49,12 @@ public class TWPExtensionConfiguration {
         return read(propertiesProvider, SPACE);
     }
 
-    /** Apart from {@link #space}, which is called several times at startup. */
+    /**
+     * Apart from {@link #space}, which is called several times at startup. Once ignored, the deprecated file is not even
+     * loaded, so that a stale content, like a reference to a removed environment variable, can not prevent startup.
+     */
     public static void warnAboutDeprecatedSpaceProperties(PropertiesProvider propertiesProvider) throws ConfigurationException {
-        if (read(propertiesProvider, SPACE).isEmpty()) {
-            return;
-        }
-        if (section(propertiesProvider, SPACE).isPresent()) {
-            LOGGER.warn("space.properties is ignored, as twp.properties holds 'space.*' keys");
-        } else {
+        if (section(propertiesProvider, SPACE).isEmpty() && read(propertiesProvider, SPACE).isPresent()) {
             LOGGER.warn("space.properties is deprecated: move its keys to twp.properties, with the 'space.' prefix");
         }
     }
@@ -72,10 +70,11 @@ public class TWPExtensionConfiguration {
             .filter(section -> !section.isEmpty());
     }
 
+    /** Both files are optional, even with {@code james.fail.on.missing.configuration}: one replaces the other. */
     private static Optional<Configuration> read(PropertiesProvider propertiesProvider, String file) throws ConfigurationException {
         try {
             return Optional.of(propertiesProvider.getConfiguration(file));
-        } catch (FileNotFoundException e) {
+        } catch (FileNotFoundException | PropertiesProvider.MissingConfigurationFile e) {
             return Optional.empty();
         }
     }

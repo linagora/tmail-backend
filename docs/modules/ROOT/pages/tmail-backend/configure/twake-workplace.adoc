@@ -90,8 +90,9 @@ longer counted.
 
 Each node reports a mailbox at most once per window, so several nodes handling changes of the same mailbox each send
 a report: a consumer keeps the one with the latest `measuredAt`. A node that stops
-ends its windows at once and sends their reports. The windows are kept in memory, and a failed report is only logged, so
-the reports of a crashed node or a RabbitMQ outage are lost until the next change: the
+ends its windows at once and sends their reports, for 10 seconds at most: those not sent by then are lost. The windows
+are kept in memory, and a failed report is only logged, so the reports of a crashed node or a RabbitMQ outage are lost
+too, until the next change: the
 xref:tmail-backend/webadmin.adoc#_mail_usage_reports[mail usage report task], run from a webadmin cron, catches them
 up for the mailboxes that still exist. The lost report of a deleted team mailbox is not caught up. Run the task once
 after enabling the module, for the mailboxes that already exist.
