@@ -22,7 +22,6 @@ import static com.linagora.tmail.james.app.PostgresTmailConfiguration.EventBusIm
 
 import org.apache.james.ClockExtension;
 import org.apache.james.DockerOpenSearchExtension;
-import org.apache.james.GuiceJamesServer;
 import org.apache.james.JamesServerBuilder;
 import org.apache.james.JamesServerExtension;
 import org.apache.james.SearchConfiguration;
@@ -30,8 +29,6 @@ import org.apache.james.backends.postgres.PostgresExtension;
 import org.apache.james.jmap.rfc8621.contract.EmailQueryMethodContract;
 import org.apache.james.jmap.rfc8621.contract.probe.DelegationProbeModule;
 import org.apache.james.utils.GuiceProbe;
-import org.junit.jupiter.api.Disabled;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
 import com.google.inject.multibindings.Multibinder;
@@ -79,11 +76,4 @@ public class PostgresEmailQueryMethodTest implements EmailQueryMethodContract {
         .extension(new ClockExtension())
         .lifeCycle(JamesServerExtension.Lifecycle.PER_CLASS)
         .build();
-
-    @Test
-    @Override
-    @Disabled("JAMES-3377 Not supported for in-memory event bus test" +
-        "Do not attempt message parsing a performs a full match on the raw message content")
-    public void emailQueryFilterByTextShouldIgnoreAttachmentContent(GuiceJamesServer server) {
-    }
 }
