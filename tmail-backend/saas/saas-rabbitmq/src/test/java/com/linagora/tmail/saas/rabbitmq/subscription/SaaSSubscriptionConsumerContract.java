@@ -33,6 +33,7 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import org.apache.james.backends.rabbitmq.RabbitMQExtension;
+import org.apache.james.core.Domain;
 import org.apache.james.core.Username;
 import org.apache.james.core.quota.QuotaSizeLimit;
 import org.apache.james.mailbox.exception.MailboxException;
@@ -607,6 +608,31 @@ public interface SaaSSubscriptionConsumerContract {
             assertThat(Mono.from(rateLimitingRepository().getRateLimiting(ALICE)).block())
                 .isEqualTo(RateLimitingDefinition.EMPTY_RATE_LIMIT);
         });
+    }
+
+    @Test
+    default void overrideRemovedShouldBringBackTheDomainSaaSAccount() {
+        SaaSAccount domainAccount = new SaaSAccount(true, false, Set.of(SaaSRagEnabled.FEATURE));
+        Mono.from(saasAccountRepository().upsertSaasAccount(Domain.of("james.org"), domainAccount)).block();
+        publishAmqpSaaSSubscriptionMessage(String.format("""
+            {
+                "internalEmail": "%s",
+                "isPaying": true,
+                "canUpgrade": false,
+                "features": {
+                    "ai": {
+                        "scribe": true
+                    }
+                }
+            }
+            """, ALICE.asString()));
+        await.untilAsserted(() -> assertThat(Mono.from(saasAccountRepository().getSaaSAccount(ALICE)).block())
+            .isEqualTo(new SaaSAccount(false, true, Set.of(SaaSScribeEnabled.FEATURE))));
+
+        publishOverrideRemoved(ALICE);
+
+        await.untilAsserted(() -> assertThat(Mono.from(saasAccountRepository().getSaaSAccount(ALICE)).block())
+            .isEqualTo(domainAccount));
     }
 
     @Test

@@ -25,22 +25,26 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.linagora.tmail.rate.limiter.api.RateLimitingRepository;
+import com.linagora.tmail.saas.api.SaaSAccountRepository;
 
 import reactor.core.publisher.Mono;
 
-// The member is back on their organization's plan: dropping the limits
+// The member is back on their organization's plan: dropping the account and limits
 // `subscription.changed` set for them lets the domain's apply again.
 public class SaaSSubscriptionOverrideRemovedHandler implements SaaSMessageHandler {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SaaSSubscriptionOverrideRemovedHandler.class);
 
+    private final SaaSAccountRepository saasAccountRepository;
     private final MaxQuotaManager maxQuotaManager;
     private final UserQuotaRootResolver userQuotaRootResolver;
     private final RateLimitingRepository rateLimitingRepository;
 
-    public SaaSSubscriptionOverrideRemovedHandler(MaxQuotaManager maxQuotaManager,
+    public SaaSSubscriptionOverrideRemovedHandler(SaaSAccountRepository saasAccountRepository,
+                                                  MaxQuotaManager maxQuotaManager,
                                                   UserQuotaRootResolver userQuotaRootResolver,
                                                   RateLimitingRepository rateLimitingRepository) {
+        this.saasAccountRepository = saasAccountRepository;
         this.maxQuotaManager = maxQuotaManager;
         this.userQuotaRootResolver = userQuotaRootResolver;
         this.rateLimitingRepository = rateLimitingRepository;
@@ -54,7 +58,8 @@ public class SaaSSubscriptionOverrideRemovedHandler implements SaaSMessageHandle
 
     public Mono<Void> handleMessage(SaaSSubscriptionOverrideRemovedMessage message) {
         Username username = Username.of(message.internalEmail());
-        return Mono.from(maxQuotaManager.removeMaxStorageReactive(userQuotaRootResolver.forUser(username)))
+        return Mono.from(saasAccountRepository.deleteSaaSAccount(username))
+            .then(Mono.from(maxQuotaManager.removeMaxStorageReactive(userQuotaRootResolver.forUser(username))))
             .then(Mono.from(rateLimitingRepository.revokeRateLimiting(username)))
             .doOnSuccess(any -> LOGGER.info("Removed the subscription override of user: {}", username));
     }
