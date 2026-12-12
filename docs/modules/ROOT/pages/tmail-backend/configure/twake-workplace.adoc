@@ -138,11 +138,17 @@ it is set, and on the one of `rabbitmq.uri` otherwise, the CloudEvents `com.twak
 
 A state that cannot be stored goes to the `tmail-quota-states-dead-letter` queue.
 
-`quota-states.properties` is optional:
+The `quotaStates.*` keys of `twp.properties` are optional:
 
-- `exchange`: the topic exchange Twake Quota publishes on. Defaults to `quota`.
-- `queue`: the queue to consume. Defaults to `tmail-quota-states`.
-- `deadLetterQueue`: Defaults to `tmail-quota-states-dead-letter`.
+- `quotaStates.exchange`: the topic exchange Twake Quota publishes on. Defaults to `quota`.
+- `quotaStates.queue`: the queue to consume. Defaults to `tmail-quota-states`.
+- `quotaStates.deadLetterQueue`: Defaults to `tmail-quota-states-dead-letter`.
+
+....
+quotaStates.exchange=quota
+quotaStates.queue=tmail-quota-states
+quotaStates.deadLetterQueue=tmail-quota-states-dead-letter
+....
 
 == Configuring Software as a Service Integration
 
