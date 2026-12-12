@@ -36,6 +36,7 @@ public class TWPExtensionConfiguration {
     private static final String TWP = "twp";
     private static final String SPACE = "space";
     private static final String MAIL_USAGE = "mailUsage";
+    private static final String QUOTA_STATES = "quotaStates";
 
     /**
      * The {@code space.*} keys, without their prefix. Read from the deprecated {@code space.properties}, whose keys
@@ -62,6 +63,11 @@ public class TWPExtensionConfiguration {
     /** The {@code mailUsage.*} keys, without their prefix. */
     public static Optional<Configuration> mailUsage(PropertiesProvider propertiesProvider) throws ConfigurationException {
         return section(propertiesProvider, MAIL_USAGE);
+    }
+
+    /** The {@code quotaStates.*} keys, without their prefix. */
+    public static Optional<Configuration> quotaStates(PropertiesProvider propertiesProvider) throws ConfigurationException {
+        return section(propertiesProvider, QUOTA_STATES);
     }
 
     private static Optional<Configuration> section(PropertiesProvider propertiesProvider, String prefix) throws ConfigurationException {

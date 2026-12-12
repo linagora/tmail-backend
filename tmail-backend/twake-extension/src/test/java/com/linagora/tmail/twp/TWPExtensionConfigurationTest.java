@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.linagora.tmail.quota.MailUsageConfiguration;
+import com.linagora.tmail.quota.QuotaStatesConfiguration;
 import com.linagora.tmail.space.SpaceConfiguration;
 import com.linagora.tmail.space.SpaceModuleChooserConfiguration;
 
@@ -62,6 +63,7 @@ class TWPExtensionConfigurationTest {
     void shouldBeEmptyWithoutFile() throws Exception {
         assertThat(TWPExtensionConfiguration.space(testee)).isEmpty();
         assertThat(TWPExtensionConfiguration.mailUsage(testee)).isEmpty();
+        assertThat(TWPExtensionConfiguration.quotaStates(testee)).isEmpty();
         assertThat(SpaceModuleChooserConfiguration.parse(testee).enabled()).isFalse();
     }
 
@@ -140,6 +142,19 @@ class TWPExtensionConfigurationTest {
 
         assertThat(configuration.exchange()).isEqualTo("storage");
         assertThat(configuration.window()).isEqualTo(Duration.ofSeconds(30));
+    }
+
+    @Test
+    void quotaStatesShouldBeReadFromTwpProperties() throws Exception {
+        write("twp.properties", """
+            mailUsage.exchange=storage
+            quotaStates.exchange=twake-quota
+            quotaStates.queue=states
+            quotaStates.deadLetterQueue=states-dead-letter
+            """);
+
+        assertThat(QuotaStatesConfiguration.from(TWPExtensionConfiguration.quotaStates(testee).orElseThrow()))
+            .isEqualTo(new QuotaStatesConfiguration("twake-quota", "states", "states-dead-letter"));
     }
 
     private void write(String file, String content) throws Exception {

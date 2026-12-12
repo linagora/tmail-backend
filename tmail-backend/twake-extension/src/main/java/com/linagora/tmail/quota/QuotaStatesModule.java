@@ -20,7 +20,6 @@ package com.linagora.tmail.quota;
 
 import static com.linagora.tmail.saas.rabbitmq.TWPConstants.TWP_INJECTION_KEY;
 
-import java.io.FileNotFoundException;
 
 import jakarta.inject.Named;
 import jakarta.inject.Singleton;
@@ -47,6 +46,7 @@ import com.google.inject.multibindings.Multibinder;
 import com.google.inject.multibindings.ProvidesIntoSet;
 import com.linagora.tmail.rabbitmq.ManagedRabbitMQConsumer;
 import com.linagora.tmail.team.TeamMailboxRepository;
+import com.linagora.tmail.twp.TWPExtensionConfiguration;
 
 import reactor.core.publisher.Mono;
 import reactor.rabbitmq.Sender;
@@ -59,7 +59,7 @@ import reactor.rabbitmq.Sender;
  * guice.extension.module=com.linagora.tmail.quota.QuotaStatesModule
  * }</pre>
  *
- * It needs TMail to run with RabbitMQ, and reads the optional {@code quota-states.properties}.
+ * It needs TMail to run with RabbitMQ, and reads the optional {@code quotaStates.*} keys of {@code twp.properties}.
  */
 public class QuotaStatesModule extends AbstractModule {
     private static final String QUOTA_STATES_CONSUMER = "quota-states-consumer";
@@ -76,11 +76,9 @@ public class QuotaStatesModule extends AbstractModule {
     @Provides
     @Singleton
     QuotaStatesConfiguration provideConfiguration(PropertiesProvider propertiesProvider) throws ConfigurationException {
-        try {
-            return QuotaStatesConfiguration.from(propertiesProvider.getConfiguration("quota-states"));
-        } catch (FileNotFoundException e) {
-            return QuotaStatesConfiguration.DEFAULT;
-        }
+        return TWPExtensionConfiguration.quotaStates(propertiesProvider)
+            .map(QuotaStatesConfiguration::from)
+            .orElse(QuotaStatesConfiguration.DEFAULT);
     }
 
     @Provides
