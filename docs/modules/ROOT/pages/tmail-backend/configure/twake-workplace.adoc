@@ -112,6 +112,44 @@ mailUsage.window=1m
 mailUsage.publishConfirms=false
 ....
 
+== Twake Quota states
+
+The Twake Workplace quota service, Twake Quota, sums the storage of an organization across Drive and Mail and publishes
+the state of the organization's pool and of each member. The quota states module refuses new messages in a mailbox
+whose pool or member is `exceeded`, with the current over quota errors: a bounce on delivery, `OVERQUOTA` on IMAP
+`APPEND`, `overQuota` on JMAP. It is disabled by default. To enable it, load its Guice module in
+`extensions.properties`:
+
+....
+guice.extension.module=com.linagora.tmail.quota.QuotaStatesModule
+....
+
+It requires TMail to run with RabbitMQ. It consumes on the server of `twp.rabbitmq.uri` in `rabbitmq.properties` when
+it is set, and on the one of `rabbitmq.uri` otherwise, the CloudEvents `com.twake.quota.pool.changed.v1` and
+`com.twake.quota.member.changed.v1`:
+
+- A pool state applies to every user and team mailbox of `data.pool.domain`, a member state to the mailbox of
+`data.member.internalEmail`.
+- The latest states are stored as the read only annotations `/shared/vendor/twake/quota/pool` and
+`/shared/vendor/twake/quota/member` of the user INBOX and of the team mailbox root, for example
+`{"level":"exceeded","version":42}`. A state whose `version` is not above the stored one is dropped.
+- A mailbox created after the last state gets one with the next state Twake Quota publishes.
+- While refused, a mailbox reports a storage limit equal to its usage, on IMAP `GETQUOTA` and JMAP `Quota/get` too.
+
+A state that cannot be stored goes to the `tmail-quota-states-dead-letter` queue.
+
+The `quotaStates.*` keys of `twp.properties` are optional:
+
+- `quotaStates.exchange`: the topic exchange Twake Quota publishes on. Defaults to `quota`.
+- `quotaStates.queue`: the queue to consume. Defaults to `tmail-quota-states`.
+- `quotaStates.deadLetterQueue`: Defaults to `tmail-quota-states-dead-letter`.
+
+....
+quotaStates.exchange=quota
+quotaStates.queue=tmail-quota-states
+quotaStates.deadLetterQueue=tmail-quota-states-dead-letter
+....
+
 == Configuring Software as a Service Integration
 
 SaaS (Software as a Service) integration allows TMail to manage user plans and associated capabilities based on their SaaS subscriptions, (e.g., free, standard, premium). This integration is optional, disabled by default, and can be enabled by loading the corresponding Guice module.
