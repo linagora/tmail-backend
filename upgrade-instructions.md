@@ -83,6 +83,156 @@ reads them, such as the gateway, must use the names above.
 - Extensions injecting the shared `StreamingChatLanguageModel` must inject `ChatModelProvider` and get the model of each call
 with `forCall(AiCall)`.
 
+### Twake Workplace quota: new mail refused when the pool or the member is exceeded
+
+Concerned product: TMail with the Twake Workplace quota extension (`twp.properties`)
+
+New mail is now refused when the Twake Workplace quota pool or the member is exceeded. The mailbox size usage is also reported to the Twake Workplace quota service.
+
+The `quotaStates.*` keys of `twp.properties` replace `quota-states.properties`, as the `mailUsage.*` keys already do for the mail usage module. A deployment that configured quota states in `quota-states.properties` must move its keys to `twp.properties` under the `quotaStates.` prefix. Check that the quota service settings of `twp.properties` are complete before upgrading, since the refusal of new mail relies on them.
+
+### User flags per message are limited
+
+Concerned product: all
+
+A message can no longer hold more than 128 user flags (JMAP keywords), nor user flags whose total UTF-8 size exceeds 4096 bytes. Adding a flag beyond either limit is rejected:
+- IMAP answers `NO [LIMIT]` (RFC 5530).
+- JMAP answers the `tooManyKeywords` SetError (RFC 8621) on `Email/set` and `Email/import`.
+- IMAP `APPEND` is refused when the provided flags exceed the limits.
+
+Removing user flags remains possible on messages that already exceed the limits. The limits can be changed with these JVM system properties (`jvm.properties`):
+- `james.mailbox.max.user.flags.per.message` (default `128`)
+- `james.mailbox.max.user.flags.total.size` (default `4096`)
+
+Before upgrading, check that no client or integration relies on more user flags than this, and raise the properties if it does.
+
+### AES blob store: reading a blob over the maximum size now fails
+
+Concerned product: deployments encrypting blobs with `AESBlobStoreDAO` (`blob.properties`, `james.blob.aes.blob.max.size`)
+
+Reading a blob larger than `james.blob.aes.blob.max.size` used to return its first bytes followed by a normal end of stream, giving partial content that looked complete. It now fails with an `IOException`. The limit is also parsed as a long, so values of 2G or more work.
+
+Make sure `james.blob.aes.blob.max.size` is at least as big as the largest blob stored, otherwise reads of those blobs fail after the upgrade.
+
+## 1.0.24-rc2
+
+### space.properties becomes twp.properties
+
+Concerned product: TMail with the Twake Space extension enabled (`enabled=true` in `space.properties`)
+
+`space.properties` is deprecated, but still read: nothing has to be done to upgrade. To migrate, move its keys to
+`twp.properties` with the `space.` prefix (`enabled` becomes `space.enabled`), except for `space.exchange` which keeps
+its name. Move them all at once: `space.properties` is ignored as soon as `twp.properties` holds one `space.*` key.
+
+### AI quota refusals
+
+Concerned product: all TMail products running the AI features (`ai.properties`)
+
+Behaviour changes, when the AI gateway refuses a call because a quota is used up:
+- `AiBot/Suggest` answers an error of type `ai_quota_exceeded` (with `window`, `resetsAt` and `description`) instead of
+`serverFail`.
+- The AI bot mailet replies to the sender which limit is reached and when it resets, instead of failing the mail.
+- The label classifier leaves the mail unclassified, without retrying it nor dead-lettering its event.
+
+### Feature gating per SaaS subscription
+
+Concerned product: Distributed TMail, Postgres TMail running the SaaS module
+
+Add a `features` column to the `user` and `domains` tables. It stores the features granted by SaaS subscription messages,
+such as `ai.scribe`, read by the `com.linagora.tmail.saas.filter.SaaSScribeEnabled` filter. Later features need no schema
+change.
+
+**IMPORTANT: These commands must be executed BEFORE deploying the new version**, in the TMail keyspace for Cassandra
+(`USE <keyspace>;` first), and in the schema set by `database.schema` of `postgres.properties` for Postgres (`public`
+by default).
+
+#### Cassandra
+
+```cql
+ALTER TABLE user ADD features set<text>;
+ALTER TABLE domains ADD features set<text>;
+```
+
+#### Postgres
+
+```sql
+ALTER TABLE users ADD COLUMN IF NOT EXISTS features VARCHAR[];
+ALTER TABLE domains ADD COLUMN IF NOT EXISTS features VARCHAR[];
+```
+
+Switching `ai.jmap.capability.applyWhen` to `SaaSScribeEnabled` turns Scribe off for every account until the billing
+system has published its subscriptions again with the `ai` feature.
+
+### AI calls name their user
+
+Concerned product: all TMail products running the AI features (`ai.properties`)
+
+Every model call (label classifier, reply suggestion, Scribe relay, AI bot) now names the user it is counted against
+(`user` body field and `x-litellm-customer-id` header, `email:<address>`) and its kind (`x-twake-service-detail` and
+`x-twake-initiator` headers), for the per-user quotas of the deployment's AI gateway (LiteLLM). To go through the
+gateway, set `baseURL` / `scribe.url` to it and `apiKey` / `scribe.token` to the key it issued to Twake Mail.
+
+The kinds are `mail.classifier` (initiator `system`), `mail.suggestion`, `mail.scribe` and `mail.bot` (initiator `user`).
+The Scribe relay also writes the kind and the initiator in the `metadata` of the request body, as `service_detail` and
+`initiator`.
+
+Behaviour changes:
+- Earlier builds of this feature used other names: the headers `x-ai-call-kind` and `x-ai-call-initiator`, the `metadata`
+key `kind` (now `service_detail`), and the kinds `mail-classifier`, `reply-suggestion`, `scribe` and `bot`. Whatever
+reads them, such as the gateway, must use the names above.
+- The Scribe relay rejects request bodies that are not a JSON object with a `400` status instead of forwarding them.
+- The AI bot mailet no longer answers mails without sender.
+- Extensions injecting the shared `StreamingChatLanguageModel` must inject `ChatModelProvider` and get the model of each call
+with `forCall(AiCall)`.
+
+### Migration proxy: the blob store and the mail queue are now persistent
+
+Concerned products: deployments of the migration proxy
+
+The migration proxy now follows the module choice of the Postgres Twake Mail app. The mail queue is the embedded ActiveMQ one for a single proxy, or the RabbitMQ one when a `rabbitmq.properties` file is present. The blob store, which used to be in memory, is now chosen by `blob.properties`. With the in-memory blob store, the Postgres mail repositories lost the content of their mails on restart.
+
+Provide a `blob.properties` configured for your storage, and a `rabbitmq.properties` if several proxies must share the mail queue.
+
+### RAG: indexing in the Twake Workplace partition of the user
+
+Concerned products: deployments using Twake Assistant with OpenRAG (`openrag.partition.pattern`)
+
+Twake Assistant searches the OpenRAG partition named after the host of the user's Twake Workplace instance, which cannot be derived from the mail address. `openrag.partition.pattern` now accepts a `{workspace}` placeholder. It is filled with the host of the URL held by an LDAP attribute of the user entry, set by `openrag.partition.workspace.ldap.attribute` (`twakeWorkspaceUrl` by default).
+
+No change is needed to keep the current partitions. To index in the Workplace partitions, use `{workspace}` in `openrag.partition.pattern` and make sure the LDAP attribute is populated. Mails indexed before the user got a workspace stay in the fallback partition. Their deletion from the fallback partition is handled.
+
+### Account activity events are published on the Twake Workplace RabbitMQ
+
+Concerned products: distributed deployments using `AccountActivityListener` (`com.twake.mail.email.received.v1` events)
+
+The listener used to publish on the `rabbitmq.uri` of TMail. When TMail has its own vhost, the events landed on an activity exchange that no Twake Workplace consumer reads. They are now published with the connection resolved as `twp.rabbitmq.uri` if set, otherwise the RabbitMQ of TMail.
+
+If you set `twp.rabbitmq.uri`, check that the Twake Workplace vhost it points to declares the activity exchange. Events now go there and no longer to the TMail vhost.
+
+### ManageSieve and POP3: authentication requires TLS by default
+
+Concerned products: deployments with ManageSieve or POP3 servers (`managesieveserver.xml`, `pop3server.xml`) that do not set `auth.requireSSL`
+
+`PLAIN` and OAuth authentication are now refused over clear text until `STARTTLS` succeeds when `auth.requireSSL` is not configured. Deployments that intentionally allow clear-text authentication must set `<requireSSL>false</requireSSL>` in the `<auth>` block of each concerned server entry.
+
+### JMX: the connector requires credentials
+
+Concerned products: all
+
+The JMX connector no longer starts without credentials, unless `jmx.authentication.disabled=true` is set. It now listens only on the configured address, and the RMI registry refuses to rebind the connector entry. Before upgrading, check that the JMX password and access files are configured. Set `jmx.authentication.disabled=true` only on a trusted network.
+
+### RabbitMQ and AMQP forwarding: `amqps` URIs validate certificates and default to port 5671
+
+Concerned products: deployments using an `amqps://` URI in `rabbitmq.properties` or in the `AmqpForwardAttribute` mailet
+
+An `amqps` RabbitMQ URI now applies the configured TLS validation and defaults to port `5671`. `AmqpForwardAttribute` with an `amqps` URI now validates the broker certificate. A broker with a self-signed or private-CA certificate must have its CA added to the trust store, or the `ssl.*` settings of `rabbitmq.properties` adapted. Declare the port explicitly if the broker does not listen on `5671`.
+
+### Sample configurations: no JWT public key is shipped
+
+Concerned products: deployments reusing the sample configurations (`jwt_publickey`)
+
+The sample configurations no longer contain a JWT public key. Provide the public key matching the keys used to sign your administration tokens (`jwt_publickey`, and the `jwt` settings of `webadmin.properties`). Without it, JWT authentication cannot work.
+
 ## 1.0.24-rc1
 
 Note: this section is in progress. It will be updated during all the development process until the release.
