@@ -14,6 +14,21 @@ You can also find more detailed instructions for releases under the respective s
 
 ## Unreleased
 
+### Vacation replies go to the envelope sender
+
+Concerned product: all TMail products
+
+The `VacationMailet` of the shipped `mailetcontainer.xml` sets `<replyMode>envelope</replyMode>`: the vacation reply goes
+to the MAIL FROM of the received mail, as before TMail 1.0.14, instead of its `Reply-To` (or `From`) header. After a
+redirection rewriting the envelope sender, the reply now goes to the redirecting party. Deployments with their own
+`mailetcontainer.xml` should add it to their `VacationMailet`:
+
+```xml
+<mailet match="All" class="VacationMailet">
+    <replyMode>envelope</replyMode>
+</mailet>
+```
+
 ### space.properties becomes twp.properties
 
 Concerned product: TMail with the Twake Space extension enabled (`enabled=true` in `space.properties`)
