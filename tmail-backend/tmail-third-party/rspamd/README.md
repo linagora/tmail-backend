@@ -17,6 +17,19 @@ Its routes are served by the controller worker, under `/plugins/tmail/`, with th
 - `GET /plugins/tmail/bayes?user=bob@domain.tld`: the messages learnt for the per user Bayes of a user, read from
   the Redis hash `RSbob@domain.tld` (`learns_spam`, `learns_ham`), and the `min_learns` of the classifier. Answers
   `409` when the classifier is not per user (`per_user = true`).
+- `POST /plugins/tmail/bayes_delete?user=bob@domain.tld`: deletes the per user Bayes of a user, its statistics and
+  its tokens (`RSbob@domain.tld_*`).
+- `POST /plugins/tmail/bayes_rename?user=bob@domain.tld&new_user=robert@domain.tld`: merges the per user Bayes of a
+  user into the one of its new name, adding the counts when the new name already has some. Answers `501` when the
+  Bayes is sharded over several Redis servers and the two names are on different ones.
+
+The tokens of a user are not indexed: these two `SCAN` the Redis keys, a slice per call so that Redis is never blocked
+long. They take the `cursor` and `pending` key the previous call returned, until the cursor is `0`. A call examines at
+most `scan_steps` times `scan_count` keys (100 times 1000), and stops once it found `max_keys` tokens (1000): set them
+in `local.d/tmail.conf`. Whatever the size of the Bayes of the user, a run scans the whole database: on a large one,
+it takes some time.
+
+They need the controller `enable_password`, when the controller has one.
 
 ## WebAdmin
 
@@ -44,3 +57,17 @@ curl -XGET http://ip:port/rspamd/users/bob@domain.tld
 - `503`: Rspamd lacks the `tmail` plugin (use the `linagora/rspamd` image), or does not use per user Bayes.
 
 The answer has one section per kind of information, so that more can be added.
+
+## User deletion and rename
+
+With the Rspamd extension, the per user Bayes follows the user:
+
+- the deletion of the user data (`DELETE /users/{user}?action=deleteData`) deletes it: the tokens derive from the
+  content of the mails of the user;
+- the rename of a user (`POST /users/{old}/rename/{new}`) merges it into the one of the new name, so that the user
+  keeps what Rspamd learnt.
+
+Both steps are skipped, with a warning, when the setup of Rspamd does not allow them: no plugin, no per user Bayes, a
+James password that is not the `enable_password` of the controller, or, for a rename, a sharded Bayes that has the two
+names on different Redis servers (the Bayes of the old name is then left in place). They fail the task when Rspamd or
+Redis cannot be reached: the task can then be run again.

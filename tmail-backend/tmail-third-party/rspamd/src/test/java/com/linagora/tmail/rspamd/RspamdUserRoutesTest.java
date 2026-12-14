@@ -19,6 +19,9 @@
 package com.linagora.tmail.rspamd;
 
 import static io.restassured.RestAssured.given;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.is;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -30,6 +33,8 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Paths;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 
 import org.apache.james.core.Domain;
@@ -66,6 +71,10 @@ class RspamdUserRoutesTest {
     private static final Username BOB = Username.fromLocalPartWithDomain("bob", DOMAIN);
     private static final Username ALICE = Username.fromLocalPartWithDomain("alice", DOMAIN);
 
+    private static RspamdPluginClient pluginClient(URL rspamdUrl) {
+        return new RspamdPluginClient(new RspamdClientConfiguration(rspamdUrl, PASSWORD, Optional.empty(), true));
+    }
+
     private static WebAdminServer startWebAdmin(URL rspamdUrl) throws Exception {
         DomainList domainList = mock(DomainList.class);
         when(domainList.containsDomain(any())).thenReturn(true);
@@ -73,7 +82,7 @@ class RspamdUserRoutesTest {
         usersRepository.addUser(BOB, "password");
         usersRepository.addUser(ALICE, "password");
 
-        RspamdPluginClient client = new RspamdPluginClient(new RspamdClientConfiguration(rspamdUrl, PASSWORD, Optional.empty(), true));
+        RspamdPluginClient client = pluginClient(rspamdUrl);
         WebAdminServer webAdminServer = WebAdminUtils.createWebAdminServer(new RspamdUserRoutes(client, usersRepository, new JsonTransformer()))
             .start();
         RestAssured.requestSpecification = WebAdminUtils.buildRequestSpecification(webAdminServer)
@@ -108,6 +117,7 @@ class RspamdUserRoutesTest {
                 .withCopyFileToContainer(MountableFile.forClasspathResource("rspamd-config/statistic.conf"), "/etc/rspamd/local.d/statistic.conf")
                 .withCopyFileToContainer(MountableFile.forClasspathResource("rspamd-config/redis.conf"), "/etc/rspamd/local.d/redis.conf")
                 .withCopyFileToContainer(MountableFile.forClasspathResource("rspamd-config/worker-controller.inc"), "/etc/rspamd/local.d/worker-controller.inc")
+                .withCopyFileToContainer(MountableFile.forClasspathResource("rspamd-config/tmail.conf"), "/etc/rspamd/local.d/tmail.conf")
                 .waitingFor(Wait.forHttp("/ping").forPort(11334).withStartupTimeout(Duration.ofMinutes(2)));
             rspamd.start();
             rspamdHttpClient = new RspamdHttpClient(new RspamdClientConfiguration(rspamdUrl(), PASSWORD, Optional.empty(), true));
@@ -217,6 +227,121 @@ class RspamdUserRoutesTest {
                 .statusCode(HttpStatus.NOT_FOUND_404)
                 .body("message", is("User 'unknown@domain.tld' does not exist"));
         }
+
+        private void learn(Username username, int spams, int hams) {
+            for (int i = 0; i < spams; i++) {
+                rspamdHttpClient.reportAsSpam(message("spam"), RspamdHttpClient.Options.forUser(username)).block();
+            }
+            for (int i = 0; i < hams; i++) {
+                rspamdHttpClient.reportAsHam(message("ham"), RspamdHttpClient.Options.forUser(username)).block();
+            }
+        }
+
+        private List<String> redisKeys(String pattern) throws Exception {
+            return Arrays.stream(redis.execInContainer("redis-cli", "--scan", "--pattern", pattern).getStdout().split("\n"))
+                .filter(key -> !key.isBlank())
+                .toList();
+        }
+
+        private void assertLearnt(Username username, int spams, int hams) {
+            given()
+                .get(username.asString())
+            .then()
+                .statusCode(HttpStatus.OK_200)
+                .body("bayes.learnedSpam", is(spams))
+                .body("bayes.learnedHam", is(hams));
+        }
+
+        @Test
+        void deletionStepShouldDeleteTheStatisticsAndTheTokensOfTheUser() throws Exception {
+            learn(BOB, 2, 1);
+
+            Mono.from(new RspamdBayesDeletionTaskStep(pluginClient(rspamdUrl())).deleteUserData(BOB)).block();
+
+            assertLearnt(BOB, 0, 0);
+            assertThat(redisKeys("RSbob@domain.tld*")).isEmpty();
+            assertThat(redis.execInContainer("redis-cli", "SMEMBERS", "BAYES_SPAM_keys").getStdout())
+                .doesNotContain("RSbob@domain.tld");
+        }
+
+        @Test
+        void deletionStepShouldKeepTheBayesOfOtherUsers() throws Exception {
+            learn(BOB, 2, 1);
+            learn(ALICE, 1, 1);
+            List<String> aliceKeys = redisKeys("RSalice@domain.tld*");
+
+            Mono.from(new RspamdBayesDeletionTaskStep(pluginClient(rspamdUrl())).deleteUserData(BOB)).block();
+
+            assertLearnt(ALICE, 1, 1);
+            assertThat(redisKeys("RSalice@domain.tld*")).containsExactlyInAnyOrderElementsOf(aliceKeys);
+        }
+
+        @Test
+        void deletionStepShouldKeepTheBayesOfAUserWhoseNameExtendsTheOne() throws Exception {
+            learn(BOB, 1, 0);
+            // Users named bob@domain.tld_42 and bob@domain.tld_smith, and a token of the first
+            redis.execInContainer("redis-cli", "HSET", "RSbob@domain.tld_42", "version", "2", "learns_spam", "1");
+            redis.execInContainer("redis-cli", "SADD", "BAYES_SPAM_keys", "RSbob@domain.tld_42");
+            redis.execInContainer("redis-cli", "HSET", "RSbob@domain.tld_42_123", "S", "1");
+            redis.execInContainer("redis-cli", "HSET", "RSbob@domain.tld_smith", "version", "2", "learns_spam", "1");
+
+            Mono.from(new RspamdBayesDeletionTaskStep(pluginClient(rspamdUrl())).deleteUserData(BOB)).block();
+
+            assertThat(redisKeys("RSbob@domain.tld*"))
+                .containsExactlyInAnyOrder("RSbob@domain.tld_42", "RSbob@domain.tld_42_123", "RSbob@domain.tld_smith");
+        }
+
+        @Test
+        void deletionStepShouldSucceedWhenNothingWasLearnt() {
+            assertThatCode(() -> Mono.from(new RspamdBayesDeletionTaskStep(pluginClient(rspamdUrl())).deleteUserData(BOB)).block())
+                .doesNotThrowAnyException();
+        }
+
+        @Test
+        void usernameChangeStepShouldMoveTheBayesToTheNewName() throws Exception {
+            learn(BOB, 2, 1);
+            int bobTokens = redisKeys("RSbob@domain.tld_*").size();
+
+            Mono.from(new RspamdBayesUsernameChangeTaskStep(pluginClient(rspamdUrl())).changeUsername(BOB, ALICE)).block();
+
+            assertLearnt(BOB, 0, 0);
+            assertLearnt(ALICE, 2, 1);
+            assertThat(redisKeys("RSbob@domain.tld*")).isEmpty();
+            assertThat(redisKeys("RSalice@domain.tld_*")).hasSize(bobTokens);
+        }
+
+        @Test
+        void usernameChangeStepShouldMergeIntoWhatTheNewNameLearnt() {
+            learn(BOB, 2, 1);
+            learn(ALICE, 1, 2);
+
+            Mono.from(new RspamdBayesUsernameChangeTaskStep(pluginClient(rspamdUrl())).changeUsername(BOB, ALICE)).block();
+
+            assertLearnt(ALICE, 3, 3);
+        }
+
+        @Test
+        void usernameChangeStepShouldAddDecimalCounts() throws Exception {
+            redis.execInContainer("redis-cli", "HSET", "RSbob@domain.tld_123", "S", "2", "H", "1");
+            redis.execInContainer("redis-cli", "HSET", "RSalice@domain.tld_123", "S", "1.5");
+
+            Mono.from(new RspamdBayesUsernameChangeTaskStep(pluginClient(rspamdUrl())).changeUsername(BOB, ALICE)).block();
+
+            assertThat(redis.execInContainer("redis-cli", "HGET", "RSalice@domain.tld_123", "S").getStdout().trim()).isEqualTo("3.5");
+            assertThat(redis.execInContainer("redis-cli", "HGET", "RSalice@domain.tld_123", "H").getStdout().trim()).isEqualTo("1");
+            assertThat(redisKeys("RSbob@domain.tld*")).isEmpty();
+        }
+
+        @Test
+        void usernameChangeStepShouldBeIdempotent() {
+            learn(BOB, 2, 1);
+            RspamdBayesUsernameChangeTaskStep step = new RspamdBayesUsernameChangeTaskStep(pluginClient(rspamdUrl()));
+
+            Mono.from(step.changeUsername(BOB, ALICE)).block();
+            Mono.from(step.changeUsername(BOB, ALICE)).block();
+
+            assertLearnt(ALICE, 2, 1);
+        }
     }
 
     @Nested
@@ -251,6 +376,59 @@ class RspamdUserRoutesTest {
             .then()
                 .statusCode(HttpStatus.SERVICE_UNAVAILABLE_503)
                 .body("message", is("The tmail plugin of Rspamd is not installed: use the linagora/rspamd image"));
+        }
+
+        @Test
+        void stepsShouldBeSkippedWhenThePluginIsMissing() throws Exception {
+            startRspamdAnswering(404, "{\"error\":\"No command associated\"}");
+            RspamdPluginClient client = pluginClient(new URL("http://127.0.0.1:" + rspamd.getAddress().getPort()));
+
+            assertThatCode(() -> Mono.from(new RspamdBayesDeletionTaskStep(client).deleteUserData(BOB)).block())
+                .doesNotThrowAnyException();
+            assertThatCode(() -> Mono.from(new RspamdBayesUsernameChangeTaskStep(client).changeUsername(BOB, ALICE)).block())
+                .doesNotThrowAnyException();
+        }
+
+        @Test
+        void stepsShouldBeSkippedWhenPerUserBayesIsDisabled() throws Exception {
+            startRspamdAnswering(409, "{\"error\":\"per user Bayes is disabled\"}");
+            RspamdPluginClient client = pluginClient(new URL("http://127.0.0.1:" + rspamd.getAddress().getPort()));
+
+            assertThatCode(() -> Mono.from(new RspamdBayesDeletionTaskStep(client).deleteUserData(BOB)).block())
+                .doesNotThrowAnyException();
+            assertThatCode(() -> Mono.from(new RspamdBayesUsernameChangeTaskStep(client).changeUsername(BOB, ALICE)).block())
+                .doesNotThrowAnyException();
+        }
+
+        @Test
+        void stepsShouldBeSkippedWhenThePasswordCannotChangeTheBayes() throws Exception {
+            startRspamdAnswering(403, "{\"error\":\"Unauthorized\"}");
+            RspamdPluginClient client = pluginClient(new URL("http://127.0.0.1:" + rspamd.getAddress().getPort()));
+
+            assertThatCode(() -> Mono.from(new RspamdBayesDeletionTaskStep(client).deleteUserData(BOB)).block())
+                .doesNotThrowAnyException();
+            assertThatCode(() -> Mono.from(new RspamdBayesUsernameChangeTaskStep(client).changeUsername(BOB, ALICE)).block())
+                .doesNotThrowAnyException();
+        }
+
+        @Test
+        void renameStepShouldBeSkippedWhenTheUsersAreOnDifferentShards() throws Exception {
+            startRspamdAnswering(501, "{\"error\":\"the per user Bayes is sharded\"}");
+            RspamdPluginClient client = pluginClient(new URL("http://127.0.0.1:" + rspamd.getAddress().getPort()));
+
+            assertThatCode(() -> Mono.from(new RspamdBayesUsernameChangeTaskStep(client).changeUsername(BOB, ALICE)).block())
+                .doesNotThrowAnyException();
+        }
+
+        @Test
+        void stepsShouldFailWhenRedisIsUnreachable() throws Exception {
+            startRspamdAnswering(503, "{\"error\":\"cannot reach Redis\"}");
+            RspamdPluginClient client = pluginClient(new URL("http://127.0.0.1:" + rspamd.getAddress().getPort()));
+
+            assertThatThrownBy(() -> Mono.from(new RspamdBayesDeletionTaskStep(client).deleteUserData(BOB)).block())
+                .isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(() -> Mono.from(new RspamdBayesUsernameChangeTaskStep(client).changeUsername(BOB, ALICE)).block())
+                .isInstanceOf(IllegalStateException.class);
         }
 
         @Test

@@ -20,6 +20,7 @@ package com.linagora.tmail.rspamd;
 
 import java.time.Duration;
 import java.util.Optional;
+import java.util.function.Function;
 
 import jakarta.inject.Inject;
 
@@ -38,22 +39,57 @@ import reactor.netty.http.client.HttpClient;
  * linagora/rspamd image.
  */
 public class RspamdPluginClient {
-    public static class PluginNotInstalledException extends RuntimeException {
+    /**
+     * Rspamd cannot do what is asked, whatever the retries: its setup does not allow it.
+     */
+    public abstract static class UnsupportedByRspamdException extends RuntimeException {
+        UnsupportedByRspamdException(String message) {
+            super(message);
+        }
+    }
+
+    public static class PluginNotInstalledException extends UnsupportedByRspamdException {
         public PluginNotInstalledException() {
             super("The tmail plugin of Rspamd is not installed: use the linagora/rspamd image");
         }
     }
 
-    public static class PerUserBayesDisabledException extends RuntimeException {
+    public static class PerUserBayesDisabledException extends UnsupportedByRspamdException {
         public PerUserBayesDisabledException() {
             super("Rspamd does not use per user Bayes: set per_user = true in its Bayes classifier");
         }
     }
 
+    public static class EnablePasswordRequiredException extends UnsupportedByRspamdException {
+        public EnablePasswordRequiredException() {
+            super("Rspamd refuses the password to change its Bayes: configure the enable_password of its controller");
+        }
+    }
+
+    public static class ShardedRenameException extends UnsupportedByRspamdException {
+        public ShardedRenameException() {
+            super("Rspamd shards its Bayes over several Redis servers, and the two users are on different ones");
+        }
+    }
+
     public static final String BAYES_ENDPOINT = "/plugins/tmail/bayes";
+    public static final String BAYES_DELETE_ENDPOINT = "/plugins/tmail/bayes_delete";
+    public static final String BAYES_RENAME_ENDPOINT = "/plugins/tmail/bayes_rename";
+    private static final String FIRST_CURSOR = "0";
+
+    // Where a SCAN of the tokens of a user stands: done once Rspamd answers the first cursor again
+    private record Slice(String cursor, String pending) {
+        static final Slice FIRST = new Slice(FIRST_CURSOR, "");
+
+        boolean last() {
+            return cursor.equals(FIRST_CURSOR);
+        }
+    }
     private static final int OK = 200;
     private static final int NOT_FOUND = 404;
     private static final int CONFLICT = 409;
+    private static final int FORBIDDEN = 403;
+    private static final int NOT_IMPLEMENTED = 501;
 
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
@@ -82,6 +118,63 @@ public class RspamdPluginClient {
                     case CONFLICT -> throw new PerUserBayesDisabledException();
                     default -> throw new IllegalStateException("Rspamd answered " + response.status().code() + ": " + content);
                 }));
+    }
+
+    /**
+     * Deletes the per user Bayes of a user: its statistics and its tokens, a slice of the Redis keys per call.
+     */
+    public Mono<Void> deleteBayes(Username username) {
+        return slices(slice -> {
+            QueryStringEncoder uri = new QueryStringEncoder(BAYES_DELETE_ENDPOINT);
+            uri.addParam("user", username.asString());
+            return uri;
+        });
+    }
+
+    /**
+     * Merges the per user Bayes of a user into the one of another, a slice of the Redis keys per call.
+     */
+    public Mono<Void> renameBayes(Username oldUsername, Username newUsername) {
+        return slices(slice -> {
+            QueryStringEncoder uri = new QueryStringEncoder(BAYES_RENAME_ENDPOINT);
+            uri.addParam("user", oldUsername.asString());
+            uri.addParam("new_user", newUsername.asString());
+            return uri;
+        });
+    }
+
+    private Mono<Void> slices(Function<Slice, QueryStringEncoder> endpoint) {
+        return slice(endpoint, Slice.FIRST)
+            .expand(slice -> slice.last() ? Mono.empty() : slice(endpoint, slice))
+            .then();
+    }
+
+    private Mono<Slice> slice(Function<Slice, QueryStringEncoder> endpoint, Slice slice) {
+        QueryStringEncoder uri = endpoint.apply(slice);
+        uri.addParam("cursor", slice.cursor());
+        uri.addParam("pending", slice.pending());
+
+        return httpClient.post()
+            .uri(uri.toString())
+            .responseSingle((response, body) -> body.asString()
+                .defaultIfEmpty("")
+                .map(content -> switch (response.status().code()) {
+                    case OK -> parseSlice(content);
+                    case NOT_FOUND -> throw new PluginNotInstalledException();
+                    case CONFLICT -> throw new PerUserBayesDisabledException();
+                    case FORBIDDEN -> throw new EnablePasswordRequiredException();
+                    case NOT_IMPLEMENTED -> throw new ShardedRenameException();
+                    default -> throw new IllegalStateException("Rspamd answered " + response.status().code() + ": " + content);
+                }));
+    }
+
+    private Slice parseSlice(String content) {
+        try {
+            JsonNode json = objectMapper.readTree(content);
+            return new Slice(json.path("cursor").asText(FIRST_CURSOR), json.path("pending").asText(""));
+        } catch (Exception e) {
+            throw new IllegalStateException("Unexpected answer of Rspamd: " + content, e);
+        }
     }
 
     private BayesStatistics parseBayes(String content) {
