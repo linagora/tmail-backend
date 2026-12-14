@@ -68,11 +68,6 @@ public class TmailCriterionConverter extends DefaultCriterionConverter {
     }
 
     @Override
-    public Query convertCriterion(SearchQuery.Criterion criterion) {
-        return criterionConverterMap.get(criterion.getClass()).apply(criterion);
-    }
-
-    @Override
     protected Query convertSubject(SearchQuery.SubjectCriterion headerCriterion) {
         if (isNgramSubject(headerCriterion)) {
             return new BoolQuery.Builder()
@@ -80,7 +75,7 @@ public class TmailCriterionConverter extends DefaultCriterionConverter {
                 .should(new MatchQuery.Builder()
                     .field(JsonMessageConstants.SUBJECT + "." + NGRAM)
                     .query(new FieldValue.Builder()
-                        .stringValue(headerCriterion.getSubject())
+                        .stringValue(nfc(headerCriterion.getSubject()))
                         .build())
                     .minimumShouldMatch(NGRAM_MIN_SHOULD_MATCH)
                     .build().toQuery())
@@ -97,7 +92,7 @@ public class TmailCriterionConverter extends DefaultCriterionConverter {
     }
 
     private Query convertRawSubject(SearchQuery.SubjectCriterion headerCriterion) {
-        String normalizedValue = SearchUtil.getBaseSubject(headerCriterion.getSubject());
+        String normalizedValue = SearchUtil.getBaseSubject(nfc(headerCriterion.getSubject()));
         if (useQueryStringQuery && matchesQueryStringHeuristic(headerCriterion.getSubject())) {
             return subjectQueryString(normalizedValue);
         } else {

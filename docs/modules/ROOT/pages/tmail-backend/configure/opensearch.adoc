@@ -47,6 +47,7 @@ Specified to TMail backend, we can configure the following configurations in the
 Enables stemming and language-specific stopwords for the configured language, improving search recall for morphologically rich languages.
 Accepted values: any built-in OpenSearch language analyzer name — `arabic`, `armenian`, `basque`, `bengali`, `brazilian`, `bulgarian`, `catalan`, `cjk`, `czech`, `danish`, `dutch`, `english`, `estonian`, `finnish`, `french`, `galician`, `german`, `greek`, `hindi`, `hungarian`, `indonesian`, `irish`, `italian`, `latvian`, `lithuanian`, `norwegian`, `persian`, `portuguese`, `romanian`, `russian`, `sorani`, `spanish`, `swedish`, `thai`, `turkish`.
 Optional. Defaults to `standard` (no stemming, language-agnostic).
+With the James `opensearch.accent.folding` option, the body folds accents with the default analyzer and with `french`, not with the other languages.
 *Changing this setting requires a full reindex of all mailboxes.*
 
 | opensearch.mailbox.score.date.based.decay.enabled
