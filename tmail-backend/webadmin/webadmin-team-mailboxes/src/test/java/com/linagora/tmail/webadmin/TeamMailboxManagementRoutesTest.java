@@ -160,7 +160,7 @@ public class TeamMailboxManagementRoutesTest {
         teamMailboxRepository.setValidator(validator);
 
         TeamMailboxManagementRoutes teamMailboxManagementRoutes = new TeamMailboxManagementRoutes(teamMailboxRepository,
-            domainList, mailboxManager, new TeamMailboxMailReception(mailboxManager), new JsonTransformer());
+            domainList, mailboxManager, new TeamMailboxMailReception(mailboxManager), usersRepository, new JsonTransformer());
         webAdminServer = WebAdminUtils.createWebAdminServer(teamMailboxManagementRoutes).start();
 
         RestAssured.requestSpecification = WebAdminUtils.buildRequestSpecification(webAdminServer)
@@ -1490,7 +1490,9 @@ public class TeamMailboxManagementRoutesTest {
     class GetExtraAclTest {
 
         @BeforeEach
-        void setUp() {
+        void setUp() throws Exception {
+            usersRepository.addUser(BOB, "secret");
+            usersRepository.addUser(ANDRE, "secret");
             RestAssured.requestSpecification = WebAdminUtils.buildRequestSpecification(webAdminServer)
                 .setBasePath(String.format(TEAM_MAILBOX_FOLDER_BASE_PATH, TEAM_MAILBOX_DOMAIN.asString(), TEAM_MAILBOX.mailboxName().asString(), "INBOX"))
                 .build();
@@ -1599,7 +1601,9 @@ public class TeamMailboxManagementRoutesTest {
     class SetExtraAclUserTest {
 
         @BeforeEach
-        void setUp() {
+        void setUp() throws Exception {
+            usersRepository.addUser(BOB, "secret");
+            usersRepository.addUser(ANDRE, "secret");
             RestAssured.requestSpecification = WebAdminUtils.buildRequestSpecification(webAdminServer)
                 .setBasePath(String.format(TEAM_MAILBOX_FOLDER_BASE_PATH, TEAM_MAILBOX_DOMAIN.asString(), TEAM_MAILBOX.mailboxName().asString(), "INBOX"))
                 .build();
@@ -1619,6 +1623,24 @@ public class TeamMailboxManagementRoutesTest {
                 .containsEntry("statusCode", NOT_FOUND_404)
                 .containsEntry("type", "notFound")
                 .containsEntry("message", "The requested team mailbox does not exists");
+        }
+
+        @Test
+        void setExtraAclUserShouldReturn404WhenUserDoesNotExist() {
+            Mono.from(teamMailboxRepository.createTeamMailbox(TEAM_MAILBOX)).block();
+
+            Map<String, Object> errors = given()
+                .body("lr")
+                .put("/extraAcl/ghost@" + TEAM_MAILBOX_DOMAIN.asString())
+            .then()
+                .statusCode(NOT_FOUND_404)
+                .contentType(JSON)
+                .extract().body().jsonPath().getMap(".");
+
+            assertThat(errors)
+                .containsEntry("statusCode", NOT_FOUND_404)
+                .containsEntry("type", "notFound")
+                .containsEntry("message", "User ghost@" + TEAM_MAILBOX_DOMAIN.asString() + " does not exist");
         }
 
         @Test
@@ -1787,7 +1809,9 @@ public class TeamMailboxManagementRoutesTest {
     class DeleteExtraAclUserTest {
 
         @BeforeEach
-        void setUp() {
+        void setUp() throws Exception {
+            usersRepository.addUser(BOB, "secret");
+            usersRepository.addUser(ANDRE, "secret");
             RestAssured.requestSpecification = WebAdminUtils.buildRequestSpecification(webAdminServer)
                 .setBasePath(String.format(TEAM_MAILBOX_FOLDER_BASE_PATH, TEAM_MAILBOX_DOMAIN.asString(), TEAM_MAILBOX.mailboxName().asString(), "INBOX"))
                 .build();
@@ -1915,7 +1939,9 @@ public class TeamMailboxManagementRoutesTest {
     class DeleteExtraAclTest {
 
         @BeforeEach
-        void setUp() {
+        void setUp() throws Exception {
+            usersRepository.addUser(BOB, "secret");
+            usersRepository.addUser(ANDRE, "secret");
             RestAssured.requestSpecification = WebAdminUtils.buildRequestSpecification(webAdminServer)
                 .setBasePath(String.format(TEAM_MAILBOX_FOLDER_BASE_PATH, TEAM_MAILBOX_DOMAIN.asString(), TEAM_MAILBOX.mailboxName().asString(), "INBOX"))
                 .build();
@@ -2230,7 +2256,9 @@ public class TeamMailboxManagementRoutesTest {
     class GetExtraSendersTest {
 
         @BeforeEach
-        void setUp() {
+        void setUp() throws Exception {
+            usersRepository.addUser(BOB, "secret");
+            usersRepository.addUser(ANDRE, "secret");
             RestAssured.requestSpecification = WebAdminUtils.buildRequestSpecification(webAdminServer)
                 .setBasePath(String.format(TEAM_MAILBOX_EXTRA_SENDERS_BASE_PATH, TEAM_MAILBOX_DOMAIN.asString(), TEAM_MAILBOX.mailboxName().asString()))
                 .build();
@@ -2304,7 +2332,9 @@ public class TeamMailboxManagementRoutesTest {
     class AddExtraSenderTest {
 
         @BeforeEach
-        void setUp() {
+        void setUp() throws Exception {
+            usersRepository.addUser(BOB, "secret");
+            usersRepository.addUser(ANDRE, "secret");
             RestAssured.requestSpecification = WebAdminUtils.buildRequestSpecification(webAdminServer)
                 .setBasePath(String.format(TEAM_MAILBOX_EXTRA_SENDERS_BASE_PATH, TEAM_MAILBOX_DOMAIN.asString(), TEAM_MAILBOX.mailboxName().asString()))
                 .build();
@@ -2333,6 +2363,26 @@ public class TeamMailboxManagementRoutesTest {
                 .containsEntry("statusCode", NOT_FOUND_404)
                 .containsEntry("type", "notFound")
                 .containsEntry("message", "The requested team mailbox does not exists");
+        }
+
+        @Test
+        void addExtraSenderShouldReturn404WhenTargetDoesNotExist() {
+            Mono.from(teamMailboxRepository.createTeamMailbox(TEAM_MAILBOX)).block();
+
+            Map<String, Object> errors = given()
+                .put("/ghost@" + TEAM_MAILBOX_DOMAIN.asString())
+            .then()
+                .statusCode(NOT_FOUND_404)
+                .contentType(JSON)
+                .extract().body().jsonPath().getMap(".");
+
+            assertThat(errors)
+                .containsEntry("statusCode", NOT_FOUND_404)
+                .containsEntry("type", "notFound")
+                .containsEntry("message", "User ghost@" + TEAM_MAILBOX_DOMAIN.asString() + " does not exist");
+            assertThat(given().basePath(String.format(TEAM_MAILBOX_EXTRA_SENDERS_BASE_PATH, TEAM_MAILBOX_DOMAIN.asString(), TEAM_MAILBOX.mailboxName().asString()))
+                .get().then().statusCode(OK_200).extract().body().jsonPath().getList("."))
+                .isEmpty();
         }
 
         @Test
@@ -2418,7 +2468,9 @@ public class TeamMailboxManagementRoutesTest {
     @Nested
     class NonMemberVisibilityTest {
         @BeforeEach
-        void setUp() {
+        void setUp() throws Exception {
+            usersRepository.addUser(BOB, "secret");
+            usersRepository.addUser(ANDRE, "secret");
             Mono.from(teamMailboxRepository.createTeamMailbox(TEAM_MAILBOX)).block();
         }
 
@@ -2476,7 +2528,9 @@ public class TeamMailboxManagementRoutesTest {
     class DeleteExtraSenderTest {
 
         @BeforeEach
-        void setUp() {
+        void setUp() throws Exception {
+            usersRepository.addUser(BOB, "secret");
+            usersRepository.addUser(ANDRE, "secret");
             RestAssured.requestSpecification = WebAdminUtils.buildRequestSpecification(webAdminServer)
                 .setBasePath(String.format(TEAM_MAILBOX_EXTRA_SENDERS_BASE_PATH, TEAM_MAILBOX_DOMAIN.asString(), TEAM_MAILBOX.mailboxName().asString()))
                 .build();
