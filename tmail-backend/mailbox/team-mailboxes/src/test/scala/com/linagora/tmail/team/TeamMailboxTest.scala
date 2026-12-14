@@ -95,6 +95,12 @@ class TeamMailboxTest {
   }
 
   @Test
+  def teamMailboxNameShouldRejectNonAsciiCharactersLowerCasedToAscii(): Unit = {
+    // KELVIN SIGN is lower cased to 'k'
+    assertThat(TeamMailboxName.fromString("\u212Aey").isLeft).isTrue
+  }
+
+  @Test
   def teamMailboxNameShouldRejectALeadingHash(): Unit = {
     assertThat(TeamMailboxName.fromString("#hash").isLeft).isTrue
   }

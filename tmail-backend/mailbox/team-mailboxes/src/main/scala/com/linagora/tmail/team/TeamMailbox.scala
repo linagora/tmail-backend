@@ -68,8 +68,10 @@ object TeamMailboxName {
       TeamMailboxNameConstraint())
 
   // Lower cased, as usernames: MARKETING@domain.tld and marketing@domain.tld are the same team mailbox
+  // Validated before lower casing, which turns some non ASCII characters into ASCII ones
   def validate(string: String): Either[IllegalArgumentException, TeamMailboxNameType] =
-    refined.refineV[TeamMailboxNameConstraint](string.toLowerCase(Locale.US))
+    refined.refineV[TeamMailboxNameConstraint](string)
+      .flatMap(name => refined.refineV[TeamMailboxNameConstraint](name.value.toLowerCase(Locale.US)))
       .left
       .map(new IllegalArgumentException(_))
 
