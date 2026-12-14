@@ -179,8 +179,11 @@ For each email the matcher:
 4. Searches the configured user base — because the filter applies to a *single* LDAP entry,
    partial token combinations such as `Alice Doe` or `John Martin` do not match a user named
    `John Doe`
-5. If a match is found, additionally checks that the sender's envelope address does not correspond
-   to that LDAP user — a legitimate user sending with their own display name is not flagged
+5. If a match is found, additionally checks whether the LDAP user of that entry can send from the
+   envelope sender, as `CanSendFrom` tells: their own address or one of their aliases. A legitimate
+   user sending with their own display name, from their address or an alias, is not flagged. The
+   user is read from the `usernameAttribute` of `usersrepository.xml`, defaulting to its
+   `userIdAttribute`.
 
 === Configuration
 

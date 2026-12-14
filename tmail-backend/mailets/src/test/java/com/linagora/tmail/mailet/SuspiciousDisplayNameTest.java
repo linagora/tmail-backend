@@ -31,16 +31,28 @@ import jakarta.mail.internet.MimeMessage;
 import org.apache.commons.configuration2.HierarchicalConfiguration;
 import org.apache.commons.configuration2.plist.PropertyListConfiguration;
 import org.apache.commons.configuration2.tree.ImmutableNode;
+import org.apache.james.UserEntityValidator;
+import org.apache.james.core.Domain;
 import org.apache.james.core.MailAddress;
 import org.apache.james.core.Username;
 import org.apache.james.core.builder.MimeMessageBuilder;
+import org.apache.james.dnsservice.api.DNSService;
+import org.apache.james.domainlist.lib.DomainListConfiguration;
+import org.apache.james.domainlist.memory.MemoryDomainList;
+import org.apache.james.rrt.api.RecipientRewriteTableConfiguration;
+import org.apache.james.rrt.lib.AliasReverseResolverImpl;
+import org.apache.james.rrt.lib.CanSendFromImpl;
+import org.apache.james.rrt.lib.MappingSource;
+import org.apache.james.rrt.memory.MemoryRecipientRewriteTable;
 import org.apache.james.user.ldap.DockerLdapSingleton;
 import org.apache.james.user.ldap.LdapGenericContainer;
 import org.apache.james.user.ldap.LdapRepositoryConfiguration;
+import org.apache.james.user.memory.MemoryUsersRepository;
 import org.apache.mailet.base.test.FakeMail;
 import org.apache.mailet.base.test.FakeMatcherConfig;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class SuspiciousDisplayNameTest {
@@ -50,6 +62,10 @@ class SuspiciousDisplayNameTest {
     private static final String EMPTY_BASE = "ou=empty,dc=james,dc=org";
     private static final MailAddress RECIPIENT = newAddress("recipient@james.org");
     private static final MailAddress SENDER = newAddress("attacker@external.org");
+    private static final Domain DOMAIN = Domain.of("james.org");
+
+    private MemoryRecipientRewriteTable recipientRewriteTable;
+    private CanSendFromImpl canSendFrom;
 
     @BeforeAll
     static void setUpAll() {
@@ -59,6 +75,19 @@ class SuspiciousDisplayNameTest {
     @AfterAll
     static void afterAll() {
         ldapContainer.stop();
+    }
+
+    @BeforeEach
+    void setUp() throws Exception {
+        MemoryDomainList domainList = new MemoryDomainList((DNSService) null);
+        domainList.configure(DomainListConfiguration.DEFAULT);
+        domainList.addDomain(DOMAIN);
+        recipientRewriteTable = new MemoryRecipientRewriteTable();
+        recipientRewriteTable.setDomainList(domainList);
+        recipientRewriteTable.setConfiguration(RecipientRewriteTableConfiguration.DEFAULT_ENABLED);
+        recipientRewriteTable.setUsersRepository(MemoryUsersRepository.withVirtualHosting(domainList));
+        recipientRewriteTable.setUserEntityValidator(UserEntityValidator.NOOP);
+        canSendFrom = new CanSendFromImpl(new AliasReverseResolverImpl(recipientRewriteTable));
     }
 
     // --- match cases ---
@@ -151,6 +180,27 @@ class SuspiciousDisplayNameTest {
         Collection<MailAddress> matched = testee.match(mailWithFromDisplayName("John Doe", johnDoe));
 
         assertThat(matched).isEmpty();
+    }
+
+    @Test
+    void shouldNotMatchWhenSenderIsAnAliasOfTheLdapUser() throws Exception {
+        // jdoe@james.org is an alias of john-doe@james.org: John Doe can send from it → not suspicious
+        recipientRewriteTable.addAliasMapping(MappingSource.fromUser("jdoe", DOMAIN), "john-doe@james.org");
+        SuspiciousDisplayName testee = buildTestee(USER_BASE);
+
+        Collection<MailAddress> matched = testee.match(mailWithFromDisplayName("John Doe", newAddress("jdoe@james.org")));
+
+        assertThat(matched).isEmpty();
+    }
+
+    @Test
+    void shouldMatchWhenSenderIsAnUnrelatedLocalAddress() throws Exception {
+        // jdoe@james.org is not an alias of john-doe@james.org → John Doe cannot send from it → suspicious
+        SuspiciousDisplayName testee = buildTestee(USER_BASE);
+
+        Collection<MailAddress> matched = testee.match(mailWithFromDisplayName("John Doe", newAddress("jdoe@james.org")));
+
+        assertThat(matched).containsOnly(RECIPIENT);
     }
 
     // --- no-match cases ---
@@ -267,7 +317,7 @@ class SuspiciousDisplayNameTest {
 
     private SuspiciousDisplayName buildTesteeWithCondition(String condition) throws Exception {
         SuspiciousDisplayName testee = new SuspiciousDisplayName(
-            LdapRepositoryConfiguration.from(ldapRepositoryConfiguration(ldapContainer)));
+            LdapRepositoryConfiguration.from(ldapRepositoryConfiguration(ldapContainer)), canSendFrom);
         testee.init(FakeMatcherConfig.builder()
             .matcherName("SuspiciousDisplayName")
             .condition(condition)
