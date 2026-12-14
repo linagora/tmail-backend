@@ -27,7 +27,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import org.apache.commons.net.MalformedServerReplyException;
 import org.apache.james.GuiceJamesServer;
 import org.apache.james.JamesServerBuilder;
 import org.apache.james.JamesServerExtension;
@@ -329,9 +328,8 @@ class IMAPTeamMailboxMigrationIntegrationTest {
         TestIMAPClient imapClient = testIMAPClient.connect(IMAP_HOST, imapPort)
             .login(scopedLogin(MINISTER), MINISTER_PASSWORD);
 
-        assertThatThrownBy(() -> imapClient.sendCommand("SETACL \"INBOX\" \"" + OTHER.asString() + "\" lr"))
-            .isInstanceOf(MalformedServerReplyException.class)
-            .hasMessageContaining("NO SETACL You need the Administer right to perform command SETACL on mailbox INBOX.");
+        assertThat(imapClient.sendCommand("SETACL \"INBOX\" \"" + OTHER.asString() + "\" lr"))
+            .contains("NO SETACL You need the Administer right to perform command SETACL on mailbox INBOX.");
     }
 
     /**
