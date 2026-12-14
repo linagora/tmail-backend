@@ -40,6 +40,8 @@ import org.apache.james.server.task.json.dto.TaskDTO;
 import org.apache.james.server.task.json.dto.TaskDTOModule;
 import org.apache.james.task.Task;
 import org.apache.james.task.TaskExecutionDetails;
+import org.apache.james.user.api.DeleteUserDataTaskStep;
+import org.apache.james.user.api.UsernameChangeTaskStep;
 import org.apache.james.user.api.UsersRepository;
 import org.apache.james.utils.PropertiesProvider;
 import org.apache.james.webadmin.Routes;
@@ -65,6 +67,14 @@ public class RspamdModule extends AbstractModule {
         // Answers 503 when Rspamd lacks the tmail plugin of the linagora/rspamd image
         routes.addBinding().to(RspamdUserRoutes.class);
         bind(RspamdPluginClient.class).in(Scopes.SINGLETON);
+
+        // The per user Bayes of Rspamd follows the user: deleted with it, moved when it is renamed
+        Multibinder.newSetBinder(binder(), DeleteUserDataTaskStep.class)
+            .addBinding()
+            .to(RspamdBayesDeletionTaskStep.class);
+        Multibinder.newSetBinder(binder(), UsernameChangeTaskStep.class)
+            .addBinding()
+            .to(RspamdBayesUsernameChangeTaskStep.class);
 
         Multibinder.newSetBinder(binder(), HealthCheck.class)
             .addBinding()
