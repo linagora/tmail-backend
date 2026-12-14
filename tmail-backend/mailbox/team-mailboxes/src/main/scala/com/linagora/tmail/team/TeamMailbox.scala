@@ -18,6 +18,8 @@
 
 package com.linagora.tmail.team
 
+import java.util.Locale
+
 import com.google.common.base.CharMatcher
 import com.linagora.tmail.team.TeamMailbox.{TEAM_MAILBOX_ADMIN_LOCAL_PART, TEAM_MAILBOX_LOCAL_PART}
 import com.linagora.tmail.team.TeamMailboxName.TeamMailboxNameType
@@ -65,8 +67,9 @@ object TeamMailboxName {
       },
       TeamMailboxNameConstraint())
 
+  // Lower cased, as usernames: MARKETING@domain.tld and marketing@domain.tld are the same team mailbox
   def validate(string: String): Either[IllegalArgumentException, TeamMailboxNameType] =
-    refined.refineV[TeamMailboxNameConstraint](string)
+    refined.refineV[TeamMailboxNameConstraint](string.toLowerCase(Locale.US))
       .left
       .map(new IllegalArgumentException(_))
 
