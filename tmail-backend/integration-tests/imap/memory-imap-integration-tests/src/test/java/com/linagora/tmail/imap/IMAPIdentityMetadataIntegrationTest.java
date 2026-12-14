@@ -20,11 +20,9 @@ package com.linagora.tmail.imap;
 
 import static org.apache.james.data.UsersRepositoryModuleChooser.Implementation.DEFAULT;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.charset.StandardCharsets;
 
-import org.apache.commons.net.MalformedServerReplyException;
 import org.apache.james.GuiceJamesServer;
 import org.apache.james.JamesServerBuilder;
 import org.apache.james.JamesServerExtension;
@@ -180,11 +178,10 @@ class IMAPIdentityMetadataIntegrationTest {
         Identity identity = server.getProbe(JmapGuiceIdentityProbe.class).addIdentity(ALICE, "Work identity");
         String prefix = annotationPrefix(identity);
 
-        assertThatThrownBy(() -> imapClient.connect(IMAP_HOST, imapPort)
+        assertThat(imapClient.connect(IMAP_HOST, imapPort)
             .login(ALICE, PASSWORD)
             .sendCommand("SETMETADATA \"INBOX\" (" + prefix + "/html \"<a href=https://attacker.org>hacked</a>\")"))
-            .isInstanceOf(MalformedServerReplyException.class)
-            .hasMessageContaining("NO SETMETADATA annotation is read-only: /private/vendor/tmail/identities/");
+            .contains("NO SETMETADATA annotation is read-only: /private/vendor/tmail/identities/");
     }
 
     @Test
@@ -192,11 +189,10 @@ class IMAPIdentityMetadataIntegrationTest {
         Identity identity = server.getProbe(JmapGuiceIdentityProbe.class).addIdentity(ALICE, "Work identity");
         String prefix = annotationPrefix(identity);
 
-        assertThatThrownBy(() -> imapClient.connect(IMAP_HOST, imapPort)
+        assertThat(imapClient.connect(IMAP_HOST, imapPort)
             .login(ALICE, PASSWORD)
             .sendCommand("SETMETADATA \"INBOX\" (" + prefix + "/maydelete NIL)"))
-            .isInstanceOf(MalformedServerReplyException.class)
-            .hasMessageContaining("NO SETMETADATA annotation is read-only: /private/vendor/tmail/identities/");
+            .contains("NO SETMETADATA annotation is read-only: /private/vendor/tmail/identities/");
 
         assertThat(imapClient.sendCommand("GETMETADATA \"INBOX\" (DEPTH infinity) /private/vendor/tmail/identities"))
             .contains(prefix + "/maydelete");

@@ -20,12 +20,10 @@ package com.linagora.tmail.imap;
 
 import static org.apache.james.data.UsersRepositoryModuleChooser.Implementation.DEFAULT;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Optional;
 
-import org.apache.commons.net.MalformedServerReplyException;
 import org.apache.james.GuiceJamesServer;
 import org.apache.james.JamesServerBuilder;
 import org.apache.james.JamesServerExtension;
@@ -180,10 +178,9 @@ class IMAPLabelMetadataIntegrationTest {
 
     @Test
     void setMetadataShouldBeRejectedOnLabelAnnotationPrefix(GuiceJamesServer server) throws Exception {
-        assertThatThrownBy(() -> imapClient.connect(IMAP_HOST, imapPort)
+        assertThat(imapClient.connect(IMAP_HOST, imapPort)
             .login(ALICE, PASSWORD)
             .sendCommand("SETMETADATA \"INBOX\" (/private/vendor/tmail/labels/abc123/displayname \"hacked\")"))
-            .isInstanceOf(MalformedServerReplyException.class)
-            .hasMessageContaining("NO SETMETADATA annotation is read-only: /private/vendor/tmail/labels/");
+            .contains("NO SETMETADATA annotation is read-only: /private/vendor/tmail/labels/");
     }
 }

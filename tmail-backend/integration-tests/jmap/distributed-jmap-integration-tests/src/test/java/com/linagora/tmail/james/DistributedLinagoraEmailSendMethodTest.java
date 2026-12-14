@@ -24,10 +24,12 @@ import org.apache.james.backends.redis.RedisExtension;
 import org.apache.james.mailbox.cassandra.ids.CassandraMessageId;
 import org.apache.james.mailbox.model.MessageId;
 import org.apache.james.modules.AwsS3BlobStoreExtension;
+import org.apache.james.utils.GuiceProbe;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
 import com.datastax.oss.driver.api.core.uuid.Uuids;
 import com.google.common.collect.ImmutableMap;
+import com.google.inject.multibindings.Multibinder;
 import com.linagora.tmail.blob.guice.BlobStoreConfiguration;
 import com.linagora.tmail.james.app.CassandraExtension;
 import com.linagora.tmail.james.app.DistributedEncryptedMailboxModule;
@@ -39,6 +41,7 @@ import com.linagora.tmail.james.app.RabbitMQExtension;
 import com.linagora.tmail.james.common.LinagoraEmailSendMethodContract;
 import com.linagora.tmail.james.jmap.firebase.FirebaseModuleChooserConfiguration;
 import com.linagora.tmail.module.LinagoraTestJMAPServerModule;
+import com.linagora.tmail.team.TeamMailboxProbe;
 
 public class DistributedLinagoraEmailSendMethodTest implements LinagoraEmailSendMethodContract {
 
@@ -67,7 +70,9 @@ public class DistributedLinagoraEmailSendMethodTest implements LinagoraEmailSend
         .extension(new AwsS3BlobStoreExtension())
         .server(configuration -> DistributedServer.createServer(configuration)
             .overrideWith(new DistributedEncryptedMailboxModule())
-            .overrideWith(new LinagoraTestJMAPServerModule(ImmutableMap.of("max.size.attachments.per.mail", "2000000"))))
+            .overrideWith(new LinagoraTestJMAPServerModule(ImmutableMap.of("max.size.attachments.per.mail", "2000000")))
+            .overrideWith(binder -> Multibinder.newSetBinder(binder, GuiceProbe.class)
+                .addBinding().to(TeamMailboxProbe.class)))
         .lifeCycle(JamesServerExtension.Lifecycle.PER_CLASS)
         .build();
 

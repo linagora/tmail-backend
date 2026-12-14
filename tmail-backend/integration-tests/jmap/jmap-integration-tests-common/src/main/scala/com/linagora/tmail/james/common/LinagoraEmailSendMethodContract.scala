@@ -27,6 +27,7 @@ import java.util.concurrent.atomic.AtomicReference
 import com.google.common.hash.Hashing
 import com.linagora.tmail.james.common.EncryptHelper.uploadPublicKey
 import com.linagora.tmail.james.common.LinagoraEmailSendMethodContract.{BOB_INBOX_PATH, HTML_BODY, bobSendsAMailToAndre, getBobInboxId}
+import com.linagora.tmail.team.{TeamMailbox, TeamMailboxProbe}
 import io.netty.handler.codec.http.HttpHeaderNames.ACCEPT
 import io.restassured.RestAssured.{`given`, requestSpecification}
 import io.restassured.http.ContentType.JSON
@@ -1334,8 +1335,7 @@ trait LinagoraEmailSendMethodContract {
     "mailFrom" -> Json.obj("email" -> bobUsername.asString),
     "rcptTo" -> Json.arr(Json.obj("email" -> andreUsername.asString)))
 
-  private def assertSendRejected(server: GuiceJamesServer, headers: JsObject, envelope: scala.Option[JsObject],
-                                 errorType: String, properties: Seq[String]): Unit = {
+  private def emailSend(server: GuiceJamesServer, creationId: String, headers: JsObject, envelope: scala.Option[JsObject]): String = {
     val email = Json.obj(
       "mailboxIds" -> Json.obj(getBobInboxId(server).serialize -> true),
       "to" -> Json.arr(Json.obj("email" -> andreUsername.asString)),
@@ -1348,10 +1348,15 @@ trait LinagoraEmailSendMethodContract {
         "urn:ietf:params:jmap:submission", "com:linagora:params:jmap:pgp"),
       "methodCalls" -> Json.arr(Json.arr("Email/send", Json.obj(
         "accountId" -> bobAccountId,
-        "create" -> Json.obj("rejected" -> Json.obj("email/create" -> email, "emailSubmission/set" -> submission))), "c1")))
+        "create" -> Json.obj(creationId -> Json.obj("email/create" -> email, "emailSubmission/set" -> submission))), "c1")))
 
-    val response = `given`.body(request.toString).when.post.`then`
+    `given`.body(request.toString).when.post.`then`
       .statusCode(HttpStatus.SC_OK).contentType(JSON).extract.asString
+  }
+
+  private def assertSendRejected(server: GuiceJamesServer, headers: JsObject, envelope: scala.Option[JsObject],
+                                 errorType: String, properties: Seq[String]): Unit = {
+    val response = emailSend(server, "rejected", headers, envelope)
     assertThatJson(response).inPath("methodResponses[0][1].created").isAbsent()
     assertThatJson(response).inPath("methodResponses[0][1].notCreated.rejected.type").isEqualTo(errorType)
     if (properties.nonEmpty) {
@@ -1360,6 +1365,57 @@ trait LinagoraEmailSendMethodContract {
     } else {
       assertThatJson(response).inPath("methodResponses[0][1].notCreated.rejected.properties").isAbsent()
     }
+  }
+
+  @Test
+  def emailSendShouldAcceptTeamMailboxOfWhichUserIsMember(server: GuiceJamesServer): Unit = {
+    val teamMailbox = createTeamMailbox(server)
+    server.getProbe(classOf[TeamMailboxProbe]).addMember(teamMailbox, bobUsername)
+
+    assertSendAccepted(server, teamMailbox.asMailAddress.asString)
+  }
+
+  @Test
+  def emailSendShouldAcceptTeamMailboxAlias(server: GuiceJamesServer): Unit = {
+    val teamMailbox = createTeamMailbox(server)
+    server.getProbe(classOf[TeamMailboxProbe]).addMember(teamMailbox, bobUsername)
+    val alias = s"${teamMailbox.mailboxName.asString()}-alias"
+    server.getProbe(classOf[DataProbeImpl]).addUserAliasMapping(alias, DOMAIN.asString, teamMailbox.asMailAddress.asString)
+
+    assertSendAccepted(server, s"$alias@${DOMAIN.asString}")
+  }
+
+  @Test
+  def emailSendShouldAcceptTeamMailboxOfWhichUserIsExtraSender(server: GuiceJamesServer): Unit = {
+    val teamMailbox = createTeamMailbox(server)
+    server.getProbe(classOf[TeamMailboxProbe]).addExtraSender(teamMailbox, bobUsername)
+
+    assertSendAccepted(server, teamMailbox.asMailAddress.asString)
+  }
+
+  @Test
+  def emailSendShouldRejectTeamMailboxOfWhichUserIsReader(server: GuiceJamesServer): Unit = {
+    val teamMailbox = createTeamMailbox(server)
+    server.getProbe(classOf[TeamMailboxProbe]).addReader(teamMailbox, bobUsername)
+    val teamMailboxAddress = teamMailbox.asMailAddress.asString
+
+    assertSendRejected(server, Json.obj("from" -> Json.arr(Json.obj("email" -> teamMailboxAddress))),
+      Some(validSenderEnvelope ++ Json.obj("mailFrom" -> Json.obj("email" -> teamMailboxAddress))),
+      "forbiddenFrom", Seq("from"))
+  }
+
+  private def createTeamMailbox(server: GuiceJamesServer): TeamMailbox = {
+    val teamMailbox = TeamMailbox.fromJava(DOMAIN, s"marketing-${UUID.randomUUID().toString.take(8)}").get
+    server.getProbe(classOf[TeamMailboxProbe]).create(teamMailbox)
+    teamMailbox
+  }
+
+  private def assertSendAccepted(server: GuiceJamesServer, from: String): Unit = {
+    val response = emailSend(server, "accepted", Json.obj("from" -> Json.arr(Json.obj("email" -> from))),
+      Some(validSenderEnvelope ++ Json.obj("mailFrom" -> Json.obj("email" -> from))))
+
+    assertThatJson(response).inPath("methodResponses[0][1].notCreated").isAbsent()
+    assertThatJson(response).inPath("methodResponses[0][1].created.accepted.emailSubmissionId").isString
   }
 
   @Test
