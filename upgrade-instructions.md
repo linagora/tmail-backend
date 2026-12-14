@@ -29,6 +29,17 @@ redirection rewriting the envelope sender, the reply now goes to the redirecting
 </mailet>
 ```
 
+### Optional accent insensitive email search
+
+Concerned product: all TMail products using OpenSearch
+
+The James `opensearch.accent.folding` option of `opensearch.properties` makes the email search insensitive to accents:
+`melina` finds `Mélina` and `mélina` finds `Melina`, on senders, recipients, subject, headers, body and attachments. With
+`opensearch.mailbox.body.language`, the body folds accents with `french` only.
+
+Disabled by default: nothing changes when the option is not set. Only indexes created while the option is enabled fold
+accents: to apply it to existing emails, create a new index, reindex the emails into it, then switch the aliases.
+
 ## 1.0.24
 
 ### space.properties becomes twp.properties

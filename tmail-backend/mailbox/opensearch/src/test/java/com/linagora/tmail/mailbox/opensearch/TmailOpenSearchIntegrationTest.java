@@ -167,7 +167,7 @@ public class TmailOpenSearchIntegrationTest extends AbstractMessageSearchIndexTe
             .build();
     }
 
-    private TmailOpenSearchMailboxConfiguration tmailOpenSearchMailboxConfiguration() {
+    protected TmailOpenSearchMailboxConfiguration tmailOpenSearchMailboxConfiguration() {
         return TmailOpenSearchMailboxConfiguration.builder()
             .subjectNgramEnabled(true)
             .subjectNgramHeuristicEnabled(true)
@@ -189,7 +189,7 @@ public class TmailOpenSearchIntegrationTest extends AbstractMessageSearchIndexTe
         MailboxIndexCreationUtil.prepareClient(
             client, readAliasName, writeAliasName, indexName,
             openSearchConfiguration,
-            new TmailMailboxMappingFactory(openSearchConfiguration, tmailOpenSearchMailboxConfiguration()));
+            new TmailMailboxMappingFactory(openSearchConfiguration, openSearchMailboxConfiguration(), tmailOpenSearchMailboxConfiguration()));
 
         InMemoryIntegrationResources resources = InMemoryIntegrationResources.builder()
             .preProvisionnedFakeAuthenticator()
