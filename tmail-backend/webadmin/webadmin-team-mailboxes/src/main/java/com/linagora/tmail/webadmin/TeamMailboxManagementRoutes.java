@@ -24,6 +24,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import jakarta.inject.Inject;
@@ -32,6 +33,7 @@ import jakarta.mail.internet.AddressException;
 import org.apache.james.core.Domain;
 import org.apache.james.core.Username;
 import org.apache.james.domainlist.api.DomainList;
+import org.apache.james.domainlist.api.DomainListException;
 import org.apache.james.mailbox.MailboxManager;
 import org.apache.james.mailbox.MailboxSession;
 import org.apache.james.mailbox.exception.DifferentDomainException;
@@ -45,6 +47,8 @@ import org.apache.james.mailbox.model.MailboxConstants;
 import org.apache.james.mailbox.model.MailboxPath;
 import org.apache.james.mailbox.model.search.MailboxQuery;
 import org.apache.james.mailbox.model.search.PrefixedWildcard;
+import org.apache.james.user.api.UsersRepository;
+import org.apache.james.user.api.UsersRepositoryException;
 import org.apache.james.webadmin.Constants;
 import org.apache.james.webadmin.Routes;
 import org.apache.james.webadmin.utils.ErrorResponder;
@@ -149,6 +153,7 @@ public class TeamMailboxManagementRoutes implements Routes {
     private final DomainList domainList;
     private final MailboxManager mailboxManager;
     private final TeamMailboxMailReception teamMailboxMailReception;
+    private final UsersRepository usersRepository;
     private final JsonTransformer jsonTransformer;
 
     @Inject
@@ -156,11 +161,13 @@ public class TeamMailboxManagementRoutes implements Routes {
                                        DomainList domainList,
                                        MailboxManager mailboxManager,
                                        TeamMailboxMailReception teamMailboxMailReception,
+                                       UsersRepository usersRepository,
                                        JsonTransformer jsonTransformer) {
         this.teamMailboxRepository = teamMailboxRepository;
         this.domainList = domainList;
         this.mailboxManager = mailboxManager;
         this.teamMailboxMailReception = teamMailboxMailReception;
+        this.usersRepository = usersRepository;
         this.jsonTransformer = jsonTransformer;
     }
 
@@ -482,6 +489,20 @@ public class TeamMailboxManagementRoutes implements Routes {
         assertNotProtectedUser(sender, teamMailbox, "managed as an extra sender");
     }
 
+    private void assertExistingUser(Username user, Supplier<HaltException> unmanagedDomainError) throws DomainListException, UsersRepositoryException {
+        Optional<Domain> domain = user.getDomainPart();
+        if (domain.isEmpty() || !domainList.containsDomain(domain.get())) {
+            throw unmanagedDomainError.get();
+        }
+        if (!usersRepository.contains(user)) {
+            throw ErrorResponder.builder()
+                .statusCode(HttpStatus.NOT_FOUND_404)
+                .type(ErrorResponder.ErrorType.NOT_FOUND)
+                .message("User " + user.asString() + " does not exist")
+                .haltError();
+        }
+    }
+
     private void assertNotProtectedUser(Username aclUser, TeamMailbox teamMailbox, String action) {
         Set<String> systemUsernames = Set.of(teamMailbox.owner().asString(), teamMailbox.admin().asString(), teamMailbox.self().asString());
         if (systemUsernames.contains(aclUser.asString())) {
@@ -569,6 +590,7 @@ public class TeamMailboxManagementRoutes implements Routes {
             MailboxSession session = mailboxManager.createSystemSession(teamMailbox.admin());
             try {
                 mailboxManager.getMailbox(teamMailbox.mailboxPath(folderName), session);
+                assertExistingUser(aclUser, () -> userOfDifferentDomainException(teamMailbox, aclUser));
                 mailboxManager.applyRightsCommand(
                     teamMailbox.mailboxPath(folderName),
                     MailboxACL.command().forUser(aclUser).rights(rights).asReplacement(),
@@ -880,6 +902,7 @@ public class TeamMailboxManagementRoutes implements Routes {
 
             Username senderUser = extractExtraSender(request);
             assertNotProtectedExtraSender(senderUser, teamMailbox);
+            assertExistingUser(senderUser, () -> extraSenderOfDifferentDomainError(teamMailbox).haltError());
 
             MailboxSession session = mailboxManager.createSystemSession(teamMailbox.admin());
             try {
@@ -937,12 +960,16 @@ public class TeamMailboxManagementRoutes implements Routes {
     }
 
     private HaltException extraSenderOfDifferentDomainException(TeamMailbox teamMailbox, DifferentDomainException exception) {
+        return extraSenderOfDifferentDomainError(teamMailbox)
+            .cause(exception)
+            .haltError();
+    }
+
+    private ErrorResponder extraSenderOfDifferentDomainError(TeamMailbox teamMailbox) {
         return ErrorResponder.builder()
             .statusCode(HttpStatus.BAD_REQUEST_400)
             .type(ErrorResponder.ErrorType.INVALID_ARGUMENT)
-            .message("Extra senders must belong to " + teamMailbox.domain().asString())
-            .cause(exception)
-            .haltError();
+            .message("Extra senders must belong to " + teamMailbox.domain().asString());
     }
 
 }
