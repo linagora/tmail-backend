@@ -215,4 +215,87 @@ class TMailCanSendFromTest extends CanSendFromContract {
     assertThat(testee.userCanSendFrom(CanSendFromContract.USER, Username.fromLocalPartWithDomain("marketing", CanSendFromContract.DOMAIN)))
       .isFalse
   }
+
+  @Test
+  def teamMailboxMemberCanSendReactive(): Unit = {
+    val teamMailbox = TeamMailbox(CanSendFromContract.DOMAIN, TeamMailboxName("marketing"))
+    SMono(teamMailboxRepository.createTeamMailbox(teamMailbox)).block()
+    SMono(teamMailboxRepository.addMember(teamMailbox, TeamMailboxMember.asMember(CanSendFromContract.USER))).block()
+
+    assertThat(SMono(testee.userCanSendFromReactive(CanSendFromContract.USER, Username.fromLocalPartWithDomain("marketing", CanSendFromContract.DOMAIN))).block())
+      .isTrue
+  }
+
+  @Test
+  def teamMailboxMemberCanSendAsTeamMailboxAlias(): Unit = {
+    val teamMailbox = TeamMailbox(CanSendFromContract.DOMAIN, TeamMailboxName("marketing"))
+    SMono(teamMailboxRepository.createTeamMailbox(teamMailbox)).block()
+    SMono(teamMailboxRepository.addMember(teamMailbox, TeamMailboxMember.asMember(CanSendFromContract.USER))).block()
+    addAliasMapping(Username.fromLocalPartWithDomain("marketing-alias", CanSendFromContract.DOMAIN), Username.fromLocalPartWithDomain("marketing", CanSendFromContract.DOMAIN))
+
+    assertThat(SMono(testee.userCanSendFromReactive(CanSendFromContract.USER, Username.fromLocalPartWithDomain("marketing-alias", CanSendFromContract.DOMAIN))).block())
+      .isTrue
+  }
+
+  @Test
+  def teamMailboxReaderCannotSendReactive(): Unit = {
+    val teamMailbox = TeamMailbox(CanSendFromContract.DOMAIN, TeamMailboxName("marketing"))
+    SMono(teamMailboxRepository.createTeamMailbox(teamMailbox)).block()
+    SMono(teamMailboxRepository.addMember(teamMailbox, TeamMailboxMember.asReader(CanSendFromContract.USER))).block()
+
+    assertThat(SMono(testee.userCanSendFromReactive(CanSendFromContract.USER, Username.fromLocalPartWithDomain("marketing", CanSendFromContract.DOMAIN))).block())
+      .isFalse
+  }
+
+  @Test
+  def extraSenderCanSendAsTeamMailboxReactive(): Unit = {
+    val teamMailbox = TeamMailbox(CanSendFromContract.DOMAIN, TeamMailboxName("marketing"))
+    SMono(teamMailboxRepository.createTeamMailbox(teamMailbox)).block()
+
+    val session = mailboxManager.createSystemSession(teamMailbox.admin)
+    mailboxManager.applyRightsCommand(
+      teamMailbox.mailboxPath,
+      MailboxACL.command().forUser(CanSendFromContract.USER).rights(MailboxACL.Right.Post).asAddition(),
+      session)
+
+    assertThat(SMono(testee.userCanSendFromReactive(CanSendFromContract.USER, Username.fromLocalPartWithDomain("marketing", CanSendFromContract.DOMAIN))).block())
+      .isTrue
+  }
+
+  @Test
+  def teamMailboxMemberCannotSendAsAnotherTeamMailbox(): Unit = {
+    val marketing = TeamMailbox(CanSendFromContract.DOMAIN, TeamMailboxName("marketing"))
+    val sales = TeamMailbox(CanSendFromContract.DOMAIN, TeamMailboxName("sales"))
+    SMono(teamMailboxRepository.createTeamMailbox(marketing)).block()
+    SMono(teamMailboxRepository.createTeamMailbox(sales)).block()
+    SMono(teamMailboxRepository.addMember(marketing, TeamMailboxMember.asMember(CanSendFromContract.USER))).block()
+
+    assertThat(SMono(testee.userCanSendFromReactive(CanSendFromContract.USER, Username.fromLocalPartWithDomain("sales", CanSendFromContract.DOMAIN))).block())
+      .isFalse
+  }
+
+  @Test
+  def teamMailboxMemberCannotSendAsTheAliasOfAnotherTeamMailbox(): Unit = {
+    val marketing = TeamMailbox(CanSendFromContract.DOMAIN, TeamMailboxName("marketing"))
+    val sales = TeamMailbox(CanSendFromContract.DOMAIN, TeamMailboxName("sales"))
+    SMono(teamMailboxRepository.createTeamMailbox(marketing)).block()
+    SMono(teamMailboxRepository.createTeamMailbox(sales)).block()
+    SMono(teamMailboxRepository.addMember(marketing, TeamMailboxMember.asMember(CanSendFromContract.USER))).block()
+    addAliasMapping(Username.fromLocalPartWithDomain("sales-alias", CanSendFromContract.DOMAIN), Username.fromLocalPartWithDomain("sales", CanSendFromContract.DOMAIN))
+
+    assertThat(SMono(testee.userCanSendFromReactive(CanSendFromContract.USER, Username.fromLocalPartWithDomain("sales-alias", CanSendFromContract.DOMAIN))).block())
+      .isFalse
+  }
+
+
+  @Test
+  def teamMailboxMemberCanSendAsTeamMailboxInADomainAlias(): Unit = {
+    val teamMailbox = TeamMailbox(CanSendFromContract.DOMAIN, TeamMailboxName("marketing"))
+    SMono(teamMailboxRepository.createTeamMailbox(teamMailbox)).block()
+    SMono(teamMailboxRepository.addMember(teamMailbox, TeamMailboxMember.asMember(CanSendFromContract.USER))).block()
+    addDomainMapping(CanSendFromContract.OTHER_DOMAIN, CanSendFromContract.DOMAIN, Mapping.Type.DomainAlias)
+
+    assertThat(SMono(testee.userCanSendFromReactive(CanSendFromContract.USER, Username.fromLocalPartWithDomain("marketing", CanSendFromContract.OTHER_DOMAIN))).block())
+      .isTrue
+  }
 }
