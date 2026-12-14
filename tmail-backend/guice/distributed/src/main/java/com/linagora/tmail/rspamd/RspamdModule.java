@@ -49,6 +49,7 @@ import org.slf4j.LoggerFactory;
 
 import com.google.inject.AbstractModule;
 import com.google.inject.Provides;
+import com.google.inject.Scopes;
 import com.google.inject.Singleton;
 import com.google.inject.multibindings.Multibinder;
 import com.google.inject.multibindings.ProvidesIntoSet;
@@ -59,9 +60,11 @@ public class RspamdModule extends AbstractModule {
 
     @Override
     protected void configure() {
-        Multibinder.newSetBinder(binder(), Routes.class)
-            .addBinding()
-            .to(FeedMessageRoute.class);
+        Multibinder<Routes> routes = Multibinder.newSetBinder(binder(), Routes.class);
+        routes.addBinding().to(FeedMessageRoute.class);
+        // Answers 503 when Rspamd lacks the tmail plugin of the linagora/rspamd image
+        routes.addBinding().to(RspamdUserRoutes.class);
+        bind(RspamdPluginClient.class).in(Scopes.SINGLETON);
 
         Multibinder.newSetBinder(binder(), HealthCheck.class)
             .addBinding()
