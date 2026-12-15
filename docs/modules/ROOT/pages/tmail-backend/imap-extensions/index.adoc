@@ -6,6 +6,7 @@ These extensions include:
 - link:imapIdentityExtension.adoc[IMAP Identity extension]
 - link:imapLabelExtension.adoc[IMAP Label extension]
 - link:imapAutocompleteExtension.adoc[IMAP Autocomplete extension]
+- link:imapSettingsExtension.adoc[IMAP Settings extension]
 
 [[conventions]]
 == Conventions of the Twake Mail IMAP extensions
