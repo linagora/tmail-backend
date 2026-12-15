@@ -22,12 +22,14 @@ import static org.apache.james.mailbox.postgres.DeleteMessageListener.CONTENT_DE
 
 import org.apache.james.backends.postgres.PostgresDataDefinition;
 import org.apache.james.events.EventListener;
+import org.apache.james.mailbox.store.MailboxBlobDeletionMode;
 import org.apache.james.vault.metadata.DeletedMessageMetadataVault;
 import org.apache.james.vault.metadata.PostgresDeletedMessageMetadataDataDefinition;
 
 import com.google.inject.AbstractModule;
 import com.google.inject.Scopes;
 import com.google.inject.multibindings.Multibinder;
+import com.google.inject.multibindings.OptionalBinder;
 import com.google.inject.name.Names;
 import com.linagora.tmail.vault.TMailDeletedMessageVaultModule;
 import com.linagora.tmail.vault.TeamMailboxDeletedMessageVaultDeletionListener;
@@ -51,5 +53,7 @@ public class TMailPostgresDeletedMessageVaultModule extends AbstractModule {
         Multibinder.newSetBinder(binder(), EventListener.ReactiveGroupEventListener.class, Names.named(CONTENT_DELETION))
             .addBinding()
             .to(TeamMailboxDeletedMessageVaultDeletionListener.class);
+        OptionalBinder.newOptionalBinder(binder(), MailboxBlobDeletionMode.class)
+            .setBinding().toInstance(MailboxBlobDeletionMode.ASYNCHRONOUS);
     }
 }
