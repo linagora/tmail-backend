@@ -110,8 +110,7 @@ class TeamMailboxSubscriptionListener @Inject()(teamMailboxRepository: TeamMailb
               .filter(e => !oldEntries.contains(e.getKey))
               .map(e => e.getKey -> e.getValue)
 
-            revertForeignMailReceptionChanges(teamMailbox, event)
-              .`then`(stripInheritedMailReceptionEntries(teamMailbox, event))
+            stripInheritedMailReceptionEntries(teamMailbox, event)
               .`then`(stripInheritedExtraSenderEntries(teamMailbox, event, addedEntries))
               .flatMapMany(stripped => SFlux.fromIterable(addedEntries)
                 .filter(entry => !stripped.contains(entry._1))
@@ -121,33 +120,6 @@ class TeamMailboxSubscriptionListener @Inject()(teamMailboxRepository: TeamMailb
           .thenMany(unsubscribeRevokedUsers(event, systemUsernames))
           .thenMany(SMono.empty)
       case None => SMono.empty
-    }
-
-  // The mail reception entries (see TeamMailboxMailReception) are an administrator setting, changed by the webadmin with the
-  // team mailbox owner session. Managers hold the Administer right on INBOX: a change of these entries done with another
-  // session (eg: JMAP sharedWith reset, IMAP SETACL / DELETEACL) is reverted.
-  private def revertForeignMailReceptionChanges(teamMailbox: TeamMailbox, event: MailboxACLUpdated): SMono[Unit] =
-    if (!event.getMailboxPath.equals(teamMailbox.inboxPath) || teamMailbox.owner.equals(event.getUsername)) {
-      SMono.empty
-    } else {
-      val oldEntries = event.getAclDiff.getOldACL.getEntries
-      val newEntries = event.getAclDiff.getNewACL.getEntries
-      val ownerSession = mailboxManager.createSystemSession(teamMailbox.owner)
-      SFlux.fromIterable(TeamMailboxMailReception.receptionKeys(teamMailbox))
-        .filter(key => Option(oldEntries.get(key)) != Option(newEntries.get(key)))
-        .concatMap(key => SMono(mailboxManager.applyRightsCommandReactive(event.getMailboxPath,
-          revertCommand(key, Option(oldEntries.get(key))), ownerSession)))
-        .onErrorResume {
-          case _: MailboxNotFoundException => SFlux.empty
-          case e => SFlux.error(e)
-        }
-        .`then`()
-    }
-
-  private def revertCommand(key: EntryKey, previousRights: Option[Rfc4314Rights]): MailboxACL.ACLCommand =
-    previousRights match {
-      case Some(rights) => MailboxACL.command().key(key).rights(rights).asReplacement()
-      case None => MailboxACL.command().key(key).noRights().asReplacement()
     }
 
   // The mail reception entries (see TeamMailboxMailReception) belong to the team mailbox INBOX only. Upon creation, a

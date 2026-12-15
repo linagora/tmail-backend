@@ -22,6 +22,7 @@ import org.apache.james.UserEntityValidator;
 import org.apache.james.events.EventListener;
 import org.apache.james.mailbox.quota.QuotaRootResolver;
 import org.apache.james.mailbox.quota.UserQuotaRootResolver;
+import org.apache.james.mailbox.store.StoreRightManager;
 import org.apache.james.rrt.api.CanSendFrom;
 
 import com.google.inject.AbstractModule;
@@ -35,11 +36,13 @@ public class TeamMailboxModule extends AbstractModule {
         bind(TeamMailboxRepositoryImpl.class).in(Scopes.SINGLETON);
         bind(TMailCanSendFrom.class).in(Scopes.SINGLETON);
         bind(TMailQuotaRootResolver.class).in(Scopes.SINGLETON);
+        bind(TMailStoreRightManager.class).in(Scopes.SINGLETON);
 
         bind(TeamMailboxRepository.class).to(TeamMailboxRepositoryImpl.class);
         bind(CanSendFrom.class).to(TMailCanSendFrom.class);
         bind(QuotaRootResolver.class).to(TMailQuotaRootResolver.class);
         bind(UserQuotaRootResolver.class).to(TMailQuotaRootResolver.class);
+        bind(StoreRightManager.class).to(TMailStoreRightManager.class);
 
         Multibinder.newSetBinder(binder(), UserEntityValidator.class)
             .addBinding()
