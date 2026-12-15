@@ -93,6 +93,10 @@
         </dependency>
         <dependency>
             <groupId>${project.groupId}</groupId>
+            <artifactId>tmail-rspamd</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>${project.groupId}</groupId>
             <artifactId>tmail-openpaas</artifactId>
             <scope>test</scope>
             <type>test-jar</type>
