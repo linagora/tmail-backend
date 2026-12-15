@@ -87,6 +87,20 @@ class TeamMailboxTest {
   }
 
   @Test
+  def teamMailboxNameShouldBeLowerCased(): Unit = {
+    assertThat(TeamMailboxName.fromString("SaLeS").map(_.asString()).toOption.toJava)
+      .contains("sales")
+    assertThat(TeamMailbox.asTeamMailbox(new MailAddress("SALES@linagora.com")).toJava)
+      .contains(TeamMailbox(Domain.of("linagora.com"), TeamMailboxName("sales")))
+  }
+
+  @Test
+  def teamMailboxNameShouldRejectNonAsciiCharactersLowerCasedToAscii(): Unit = {
+    // KELVIN SIGN is lower cased to 'k'
+    assertThat(TeamMailboxName.fromString("\u212Aey").isLeft).isTrue
+  }
+
+  @Test
   def teamMailboxNameShouldRejectALeadingHash(): Unit = {
     assertThat(TeamMailboxName.fromString("#hash").isLeft).isTrue
   }
