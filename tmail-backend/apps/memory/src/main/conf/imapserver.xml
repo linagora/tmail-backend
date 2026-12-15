@@ -41,6 +41,7 @@ under the License.
         <!-- Maximum size of an APPENDed message, announced through APPENDLIMIT (RFC 7889). Bigger literals are refused before the continuation request. -->
         <literalSizeLimit>20M</literalSizeLimit>
         <plainAuthDisallowed>true</plainAuthDisallowed>
+        <imapPackages>com.linagora.tmail.imap.TMailImapPackage</imapPackages>
     </imapserver>
     <imapserver enabled="true">
         <jmxName>imapserver-ssl</jmxName>
@@ -61,5 +62,6 @@ under the License.
         <enableIdle>true</enableIdle>
         <!-- Maximum size of an APPENDed message, announced through APPENDLIMIT (RFC 7889). Bigger literals are refused before the continuation request. -->
         <literalSizeLimit>20M</literalSizeLimit>
+        <imapPackages>com.linagora.tmail.imap.TMailImapPackage</imapPackages>
     </imapserver>
 </imapservers>

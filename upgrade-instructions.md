@@ -14,6 +14,16 @@ You can also find more detailed instructions for releases under the respective s
 
 ## Unreleased
 
+### IMAP: the TMail IMAP package is declared by default
+
+Concerned product: all TMail products
+
+The shipped `imapserver.xml` declares `<imapPackages>com.linagora.tmail.imap.TMailImapPackage</imapPackages>` on each
+IMAP server. Besides the standard IMAP commands, it brings the delegation-aware authentication, the TMail ACL processors
+and the Twake Mail IMAP extensions (`X-TMAIL-LABEL`, `X-TMAIL-SETTINGS`, `X-TMAIL-AUTOCOMPLETE`, only answered once a
+client sent `ENABLE X-TMAIL`). Deployments with their own `imapserver.xml` should add it to each `imapserver` to get
+them.
+
 ### Vacation replies go to the envelope sender
 
 Concerned product: all TMail products
