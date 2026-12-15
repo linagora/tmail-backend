@@ -43,6 +43,7 @@ under the License.
         <gracefulShutdown>false</gracefulShutdown>
         <imapPackages>com.linagora.tmail.imap.TMailImapPackage</imapPackages>
         <imapPackages>com.linagora.tmail.imap.autocomplete.TMailAutocompleteImapPackage</imapPackages>
+        <imapPackages>com.linagora.tmail.imap.label.TMailLabelImapPackage</imapPackages>
     </imapserver>
     <imapserver enabled="true">
         <jmxName>imapservers</jmxName>

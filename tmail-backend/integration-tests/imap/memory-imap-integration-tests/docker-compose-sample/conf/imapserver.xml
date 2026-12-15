@@ -36,5 +36,6 @@
         <plainAuthDisallowed>false</plainAuthDisallowed>
         <imapPackages>com.linagora.tmail.imap.TMailImapPackage</imapPackages>
         <imapPackages>com.linagora.tmail.imap.autocomplete.TMailAutocompleteImapPackage</imapPackages>
+        <imapPackages>com.linagora.tmail.imap.label.TMailLabelImapPackage</imapPackages>
     </imapserver>
 </imapservers>
