@@ -192,9 +192,18 @@ public class SuspiciousDisplayName extends GenericMatcher {
 
     private boolean entryCanSendFrom(SearchResultEntry entry, MailAddress sender) {
         return Optional.ofNullable(entry.getAttributeValue(usernameAttribute))
-            .map(Username::of)
+            .flatMap(this::parseUsername)
             .map(user -> canSendFrom.userCanSendFrom(user, Username.fromMailAddress(sender)))
             .orElse(false);
+    }
+
+    private Optional<Username> parseUsername(String value) {
+        try {
+            return Optional.of(Username.of(value));
+        } catch (IllegalArgumentException e) {
+            // A malformed username in the LDAP entry cannot vouch for the sender
+            return Optional.empty();
+        }
     }
 
     private ImmutableSet<String> parseStopWords(String queryString) {
