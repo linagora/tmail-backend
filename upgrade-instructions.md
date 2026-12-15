@@ -14,6 +14,23 @@ You can also find more detailed instructions for releases under the respective s
 
 ## Unreleased
 
+### Vacation replies go to the envelope sender
+
+Concerned product: all TMail products
+
+The `VacationMailet` of the shipped `mailetcontainer.xml` sets `<replyMode>envelope</replyMode>`: the vacation reply goes
+to the MAIL FROM of the received mail, as before TMail 1.0.14, instead of its `Reply-To` (or `From`) header. After a
+redirection rewriting the envelope sender, the reply now goes to the redirecting party. Deployments with their own
+`mailetcontainer.xml` should add it to their `VacationMailet`:
+
+```xml
+<mailet match="All" class="VacationMailet">
+    <replyMode>envelope</replyMode>
+</mailet>
+```
+
+## 1.0.24
+
 ### space.properties becomes twp.properties
 
 Concerned product: TMail with the Twake Space extension enabled (`enabled=true` in `space.properties`)
@@ -108,7 +125,7 @@ Before upgrading, check that no client or integration relies on more user flags 
 
 ### AES blob store: reading a blob over the maximum size now fails
 
-Concerned product: deployments encrypting blobs with `AESBlobStoreDAO` (`blob.properties`, `james.blob.aes.blob.max.size`)
+Concerned product: deployments encrypting blobs with `AESBlobStoreDAO` (`blob.properties`; the limit is the `james.blob.aes.blob.max.size` JVM property, in `jvm.properties`)
 
 Reading a blob larger than `james.blob.aes.blob.max.size` used to return its first bytes followed by a normal end of stream, giving partial content that looked complete. It now fails with an `IOException`. The limit is also parsed as a long, so values of 2G or more work.
 
@@ -221,11 +238,11 @@ Concerned products: all
 
 The JMX connector no longer starts without credentials, unless `jmx.authentication.disabled=true` is set. It now listens only on the configured address, and the RMI registry refuses to rebind the connector entry. Before upgrading, check that the JMX password and access files are configured. Set `jmx.authentication.disabled=true` only on a trusted network.
 
-### RabbitMQ and AMQP forwarding: `amqps` URIs validate certificates and default to port 5671
+### RabbitMQ: `amqps` URIs apply the `ssl.*` settings and default to port 5671
 
 Concerned products: deployments using an `amqps://` URI in `rabbitmq.properties` or in the `AmqpForwardAttribute` mailet
 
-An `amqps` RabbitMQ URI now applies the configured TLS validation and defaults to port `5671`. `AmqpForwardAttribute` with an `amqps` URI now validates the broker certificate. A broker with a self-signed or private-CA certificate must have its CA added to the trust store, or the `ssl.*` settings of `rabbitmq.properties` adapted. Declare the port explicitly if the broker does not listen on `5671`.
+An `amqps` URI of `rabbitmq.properties` now applies the `ssl.*` settings (trust store, validation strategy, client certificate), where it used the JVM's default trust store, and defaults to port `5671`. The broker certificate and its host name were already checked, and still are: make sure the trust store of the `ssl.*` settings holds the CA of the broker, and declare the port explicitly if the broker does not listen on `5671`. `ssl.hostname.verifier=accept_any_hostname` does not turn the host name check off for these connections. `AmqpForwardAttribute` keeps using the JVM's default trust store.
 
 ### Sample configurations: no JWT public key is shipped
 
@@ -502,7 +519,7 @@ Concerned products: Distributed TMail, Postgres TMail, with OpenSearch indexing
 
 The new property `opensearch.mailbox.index.codec` in `opensearch.properties` sets the codec used to compress the stored fields of the mailbox index (`mailbox_v1`, which keeps the full text of every mail in `_source`). It defaults to `best_compression`, where Lucene's default was LZ4.
 
-The codec is part of the index settings, so it applies to a mailbox index when it is created. I did not find a commit that changes the settings of an existing index. Reindex to get the new codec on an existing deployment.
+The codec is part of the index settings, so it applies to a mailbox index when it is created; the WebAdmin reindexing task writes into the existing index and keeps its codec. To get the new codec on an existing index, create a new index (OpenSearch `_reindex` and an alias switch), or close the index, update `index.codec`, reopen it and force-merge it.
 
 To keep the former behaviour, set the codec explicitly:
 
@@ -563,8 +580,11 @@ Concerned products: deployments whose `usersrepository.xml` uses an `ldaps://` L
 The host name of the server certificate is now verified on `ldaps` connections. The new `verifyHostname` option defaults to `true`. A certificate not issued for the host name used in `ldapHost` now makes the connection fail. Either reissue the certificate with the right name, or turn the check off explicitly:
 
 ```xml
-<verifyHostname>false</verifyHostname>
+<usersrepository name="LocalUsers" class="ReadOnlyUsersLDAPRepository" ldapHost="ldaps://ldap.example.com:636"
+    verifyHostname="false" ...>
 ```
+
+`verifyHostname` is an attribute of `usersrepository`, like `ldapHost`: a child element is ignored.
 
 `trustAllCerts` and `verifyHostname=false` are reported by a warning at start.
 
@@ -611,9 +631,9 @@ Upgrade esn-sabre to 2.4.7.2 or later before deploying this version of Twake Mai
 
 Concerned products: all TMail applications using JMAP `Email/set` and `Email/send`
 
-James now enforces `maxSizeAttachmentsPerEmail` and a new attachment count limit when it builds the email. Twake Mail passes the configured limits to James. An email exceeding either limit is answered with `tooLarge`.
+James now enforces the total attachment size and a new attachment count limit when it builds the email. Twake Mail passes the configured limits to James. An email exceeding either limit is answered with `tooLarge`.
 
-- `maxSizeAttachmentsPerEmail`: the total size of the attachments, unchanged in name.
+- `max.size.attachments.per.mail` (advertised to clients as `maxSizeAttachmentsPerEmail`): the total size of the attachments, unchanged.
 - `max.attachments.per.mail`: the number of attachments, 256 by default.
 
 Check that your users do not legitimately send more than 256 attachments in one email. If they do, raise `max.attachments.per.mail` in `jmap.properties`.
