@@ -24,7 +24,7 @@ import eu.timepit.refined.auto._
 import org.apache.james.core.{Domain, Username}
 import org.apache.james.mailbox.MailboxSession
 import org.apache.james.mailbox.acl.UnionMailboxACLResolver
-import org.apache.james.mailbox.exception.InsufficientRightsException
+import org.apache.james.mailbox.exception.{DifferentDomainException, InsufficientRightsException}
 import org.apache.james.mailbox.inmemory.InMemoryMailboxManager
 import org.apache.james.mailbox.inmemory.manager.InMemoryIntegrationResources
 import org.apache.james.mailbox.model.MailboxACL.{EntryKey, Rfc4314Rights, Right}
@@ -41,6 +41,7 @@ object TMailStoreRightManagerTest {
   val MARKETING: TeamMailbox = TeamMailbox(DOMAIN, TeamMailboxName("marketing"))
   val BOB: Username = Username.of("bob@linagora.com")
   val EXTRA_USER: Username = Username.of("extra@linagora.com")
+  val OTHER_DOMAIN_USER: Username = Username.of("alice@other.org")
 }
 
 class TMailStoreRightManagerTest {
@@ -107,29 +108,6 @@ class TMailStoreRightManagerTest {
   }
 
   @Test
-  def managerResettingTheInboxAclShouldNotUndoAConcurrentAdministratorChange(): Unit = {
-    val mapperFactory = mailboxManager.getMapperFactory
-    // The administrator disables the mail reception right after the manager write read the ACL
-    val racingTestee = new TMailStoreRightManager(mapperFactory, new UnionMailboxACLResolver(), mailboxManager.getEventBus) {
-      override def listRights(mailboxPath: MailboxPath, session: MailboxSession): MailboxACL = {
-        val acl = super.listRights(mailboxPath, session)
-        disableMailReception()
-        acl
-      }
-    }
-    val aclWithExtraUser = new MailboxACL((inboxAcl.getEntries.asScala
-      + (EntryKey.createUserEntryKey(EXTRA_USER) -> new Rfc4314Rights(Right.Lookup, Right.Read)))
-      .asJava)
-
-    racingTestee.setRights(MARKETING.inboxPath, aclWithExtraUser, bobSession)
-
-    assertThat(SMono(mailReception.isMailReceptionEnabled(MARKETING)).block()).isFalse
-    assertThat(SMono(mailReception.isRemoteMailReceptionEnabled(MARKETING)).block()).isFalse
-    assertThat(inboxAcl.getEntries.get(EntryKey.createUserEntryKey(EXTRA_USER)))
-      .isEqualTo(new Rfc4314Rights(Right.Lookup, Right.Read))
-  }
-
-  @Test
   def managerResettingTheInboxAclShouldRemoveTheEntriesItOmits(): Unit = {
     testee.applyRightsCommand(MARKETING.inboxPath,
       MailboxACL.command().forUser(EXTRA_USER).rights(Right.Lookup, Right.Read).asAddition(), bobSession)
@@ -154,6 +132,37 @@ class TMailStoreRightManagerTest {
     assertThat(inboxAcl.getEntries.get(EntryKey.createUserEntryKey(EXTRA_USER)))
       .isEqualTo(new Rfc4314Rights(Right.Lookup, Right.Read))
     assertThat(inboxAcl.getEntries.containsKey(EntryKey.createUserEntryKey(BOB))).isFalse
+  }
+
+  @Test
+  def managerResettingTheInboxAclWithAForbiddenGrantShouldApplyNothing(): Unit = {
+    disableMailReception()
+    val aclWithAForbiddenGrant = new MailboxACL((inboxAcl.getEntries.asScala
+      + (EntryKey.createUserEntryKey(EXTRA_USER) -> new Rfc4314Rights(Right.Lookup, Right.Read))
+      + (EntryKey.createUserEntryKey(OTHER_DOMAIN_USER) -> new Rfc4314Rights(Right.Lookup, Right.Read)))
+      .asJava)
+    val aclBefore = inboxAcl
+
+    assertThatThrownBy(() => testee.setRights(MARKETING.inboxPath, aclWithAForbiddenGrant, bobSession))
+      .isInstanceOf(classOf[DifferentDomainException])
+    assertThat(inboxAcl).isEqualTo(aclBefore)
+  }
+
+  @Test
+  def managerResettingTheInboxAclWithANegativeEntryOnItselfShouldApplyTheWholeAcl(): Unit = {
+    val aclDenyingBobAdminister = new MailboxACL((inboxAcl.getEntries.asScala
+      .filter(entry => !entry._1.equals(EntryKey.createUserEntryKey(BOB)))
+      + (EntryKey.createUserEntryKey(BOB, true) -> new Rfc4314Rights(Right.Administer))
+      + (EntryKey.createUserEntryKey(EXTRA_USER) -> new Rfc4314Rights(Right.Lookup, Right.Read)))
+      .asJava)
+
+    testee.setRights(MARKETING.inboxPath, aclDenyingBobAdminister, bobSession)
+
+    assertThat(inboxAcl.getEntries.containsKey(EntryKey.createUserEntryKey(BOB))).isFalse
+    assertThat(inboxAcl.getEntries.get(EntryKey.createUserEntryKey(BOB, true)))
+      .isEqualTo(new Rfc4314Rights(Right.Administer))
+    assertThat(inboxAcl.getEntries.get(EntryKey.createUserEntryKey(EXTRA_USER)))
+      .isEqualTo(new Rfc4314Rights(Right.Lookup, Right.Read))
   }
 
   @Test

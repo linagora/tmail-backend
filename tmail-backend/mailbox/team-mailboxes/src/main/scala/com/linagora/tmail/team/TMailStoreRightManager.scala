@@ -22,8 +22,8 @@ import jakarta.inject.Inject
 import org.apache.james.events.EventBus
 import org.apache.james.mailbox.MailboxSession
 import org.apache.james.mailbox.acl.MailboxACLResolver
-import org.apache.james.mailbox.exception.{InsufficientRightsException, MailboxNotFoundException}
-import org.apache.james.mailbox.model.MailboxACL.{ACLCommand, EntryKey, Rfc4314Rights, Right}
+import org.apache.james.mailbox.exception.InsufficientRightsException
+import org.apache.james.mailbox.model.MailboxACL.{ACLCommand, EntryKey}
 import org.apache.james.mailbox.model.{MailboxACL, MailboxId, MailboxPath}
 import org.apache.james.mailbox.store.{MailboxSessionMapperFactory, StoreRightManager}
 import reactor.core.publisher.Mono
@@ -40,8 +40,8 @@ import scala.jdk.CollectionConverters._
  * could not tell the order of concurrent writes and would restore a stale state.
  *
  *  - A command on a mail reception entry, from any other session than the owner's, is refused.
- *  - A whole ACL set by any other session than the owner's is applied entry by entry, leaving the mail reception entries
- *    in place.
+ *  - A whole ACL set by any other session than the owner's keeps the mail reception entries the mailbox holds, whatever
+ *    the requested ones.
  */
 class TMailStoreRightManager @Inject()(mailboxSessionMapperFactory: MailboxSessionMapperFactory,
                                        aclResolver: MailboxACLResolver,
@@ -71,33 +71,12 @@ class TMailStoreRightManager @Inject()(mailboxSessionMapperFactory: MailboxSessi
       case None => super.setRights(mailboxPath, mailboxACL, session)
     }
 
-  // Writing back the whole ACL would also write back the mail reception entries as read beforehand, undoing a concurrent
-  // change of the administrator. The other entries are written one by one instead, as commands applied atomically by the
-  // mappers: the mail reception entries are never written.
+  // The ACL is still set as a whole, so that StoreRightManager checks the rights of the writer and the new grants once,
+  // before writing anything. Like any whole ACL write, it overwrites a change done between the read and the write.
   private def setRightsKeepingReceptionEntries(mailboxPath: MailboxPath, requestedACL: MailboxACL, receptionKeys: Set[EntryKey], session: MailboxSession): Unit = {
-    assertCanAdminister(mailboxPath, session)
     val requested = requestedACL.getEntries.asScala.view.filterKeys(key => !receptionKeys.contains(key)).toMap
-    val current = listRights(mailboxPath, session).getEntries.asScala.view.filterKeys(key => !receptionKeys.contains(key)).toMap
-    val updates = requested
-      .filter { case (key, rights) => !current.get(key).contains(rights) }
-      .map { case (key, rights) => MailboxACL.command().key(key).rights(rights).asReplacement() }
-    val removals = current.keySet.diff(requested.keySet)
-      .map(key => MailboxACL.command().key(key).noRights().asReplacement())
-    // The entry of the writer goes last: once it loses the Administer right, it could not write the other entries
-    val (ownEntryCommands, otherCommands) = (updates ++ removals).toSeq
-      .partition(command => command.getEntryKey.equals(EntryKey.createUserEntryKey(session.getUser)))
-    (otherCommands ++ ownEntryCommands).foreach(command => super.applyRightsCommand(mailboxPath, command, session))
-  }
-
-  // As StoreRightManager does before setting an ACL, even when no entry changes
-  private def assertCanAdminister(mailboxPath: MailboxPath, session: MailboxSession): Unit = {
-    val rights: Rfc4314Rights = myRights(mailboxPath, session)
-    if (rights.isEmpty) {
-      throw new MailboxNotFoundException(mailboxPath)
-    }
-    if (!rights.contains(Right.Administer)) {
-      throw new InsufficientRightsException("Setting ACL is only permitted to the owner and admins of the mailbox")
-    }
+    val currentReceptionEntries = listRights(mailboxPath, session).getEntries.asScala.view.filterKeys(receptionKeys.contains).toMap
+    super.setRights(mailboxPath, new MailboxACL((requested ++ currentReceptionEntries).asJava), session)
   }
 
   private def isReceptionPolicyChangeByAnotherUser(mailboxPath: MailboxPath, key: EntryKey, session: MailboxSession): Boolean =
