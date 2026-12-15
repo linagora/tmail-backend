@@ -42,7 +42,7 @@ import reactor.netty.http.client.HttpClient;
  */
 public class RspamdPluginClient {
     /**
-     * Rspamd cannot do what is asked, whatever the retries: its setup does not allow it.
+     * Rspamd holds no per user Bayes for James to change: its setup does not use it. The operation can be skipped.
      */
     public abstract static class UnsupportedByRspamdException extends RuntimeException {
         UnsupportedByRspamdException(String message) {
@@ -62,13 +62,14 @@ public class RspamdPluginClient {
         }
     }
 
-    public static class EnablePasswordRequiredException extends UnsupportedByRspamdException {
+    // The setup of Rspamd prevents the operation while the Bayes of the user may exist: it fails rather than being skipped
+    public static class EnablePasswordRequiredException extends RuntimeException {
         public EnablePasswordRequiredException() {
             super("Rspamd refuses the password to change its Bayes: configure the enable_password of its controller");
         }
     }
 
-    public static class ShardedRenameException extends UnsupportedByRspamdException {
+    public static class ShardedRenameException extends RuntimeException {
         public ShardedRenameException() {
             super("Rspamd shards its Bayes over several Redis servers, and the two users are on different ones");
         }
@@ -103,7 +104,7 @@ public class RspamdPluginClient {
     private static final int CONFLICT = 409;
     private static final int FORBIDDEN = 403;
     private static final int NOT_IMPLEMENTED = 501;
-    private static final Map<Integer, Supplier<UnsupportedByRspamdException>> SLICE_FAILURES = Map.of(
+    private static final Map<Integer, Supplier<RuntimeException>> SLICE_FAILURES = Map.of(
         NOT_FOUND, PluginNotInstalledException::new,
         CONFLICT, PerUserBayesDisabledException::new,
         FORBIDDEN, EnablePasswordRequiredException::new,
