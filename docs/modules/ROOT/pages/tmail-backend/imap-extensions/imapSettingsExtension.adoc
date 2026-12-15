@@ -1,0 +1,62 @@
+= IMAP Settings
+
+Allows IMAP clients (eg Thunderbird) to read and update the settings of Twake Mail (read receipts, language...), as the
+JMAP xref:tmail-backend/jmap-extensions/jmapSettings.adoc[`Settings/get` and `Settings/set`] methods do. It follows the
+xref:tmail-backend/imap-extensions/index.adoc#conventions[conventions of the Twake Mail IMAP extensions].
+
+== Capability
+
+`X-TMAIL-SETTINGS`
+
+== Setting response
+
+....
+setting-response = "*" SP "X-TMAIL-SETTINGS" SP key SP value SP access
+key              = string
+value            = nstring    ; NIL once removed
+access           = "READ-ONLY" / "READ-WRITE"
+....
+
+Read-only settings are set by the administrator (eg resolved from the LDAP): users can not change them.
+
+== X-TMAIL-SETTINGS-GET command
+
+Returns the settings of the account, sorted by key. The value of a read-only setting takes precedence over the one the
+user may have stored.
+
+....
+C: A1 X-TMAIL-SETTINGS-GET
+S: * X-TMAIL-SETTINGS "language" "en" READ-ONLY
+S: * X-TMAIL-SETTINGS "read.receipts.always" "true" READ-WRITE
+S: A1 OK X-TMAIL-SETTINGS-GET completed.
+....
+
+== X-TMAIL-SETTINGS-SET command
+
+Updates some settings, the others being left untouched. `NIL` removes a setting. The update is atomic, and returns the
+updated settings. JMAP clients are notified of the change.
+
+....
+set = "X-TMAIL-SETTINGS-SET" 1*(SP key SP value)
+       ; key is an astring, value an astring or NIL
+....
+
+- A key only contains `[#a-zA-Z0-9-_.]` and is at most 255 characters long. A key can not be given twice.
+- A command changes at most 1000 settings.
+- A value is at most 8 KiB (IMAP string literals limit), and at most 16384 characters.
+- Changing a read-only setting fails (`NO`), and no setting is changed.
+- Only the owner of the account can change its settings: a delegated session gets `NO`. It can read them.
+
+....
+C: A2 X-TMAIL-SETTINGS-SET "read.receipts.always" "true" "trash.cleanup.enabled" NIL
+S: * X-TMAIL-SETTINGS "read.receipts.always" "true" READ-WRITE
+S: * X-TMAIL-SETTINGS "trash.cleanup.enabled" NIL READ-WRITE
+S: A2 OK X-TMAIL-SETTINGS-SET completed.
+C: A3 X-TMAIL-SETTINGS-SET "language" "fr"
+S: A3 NO X-TMAIL-SETTINGS-SET Cannot modify read-only settings: language
+....
+
+== How to deploy this extension
+
+Add `<imapPackages>com.linagora.tmail.imap.settings.TMailSettingsImapPackage</imapPackages>` to the `imapserver.xml`
+file, beside the other `imapPackages` (eg `com.linagora.tmail.imap.TMailImapPackage`).
