@@ -19,8 +19,10 @@
 package com.linagora.tmail.rspamd;
 
 import java.time.Duration;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import jakarta.inject.Inject;
 
@@ -90,6 +92,11 @@ public class RspamdPluginClient {
     private static final int CONFLICT = 409;
     private static final int FORBIDDEN = 403;
     private static final int NOT_IMPLEMENTED = 501;
+    private static final Map<Integer, Supplier<UnsupportedByRspamdException>> SLICE_FAILURES = Map.of(
+        NOT_FOUND, PluginNotInstalledException::new,
+        CONFLICT, PerUserBayesDisabledException::new,
+        FORBIDDEN, EnablePasswordRequiredException::new,
+        NOT_IMPLEMENTED, ShardedRenameException::new);
 
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
@@ -171,14 +178,16 @@ public class RspamdPluginClient {
     }
 
     private Slice toSlice(int status, String content) {
-        return switch (status) {
-            case OK -> parseSlice(content);
-            case NOT_FOUND -> throw new PluginNotInstalledException();
-            case CONFLICT -> throw new PerUserBayesDisabledException();
-            case FORBIDDEN -> throw new EnablePasswordRequiredException();
-            case NOT_IMPLEMENTED -> throw new ShardedRenameException();
-            default -> throw new IllegalStateException("Rspamd answered " + status + ": " + content);
-        };
+        if (status == OK) {
+            return parseSlice(content);
+        }
+        throw sliceFailure(status, content);
+    }
+
+    private RuntimeException sliceFailure(int status, String content) {
+        return Optional.ofNullable(SLICE_FAILURES.get(status))
+            .<RuntimeException>map(Supplier::get)
+            .orElseGet(() -> new IllegalStateException("Rspamd answered " + status + ": " + content));
     }
 
     private Slice parseSlice(String content) {
