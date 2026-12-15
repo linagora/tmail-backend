@@ -24,13 +24,13 @@ import org.apache.james.core.Username;
 import org.apache.james.imap.api.display.HumanReadableText;
 import org.apache.james.imap.api.message.response.StatusResponseFactory;
 import org.apache.james.imap.api.process.ImapSession;
-import org.apache.james.imap.processor.AbstractMailboxProcessor;
 import org.apache.james.mailbox.MailboxManager;
 import org.apache.james.metrics.api.MetricFactory;
 import org.apache.james.util.MDCBuilder;
 
 import com.google.common.collect.ImmutableList;
 import com.google.inject.Inject;
+import com.linagora.tmail.imap.TMailExtensionProcessor;
 import com.linagora.tmail.james.jmap.label.LabelRepository;
 import com.linagora.tmail.james.jmap.model.Label;
 
@@ -43,7 +43,7 @@ import reactor.core.publisher.Mono;
  *
  * <p>Unlike JMAP, deleting an unknown label fails, as deleting an unknown mailbox does in IMAP.</p>
  */
-public class LabelDeleteProcessor extends AbstractMailboxProcessor<LabelRequests.DeleteRequest> {
+public class LabelDeleteProcessor extends TMailExtensionProcessor<LabelRequests.DeleteRequest> {
     private static final HumanReadableText NOT_FOUND = new HumanReadableText("com.linagora.tmail.imap.LABEL_NOT_FOUND",
         "No such label.");
     private static final HumanReadableText READ_ONLY = new HumanReadableText("com.linagora.tmail.imap.LABEL_READ_ONLY",
@@ -55,13 +55,13 @@ public class LabelDeleteProcessor extends AbstractMailboxProcessor<LabelRequests
     @Inject
     public LabelDeleteProcessor(MailboxManager mailboxManager, StatusResponseFactory factory, MetricFactory metricFactory,
                                 LabelRepository labelRepository, LabelChangeNotifier labelChangeNotifier) {
-        super(LabelRequests.DeleteRequest.class, mailboxManager, factory, metricFactory);
+        super(LabelRequests.DeleteRequest.class, mailboxManager, factory, metricFactory, ImmutableList.of());
         this.labelRepository = labelRepository;
         this.labelChangeNotifier = labelChangeNotifier;
     }
 
     @Override
-    protected Mono<Void> processRequestReactive(LabelRequests.DeleteRequest request, ImapSession session, Responder responder) {
+    protected Mono<Void> processEnabledRequest(LabelRequests.DeleteRequest request, ImapSession session, Responder responder) {
         Username username = session.getMailboxSession().getUser();
         // Branch on the lookup, not on the deletion: it completes empty too.
         return Flux.from(labelRepository.getLabels(username, ImmutableList.of(request.getLabelId())))

@@ -99,8 +99,7 @@ class IMAPSettingsIntegrationTest {
     }
 
     private TestIMAPClient aliceClient() throws Exception {
-        return imapClient.connect(IMAP_HOST, imapPort)
-            .login(ALICE, PASSWORD);
+        return enabledClient(ALICE);
     }
 
     private Map<String, String> storedSettings(GuiceJamesServer server, Username username) {
@@ -110,6 +109,13 @@ class IMAPSettingsIntegrationTest {
             .entrySet()
             .stream()
             .collect(ImmutableMap.toImmutableMap(entry -> entry.getKey().asString(), entry -> entry.getValue().value()));
+    }
+
+    private TestIMAPClient enabledClient(Username username) throws Exception {
+        TestIMAPClient client = imapClient.connect(IMAP_HOST, imapPort)
+            .login(username, PASSWORD);
+        client.sendCommand("ENABLE X-TMAIL");
+        return client;
     }
 
     @Test
@@ -287,8 +293,7 @@ class IMAPSettingsIntegrationTest {
     void setShouldBeRejectedForDelegatedSessions(GuiceJamesServer server) throws Exception {
         server.getProbe(DataProbeImpl.class).addAuthorizedUser(ALICE, BOB);
 
-        assertThat(imapClient.connect(IMAP_HOST, imapPort)
-            .login(Username.fromLocalPartWithDomain("bob+alice", DOMAIN), PASSWORD)
+        assertThat(enabledClient(Username.fromLocalPartWithDomain("bob+alice", DOMAIN))
             .sendCommand("X-TMAIL-SETTINGS-SET \"read.receipts.always\" \"true\""))
             .contains("NO X-TMAIL-SETTINGS-SET Only the owner of the account can change its settings.");
 
@@ -300,8 +305,7 @@ class IMAPSettingsIntegrationTest {
         server.getProbe(DataProbeImpl.class).addAuthorizedUser(ALICE, BOB);
         server.getProbe(JmapSettingsProbe.class).reset(ALICE, ImmutableMap.of("read.receipts.always", "true"));
 
-        assertThat(imapClient.connect(IMAP_HOST, imapPort)
-            .login(Username.fromLocalPartWithDomain("bob+alice", DOMAIN), PASSWORD)
+        assertThat(enabledClient(Username.fromLocalPartWithDomain("bob+alice", DOMAIN))
             .sendCommand("X-TMAIL-SETTINGS-GET"))
             .contains("* X-TMAIL-SETTINGS \"read.receipts.always\" \"true\" READ-WRITE");
     }

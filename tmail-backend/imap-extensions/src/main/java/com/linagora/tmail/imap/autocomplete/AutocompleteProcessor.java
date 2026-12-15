@@ -18,15 +18,12 @@
 
 package com.linagora.tmail.imap.autocomplete;
 
-import java.util.List;
 import java.util.Optional;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.james.imap.api.message.Capability;
 import org.apache.james.imap.api.message.response.StatusResponseFactory;
 import org.apache.james.imap.api.process.ImapSession;
-import org.apache.james.imap.processor.AbstractMailboxProcessor;
-import org.apache.james.imap.processor.CapabilityImplementingProcessor;
 import org.apache.james.jmap.api.model.AccountId;
 import org.apache.james.mailbox.MailboxManager;
 import org.apache.james.metrics.api.MetricFactory;
@@ -34,6 +31,7 @@ import org.apache.james.util.MDCBuilder;
 
 import com.google.common.collect.ImmutableList;
 import com.google.inject.Inject;
+import com.linagora.tmail.imap.TMailExtensionProcessor;
 import com.linagora.tmail.james.jmap.contact.EmailAddressContact;
 import com.linagora.tmail.james.jmap.contact.EmailAddressContactSearchEngine;
 
@@ -43,7 +41,7 @@ import reactor.core.publisher.Mono;
 /**
  * Presentation of {@link EmailAddressContactSearchEngine#autoComplete}, like the JMAP {@code TMailContact/autocomplete} method.
  */
-public class AutocompleteProcessor extends AbstractMailboxProcessor<AutocompleteRequest> implements CapabilityImplementingProcessor {
+public class AutocompleteProcessor extends TMailExtensionProcessor<AutocompleteRequest> {
     // Same default as the JMAP TMailContact/autocomplete method
     public static final int LIMIT = 256;
 
@@ -52,17 +50,13 @@ public class AutocompleteProcessor extends AbstractMailboxProcessor<Autocomplete
     @Inject
     public AutocompleteProcessor(MailboxManager mailboxManager, StatusResponseFactory factory, MetricFactory metricFactory,
                                  EmailAddressContactSearchEngine searchEngine) {
-        super(AutocompleteRequest.class, mailboxManager, factory, metricFactory);
+        super(AutocompleteRequest.class, mailboxManager, factory, metricFactory, ImmutableList.of(Capability.of(TMailAutocompleteImapPackage.CAPABILITY)));
         this.searchEngine = searchEngine;
     }
 
-    @Override
-    public List<Capability> getImplementedCapabilities(ImapSession session) {
-        return ImmutableList.of(Capability.of(TMailAutocompleteImapPackage.CAPABILITY));
-    }
 
     @Override
-    protected Mono<Void> processRequestReactive(AutocompleteRequest request, ImapSession session, Responder responder) {
+    protected Mono<Void> processEnabledRequest(AutocompleteRequest request, ImapSession session, Responder responder) {
         AccountId accountId = AccountId.fromUsername(session.getMailboxSession().getUser());
         return Flux.from(searchEngine.autoComplete(accountId, request.getText(), LIMIT))
             .doOnNext(contact -> responder.respond(asResponse(contact)))

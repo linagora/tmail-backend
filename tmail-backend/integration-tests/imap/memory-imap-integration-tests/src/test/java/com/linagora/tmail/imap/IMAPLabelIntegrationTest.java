@@ -103,8 +103,14 @@ class IMAPLabelIntegrationTest {
     }
 
     private TestIMAPClient aliceClient() throws Exception {
-        return imapClient.connect(IMAP_HOST, imapPort)
-            .login(ALICE, PASSWORD);
+        return enabledClient(ALICE);
+    }
+
+    private TestIMAPClient enabledClient(Username username) throws Exception {
+        TestIMAPClient client = imapClient.connect(IMAP_HOST, imapPort)
+            .login(username, PASSWORD);
+        client.sendCommand("ENABLE X-TMAIL");
+        return client;
     }
 
     @Test

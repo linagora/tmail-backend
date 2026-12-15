@@ -22,13 +22,13 @@ import org.apache.james.core.Username;
 import org.apache.james.imap.api.display.HumanReadableText;
 import org.apache.james.imap.api.message.response.StatusResponseFactory;
 import org.apache.james.imap.api.process.ImapSession;
-import org.apache.james.imap.processor.AbstractMailboxProcessor;
 import org.apache.james.mailbox.MailboxManager;
 import org.apache.james.metrics.api.MetricFactory;
 import org.apache.james.util.MDCBuilder;
 
 import com.google.common.collect.ImmutableList;
 import com.google.inject.Inject;
+import com.linagora.tmail.imap.TMailExtensionProcessor;
 import com.linagora.tmail.james.jmap.label.LabelRepository;
 import com.linagora.tmail.james.jmap.model.Label;
 import com.linagora.tmail.james.jmap.model.LabelCreationRequest;
@@ -44,7 +44,7 @@ import scala.jdk.javaapi.OptionConverters;
  * <p>Unlike JMAP, the client may choose the keyword of the label: the one of a tag it already uses (eg a Thunderbird tag).
  * The repository offers no conditional insert: two concurrent creations of the same keyword both succeed, the last one wins.</p>
  */
-public class LabelCreateProcessor extends AbstractMailboxProcessor<LabelRequests.CreateRequest> {
+public class LabelCreateProcessor extends TMailExtensionProcessor<LabelRequests.CreateRequest> {
     private static final HumanReadableText ALREADY_EXISTS = new HumanReadableText("com.linagora.tmail.imap.LABEL_ALREADY_EXISTS",
         "A label already exists for this keyword.");
 
@@ -54,13 +54,13 @@ public class LabelCreateProcessor extends AbstractMailboxProcessor<LabelRequests
     @Inject
     public LabelCreateProcessor(MailboxManager mailboxManager, StatusResponseFactory factory, MetricFactory metricFactory,
                                 LabelRepository labelRepository, LabelChangeNotifier labelChangeNotifier) {
-        super(LabelRequests.CreateRequest.class, mailboxManager, factory, metricFactory);
+        super(LabelRequests.CreateRequest.class, mailboxManager, factory, metricFactory, ImmutableList.of());
         this.labelRepository = labelRepository;
         this.labelChangeNotifier = labelChangeNotifier;
     }
 
     @Override
-    protected Mono<Void> processRequestReactive(LabelRequests.CreateRequest request, ImapSession session, Responder responder) {
+    protected Mono<Void> processEnabledRequest(LabelRequests.CreateRequest request, ImapSession session, Responder responder) {
         Username username = session.getMailboxSession().getUser();
         return request.getKeyword()
             .map(keyword -> createWithKeyword(username, request, keyword, responder))

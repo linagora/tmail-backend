@@ -30,7 +30,6 @@ import org.apache.james.events.EventBus;
 import org.apache.james.imap.api.display.HumanReadableText;
 import org.apache.james.imap.api.message.response.StatusResponseFactory;
 import org.apache.james.imap.api.process.ImapSession;
-import org.apache.james.imap.processor.AbstractMailboxProcessor;
 import org.apache.james.jmap.InjectionKeys;
 import org.apache.james.jmap.api.model.State;
 import org.apache.james.jmap.api.model.TypeName;
@@ -41,9 +40,11 @@ import org.apache.james.mailbox.MailboxSession;
 import org.apache.james.metrics.api.MetricFactory;
 import org.apache.james.util.MDCBuilder;
 
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Sets;
 import com.google.inject.Inject;
+import com.linagora.tmail.imap.TMailExtensionProcessor;
 import com.linagora.tmail.james.jmap.settings.JmapSettingsKey;
 import com.linagora.tmail.james.jmap.settings.JmapSettingsPatch;
 import com.linagora.tmail.james.jmap.settings.JmapSettingsPatch$;
@@ -60,7 +61,7 @@ import reactor.core.publisher.Mono;
  * owner of the account changes its settings, read-only settings can not be changed, and JMAP clients are notified of the
  * change.
  */
-public class SettingsSetProcessor extends AbstractMailboxProcessor<SettingsRequests.SetRequest> {
+public class SettingsSetProcessor extends TMailExtensionProcessor<SettingsRequests.SetRequest> {
     private static final HumanReadableText DELEGATED = new HumanReadableText("com.linagora.tmail.imap.SETTINGS_OWNER_ONLY",
         "Only the owner of the account can change its settings.");
 
@@ -72,14 +73,14 @@ public class SettingsSetProcessor extends AbstractMailboxProcessor<SettingsReque
     public SettingsSetProcessor(MailboxManager mailboxManager, StatusResponseFactory factory, MetricFactory metricFactory,
                                 JmapSettingsRepository settingsRepository, ReadOnlyPropertyProviderAggregator readOnlyProperties,
                                 @Named(InjectionKeys.JMAP) EventBus jmapEventBus) {
-        super(SettingsRequests.SetRequest.class, mailboxManager, factory, metricFactory);
+        super(SettingsRequests.SetRequest.class, mailboxManager, factory, metricFactory, ImmutableList.of());
         this.settingsRepository = settingsRepository;
         this.readOnlyProperties = readOnlyProperties;
         this.jmapEventBus = jmapEventBus;
     }
 
     @Override
-    protected Mono<Void> processRequestReactive(SettingsRequests.SetRequest request, ImapSession session, Responder responder) {
+    protected Mono<Void> processEnabledRequest(SettingsRequests.SetRequest request, ImapSession session, Responder responder) {
         MailboxSession mailboxSession = session.getMailboxSession();
         if (isDelegated(mailboxSession)) {
             no(request, responder, DELEGATED);

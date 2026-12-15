@@ -19,7 +19,6 @@
 package com.linagora.tmail.imap.settings;
 
 import java.util.Comparator;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -28,8 +27,6 @@ import org.apache.james.core.Username;
 import org.apache.james.imap.api.message.Capability;
 import org.apache.james.imap.api.message.response.StatusResponseFactory;
 import org.apache.james.imap.api.process.ImapSession;
-import org.apache.james.imap.processor.AbstractMailboxProcessor;
-import org.apache.james.imap.processor.CapabilityImplementingProcessor;
 import org.apache.james.mailbox.MailboxManager;
 import org.apache.james.metrics.api.MetricFactory;
 import org.apache.james.util.MDCBuilder;
@@ -38,6 +35,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.inject.Inject;
+import com.linagora.tmail.imap.TMailExtensionProcessor;
 import com.linagora.tmail.james.jmap.settings.JmapSettingsKey;
 import com.linagora.tmail.james.jmap.settings.JmapSettingsRepository;
 import com.linagora.tmail.james.jmap.settings.JmapSettingsValue;
@@ -50,25 +48,21 @@ import scala.jdk.javaapi.CollectionConverters;
  * Presentation of the settings, like the JMAP {@code Settings/get} method: the values of the read-only settings
  * (eg resolved from the LDAP) take precedence over the ones the user stored.
  */
-public class SettingsGetProcessor extends AbstractMailboxProcessor<SettingsRequests.GetRequest> implements CapabilityImplementingProcessor {
+public class SettingsGetProcessor extends TMailExtensionProcessor<SettingsRequests.GetRequest> {
     private final JmapSettingsRepository settingsRepository;
     private final ReadOnlyPropertyProviderAggregator readOnlyProperties;
 
     @Inject
     public SettingsGetProcessor(MailboxManager mailboxManager, StatusResponseFactory factory, MetricFactory metricFactory,
                                 JmapSettingsRepository settingsRepository, ReadOnlyPropertyProviderAggregator readOnlyProperties) {
-        super(SettingsRequests.GetRequest.class, mailboxManager, factory, metricFactory);
+        super(SettingsRequests.GetRequest.class, mailboxManager, factory, metricFactory, ImmutableList.of(Capability.of(TMailSettingsImapPackage.CAPABILITY)));
         this.settingsRepository = settingsRepository;
         this.readOnlyProperties = readOnlyProperties;
     }
 
-    @Override
-    public List<Capability> getImplementedCapabilities(ImapSession session) {
-        return ImmutableList.of(Capability.of(TMailSettingsImapPackage.CAPABILITY));
-    }
 
     @Override
-    protected Mono<Void> processRequestReactive(SettingsRequests.GetRequest request, ImapSession session, Responder responder) {
+    protected Mono<Void> processEnabledRequest(SettingsRequests.GetRequest request, ImapSession session, Responder responder) {
         Username username = session.getMailboxSession().getUser();
         Set<JmapSettingsKey> readOnlyKeys = ImmutableSet.copyOf(readOnlyProperties.readOnlySettings());
 

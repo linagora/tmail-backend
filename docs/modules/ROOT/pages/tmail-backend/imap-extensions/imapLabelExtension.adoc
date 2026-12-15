@@ -16,7 +16,7 @@ A label marks the messages carrying its keyword (IMAP flag). Its id derives from
 
 === Capability
 
-`X-TMAIL-LABEL`
+`X-TMAIL-LABEL`, to be enabled with `ENABLE X-TMAIL`.
 
 === Label response
 
@@ -35,6 +35,9 @@ access         = "READ-ONLY" / "READ-WRITE"
 Lists the labels of the account.
 
 ....
+C: E1 ENABLE X-TMAIL
+S: * ENABLED X-TMAIL
+S: E1 OK ENABLE completed.
 C: A1 X-TMAIL-LABEL-LIST
 S: * X-TMAIL-LABEL "work" "Work" "#FF00AA" "work" "Work stuff" READ-WRITE
 S: * X-TMAIL-LABEL "3e1bd6e6-1cba-4fd6-9d2d-0c7d6ad0e45a" "Archive" NIL "3e1bd6e6-1cba-4fd6-9d2d-0c7d6ad0e45a" NIL READ-ONLY
