@@ -6,7 +6,7 @@ xref:tmail-backend/imap-extensions/index.adoc#conventions[conventions of the Twa
 
 == Capability
 
-`X-TMAIL-SETTINGS`
+`X-TMAIL-SETTINGS`, to be enabled with `ENABLE X-TMAIL`.
 
 == Setting response
 
@@ -25,6 +25,9 @@ Returns the settings of the account, sorted by key. The value of a read-only set
 user may have stored.
 
 ....
+C: E1 ENABLE X-TMAIL
+S: * ENABLED X-TMAIL
+S: E1 OK ENABLE completed.
 C: A1 X-TMAIL-SETTINGS-GET
 S: * X-TMAIL-SETTINGS "language" "en" READ-ONLY
 S: * X-TMAIL-SETTINGS "read.receipts.always" "true" READ-WRITE

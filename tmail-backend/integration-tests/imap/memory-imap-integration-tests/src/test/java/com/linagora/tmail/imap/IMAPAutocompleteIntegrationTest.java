@@ -80,6 +80,13 @@ class IMAPAutocompleteIntegrationTest {
             .index(AccountId.fromUsername(owner), fields);
     }
 
+    private TestIMAPClient enabledClient(Username username) throws Exception {
+        TestIMAPClient client = imapClient.connect(IMAP_HOST, imapPort)
+            .login(username, PASSWORD);
+        client.sendCommand("ENABLE X-TMAIL");
+        return client;
+    }
+
     @Test
     void capabilityShouldAdvertiseAutocomplete() throws Exception {
         assertThat(imapClient.connect(IMAP_HOST, imapPort)
@@ -92,8 +99,7 @@ class IMAPAutocompleteIntegrationTest {
         index(server, ALICE, ContactFields.of(new MailAddress("btellier@linagora.com"), "Benoit", "TELLIER"));
         index(server, ALICE, ContactFields.of(new MailAddress("bterrier@customer.com"), "", ""));
 
-        String response = imapClient.connect(IMAP_HOST, imapPort)
-            .login(ALICE, PASSWORD)
+        String response = enabledClient(ALICE)
             .sendCommand("X-TMAIL-AUTOCOMPLETE \"bte\"");
 
         assertThat(response)
@@ -106,8 +112,7 @@ class IMAPAutocompleteIntegrationTest {
     void autocompleteShouldAcceptAtoms(GuiceJamesServer server) throws Exception {
         index(server, ALICE, ContactFields.of(new MailAddress("btellier@linagora.com"), "Benoit", "TELLIER"));
 
-        assertThat(imapClient.connect(IMAP_HOST, imapPort)
-            .login(ALICE, PASSWORD)
+        assertThat(enabledClient(ALICE)
             .sendCommand("X-TMAIL-AUTOCOMPLETE bte"))
             .contains("* X-TMAIL-AUTOCOMPLETE \"Benoit TELLIER\" \"btellier@linagora.com\"");
     }
@@ -116,8 +121,7 @@ class IMAPAutocompleteIntegrationTest {
     void autocompleteShouldNotReturnNonMatchingContacts(GuiceJamesServer server) throws Exception {
         index(server, ALICE, ContactFields.of(new MailAddress("carol@linagora.com"), "Carol", "DOE"));
 
-        assertThat(imapClient.connect(IMAP_HOST, imapPort)
-            .login(ALICE, PASSWORD)
+        assertThat(enabledClient(ALICE)
             .sendCommand("X-TMAIL-AUTOCOMPLETE \"bte\""))
             .doesNotContain("* X-TMAIL-AUTOCOMPLETE")
             .contains("OK X-TMAIL-AUTOCOMPLETE completed.");
@@ -127,8 +131,7 @@ class IMAPAutocompleteIntegrationTest {
     void autocompleteShouldNotReturnContactsOfOtherUsers(GuiceJamesServer server) throws Exception {
         index(server, BOB, ContactFields.of(new MailAddress("btellier@linagora.com"), "Benoit", "TELLIER"));
 
-        assertThat(imapClient.connect(IMAP_HOST, imapPort)
-            .login(ALICE, PASSWORD)
+        assertThat(enabledClient(ALICE)
             .sendCommand("X-TMAIL-AUTOCOMPLETE \"bte\""))
             .doesNotContain("btellier@linagora.com");
     }
@@ -137,8 +140,7 @@ class IMAPAutocompleteIntegrationTest {
     void autocompleteShouldEscapeQuotes(GuiceJamesServer server) throws Exception {
         index(server, ALICE, ContactFields.of(new MailAddress("btellier@linagora.com"), "Benoit \"Ben\"", "TELLIER"));
 
-        assertThat(imapClient.connect(IMAP_HOST, imapPort)
-            .login(ALICE, PASSWORD)
+        assertThat(enabledClient(ALICE)
             .sendCommand("X-TMAIL-AUTOCOMPLETE \"bte\""))
             .contains("* X-TMAIL-AUTOCOMPLETE \"Benoit \\\"Ben\\\" TELLIER\" \"btellier@linagora.com\"");
     }
@@ -152,8 +154,7 @@ class IMAPAutocompleteIntegrationTest {
 
     @Test
     void autocompleteShouldBeRejectedWhenNoArgument() throws Exception {
-        assertThat(imapClient.connect(IMAP_HOST, imapPort)
-            .login(ALICE, PASSWORD)
+        assertThat(enabledClient(ALICE)
             .sendCommand("X-TMAIL-AUTOCOMPLETE"))
             .contains("BAD X-TMAIL-AUTOCOMPLETE");
     }
