@@ -32,5 +32,6 @@ account it impersonates through delegation).
 
 == How to deploy this extension
 
-Add `<imapPackages>com.linagora.tmail.imap.autocomplete.TMailAutocompleteImapPackage</imapPackages>` to the
-`imapserver.xml` file, beside the other `imapPackages` (eg `com.linagora.tmail.imap.TMailImapPackage`).
+It comes with `com.linagora.tmail.imap.TMailImapPackage`: configure
+`<imapPackages>com.linagora.tmail.imap.TMailImapPackage</imapPackages>` in the `imapserver.xml` file, the extension
+needs no entry of its own.

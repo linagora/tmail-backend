@@ -26,8 +26,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.inject.Inject;
 
 /**
- * Exposes Twake Mail labels over IMAP. Enable it with
- * {@code <imapPackages>com.linagora.tmail.imap.label.TMailLabelImapPackage</imapPackages>}.
+ * Exposes Twake Mail labels over IMAP. Part of {@link com.linagora.tmail.imap.TMailImapPackage}.
  */
 public class TMailLabelImapPackage extends ImapPackage.Impl {
     public static final String CAPABILITY = "X-TMAIL-LABEL";

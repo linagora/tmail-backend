@@ -26,8 +26,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.inject.Inject;
 
 /**
- * Exposes Twake Mail contact autocomplete over IMAP. Enable it with
- * {@code <imapPackages>com.linagora.tmail.imap.autocomplete.TMailAutocompleteImapPackage</imapPackages>}.
+ * Exposes Twake Mail contact autocomplete over IMAP. Part of {@link com.linagora.tmail.imap.TMailImapPackage}.
  */
 public class TMailAutocompleteImapPackage extends ImapPackage.Impl {
     public static final String CAPABILITY = "X-TMAIL-AUTOCOMPLETE";

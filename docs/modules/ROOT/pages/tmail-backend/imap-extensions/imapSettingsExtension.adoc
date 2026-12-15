@@ -62,5 +62,5 @@ S: A3 NO X-TMAIL-SETTINGS-SET Cannot modify read-only settings: language
 == How to deploy this extension
 
 It comes with `com.linagora.tmail.imap.TMailImapPackage`: configure
-`<imapPackages>com.linagora.tmail.imap.TMailImapPackage</imapPackages>` in the `imapserver.xml` file, the settings
-need no entry of their own.
+`<imapPackages>com.linagora.tmail.imap.TMailImapPackage</imapPackages>` in the `imapserver.xml` file, the extension
+needs no entry of its own.

@@ -89,8 +89,9 @@ S: A6 NO X-TMAIL-LABEL-DELETE No such label.
 
 === How to deploy this extension
 
-Add `<imapPackages>com.linagora.tmail.imap.label.TMailLabelImapPackage</imapPackages>` to the `imapserver.xml` file,
-beside the other `imapPackages` (eg `com.linagora.tmail.imap.TMailImapPackage`).
+It comes with `com.linagora.tmail.imap.TMailImapPackage`: configure
+`<imapPackages>com.linagora.tmail.imap.TMailImapPackage</imapPackages>` in the `imapserver.xml` file, the extension
+needs no entry of its own.
 
 [[label-metadata]]
 == Labels as METADATA
