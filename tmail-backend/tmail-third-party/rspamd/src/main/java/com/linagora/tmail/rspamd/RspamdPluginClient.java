@@ -167,14 +167,18 @@ public class RspamdPluginClient {
             .uri(uri.toString())
             .responseSingle((response, body) -> body.asString()
                 .defaultIfEmpty("")
-                .map(content -> switch (response.status().code()) {
-                    case OK -> parseSlice(content);
-                    case NOT_FOUND -> throw new PluginNotInstalledException();
-                    case CONFLICT -> throw new PerUserBayesDisabledException();
-                    case FORBIDDEN -> throw new EnablePasswordRequiredException();
-                    case NOT_IMPLEMENTED -> throw new ShardedRenameException();
-                    default -> throw new IllegalStateException("Rspamd answered " + response.status().code() + ": " + content);
-                }));
+                .map(content -> toSlice(response.status().code(), content)));
+    }
+
+    private Slice toSlice(int status, String content) {
+        return switch (status) {
+            case OK -> parseSlice(content);
+            case NOT_FOUND -> throw new PluginNotInstalledException();
+            case CONFLICT -> throw new PerUserBayesDisabledException();
+            case FORBIDDEN -> throw new EnablePasswordRequiredException();
+            case NOT_IMPLEMENTED -> throw new ShardedRenameException();
+            default -> throw new IllegalStateException("Rspamd answered " + status + ": " + content);
+        };
     }
 
     private Slice parseSlice(String content) {
