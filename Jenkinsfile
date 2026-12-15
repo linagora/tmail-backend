@@ -396,9 +396,21 @@ Please drop these changes from the pull request, or ask a linagora member to car
                     sh 'docker push linagora/tmail-backend:distributed-ai-$DOCKER_TAG'
                     sh 'rm -f apps/distributed/src/main/extensions-jars/tmail-ai-bot-jar-with-dependencies.jar'
 
-                    // Rspamd with the tmail controller plugin: its tag names the Rspamd version and the plugin revision
-                    sh 'docker build --pull -t linagora/rspamd:4.3.3-lngplugin1 tmail-third-party/rspamd/docker'
-                    sh 'docker push linagora/rspamd:4.3.3-lngplugin1'
+                    // Rspamd with the tmail controller plugin: its tag names the Rspamd version and the plugin revision.
+                    // A published tag is never overwritten: a plugin change takes a new revision. Any other failure
+                    // than a missing tag (registry, network) fails the build rather than pushing.
+                    sh '''
+                      IMAGE=linagora/rspamd:4.3.3-lngplugin1
+                      if OUTPUT=$(docker manifest inspect "$IMAGE" 2>&1); then
+                        echo "$IMAGE already exists, not pushed"
+                      elif echo "$OUTPUT" | grep -qi "no such manifest"; then
+                        docker build --pull -t "$IMAGE" tmail-third-party/rspamd/docker
+                        docker push "$IMAGE"
+                      else
+                        echo "Cannot tell whether $IMAGE exists: $OUTPUT"
+                        exit 1
+                      fi
+                    '''
                   }
               }
             }
