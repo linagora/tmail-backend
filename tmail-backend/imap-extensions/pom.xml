@@ -38,6 +38,10 @@
        </dependency>
        <dependency>
            <groupId>${project.groupId}</groupId>
+           <artifactId>jmap-extensions-api</artifactId>
+       </dependency>
+       <dependency>
+           <groupId>${project.groupId}</groupId>
            <artifactId>team-mailboxes</artifactId>
        </dependency>
        <dependency>

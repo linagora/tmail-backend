@@ -35,5 +35,6 @@
         <enableIdle>true</enableIdle>
         <plainAuthDisallowed>false</plainAuthDisallowed>
         <imapPackages>com.linagora.tmail.imap.TMailImapPackage</imapPackages>
+        <imapPackages>com.linagora.tmail.imap.autocomplete.TMailAutocompleteImapPackage</imapPackages>
     </imapserver>
 </imapservers>

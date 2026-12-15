@@ -42,6 +42,7 @@ under the License.
         <customProperties>prop.b=anotherValue</customProperties>
         <gracefulShutdown>false</gracefulShutdown>
         <imapPackages>com.linagora.tmail.imap.TMailImapPackage</imapPackages>
+        <imapPackages>com.linagora.tmail.imap.autocomplete.TMailAutocompleteImapPackage</imapPackages>
     </imapserver>
     <imapserver enabled="true">
         <jmxName>imapservers</jmxName>

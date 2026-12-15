@@ -5,3 +5,21 @@ These extensions include:
 - link:imapAuthDelegationExtension.adoc[IMAP Auth Delegation extension]
 - link:imapIdentityExtension.adoc[IMAP Identity extension]
 - link:imapLabelExtension.adoc[IMAP Label extension]
+- link:imapAutocompleteExtension.adoc[IMAP Autocomplete extension]
+
+[[conventions]]
+== Conventions of the Twake Mail IMAP extensions
+
+The extensions exposing Twake Mail features over IMAP (autocomplete, labels, settings) are a presentation layer only:
+they call the same services as their JMAP counterparts. They share the following grammar:
+
+- Each extension is an `imapPackages` entry of `imapserver.xml`, enabled independently of the others.
+- Each extension advertises one capability, prefixed by `X-TMAIL-`, eg `X-TMAIL-LABEL`.
+- Its commands are that capability, optionally followed by a verb: `X-TMAIL-AUTOCOMPLETE`, `X-TMAIL-LABEL-LIST`, `X-TMAIL-SETTINGS-GET`...
+  They are valid in the authenticated and selected states.
+- Its data is returned as untagged responses named after the capability: `* X-TMAIL-LABEL ...`.
+- Values are strings (quoted, or literals when they hold line breaks, or non ASCII characters without `UTF8=ACCEPT`).
+  Absent values are `NIL`. Arguments are IMAP `astring` (atom, quoted string or literal) or `NIL` where a value is optional.
+- Malformed commands get a `BAD` response. Valid commands that can not be performed get a `NO` response
+  with a link:https://www.rfc-editor.org/rfc/rfc5530[RFC 5530] response code when one applies
+  (`[NONEXISTENT]`, `[ALREADYEXISTS]`, `[NOPERM]`, `[CANNOT]`).

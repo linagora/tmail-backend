@@ -1,0 +1,33 @@
+= IMAP Autocomplete
+
+Allows IMAP clients (eg Thunderbird) to autocomplete recipients with the contacts of Twake Mail, as the JMAP
+`TMailContact/autocomplete` method does. It follows the xref:tmail-backend/imap-extensions/index.adoc#conventions[conventions of the Twake Mail IMAP extensions].
+
+== Capability
+
+`X-TMAIL-AUTOCOMPLETE`
+
+== X-TMAIL-AUTOCOMPLETE command
+
+....
+autocomplete = "X-TMAIL-AUTOCOMPLETE" SP astring
+response     = "*" SP "X-TMAIL-AUTOCOMPLETE" SP nstring SP string
+                ; the display name of the contact (NIL when it has none), then its email address
+....
+
+Example:
+
+....
+C: A0 X-TMAIL-AUTOCOMPLETE "bte"
+S: * X-TMAIL-AUTOCOMPLETE "Benoit TELLIER" "btellier@linagora.com"
+S: * X-TMAIL-AUTOCOMPLETE NIL "bterrier@customer.com"
+S: A0 OK X-TMAIL-AUTOCOMPLETE completed.
+....
+
+At most 256 contacts are returned. The search is the one of JMAP, on the contacts of the logged in account (or of the
+account it impersonates through delegation).
+
+== How to deploy this extension
+
+Add `<imapPackages>com.linagora.tmail.imap.autocomplete.TMailAutocompleteImapPackage</imapPackages>` to the
+`imapserver.xml` file, beside the other `imapPackages` (eg `com.linagora.tmail.imap.TMailImapPackage`).
