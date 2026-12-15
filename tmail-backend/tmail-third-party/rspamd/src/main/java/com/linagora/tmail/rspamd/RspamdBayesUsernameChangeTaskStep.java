@@ -55,6 +55,10 @@ public class RspamdBayesUsernameChangeTaskStep implements UsernameChangeTaskStep
 
     @Override
     public Publisher<Void> changeUsername(Username oldUsername, Username newUsername) {
+        if (!client.usesPerUserBayes()) {
+            // James does not use per user Bayes: Rspamd holds no Bayes for the user, nor needs to be reachable
+            return Mono.empty();
+        }
         return client.renameBayes(oldUsername, newUsername)
             .onErrorResume(RspamdPluginClient.UnsupportedByRspamdException.class, e -> {
                 LOGGER.warn("Rspamd Bayes of {} not moved to {}: {}", oldUsername.asString(), newUsername.asString(), e.getMessage());

@@ -93,6 +93,7 @@ public class RspamdPluginClient {
 
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
+    private final boolean perUserBayes;
 
     @Inject
     public RspamdPluginClient(RspamdClientConfiguration configuration) {
@@ -102,6 +103,14 @@ public class RspamdPluginClient {
             .baseUrl(configuration.getUrl().toString())
             .headers(headers -> headers.add("Password", configuration.getPassword()));
         this.objectMapper = new ObjectMapper();
+        this.perUserBayes = configuration.usePerUserBayes();
+    }
+
+    /**
+     * Whether James is configured to use the per user Bayes of Rspamd (perUserBayes in rspamd.properties).
+     */
+    public boolean usesPerUserBayes() {
+        return perUserBayes;
     }
 
     public Mono<BayesStatistics> bayes(Username username) {
