@@ -26,8 +26,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.inject.Inject;
 
 /**
- * Exposes Twake Mail settings over IMAP. Enable it with
- * {@code <imapPackages>com.linagora.tmail.imap.settings.TMailSettingsImapPackage</imapPackages>}.
+ * Exposes Twake Mail settings over IMAP. Part of {@link com.linagora.tmail.imap.TMailImapPackage}.
  */
 public class TMailSettingsImapPackage extends ImapPackage.Impl {
     public static final String CAPABILITY = "X-TMAIL-SETTINGS";

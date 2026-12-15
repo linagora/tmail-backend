@@ -14,7 +14,8 @@ These extensions include:
 The extensions exposing Twake Mail features over IMAP (autocomplete, labels, settings) are a presentation layer only:
 they call the same services as their JMAP counterparts. They share the following grammar:
 
-- Each extension is an `imapPackages` entry of `imapserver.xml`, enabled independently of the others.
+- Each extension is an `imapPackages` entry of `imapserver.xml`, enabled independently of the others, except the
+  settings which come with `com.linagora.tmail.imap.TMailImapPackage`.
 - Each extension advertises one capability, prefixed by `X-TMAIL-`, eg `X-TMAIL-LABEL`, besides the `X-TMAIL` capability
   they share.
 - Their commands are only accepted once the client enabled them with link:https://www.rfc-editor.org/rfc/rfc5161[`ENABLE`]

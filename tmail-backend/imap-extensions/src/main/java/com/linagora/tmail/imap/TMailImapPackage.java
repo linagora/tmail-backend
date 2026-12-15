@@ -28,10 +28,13 @@ import org.apache.james.utils.ClassName;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.inject.Inject;
+import com.linagora.tmail.imap.settings.TMailSettingsImapPackage;
 
 public class TMailImapPackage extends ImapPackage.Impl {
 
-    static final ImapPackage AGGREGATE = ImapPackage.and(ImmutableList.of(new DefaultNoAuth(), new TMailImapAuthPackage()));
+    // The Twake Mail settings come with TMail IMAP: no imapPackages entry of their own.
+    static final ImapPackage AGGREGATE = ImapPackage.and(ImmutableList.of(new DefaultNoAuth(), new TMailImapAuthPackage(),
+        new TMailSettingsImapPackage()));
     // Administrators keep changing the rights of the mailboxes they impersonate
     private static final Map<ClassName, ClassName> PROCESSOR_OVERRIDES = ImmutableMap.of(
         new ClassName(SetACLProcessor.class.getCanonicalName()), new ClassName(TMailSetACLProcessor.class.getCanonicalName()),
