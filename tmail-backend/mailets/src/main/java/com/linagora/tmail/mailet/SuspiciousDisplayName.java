@@ -22,13 +22,16 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 import jakarta.inject.Inject;
 import jakarta.mail.MessagingException;
 
 import org.apache.james.core.MailAddress;
+import org.apache.james.core.Username;
 import org.apache.james.mime4j.field.address.LenientAddressParser;
+import org.apache.james.rrt.api.CanSendFrom;
 import org.apache.james.user.ldap.LDAPConnectionFactory;
 import org.apache.james.user.ldap.LdapRepositoryConfiguration;
 import org.apache.mailet.Mail;
@@ -71,6 +74,10 @@ import com.unboundid.ldap.sdk.SearchScope;
  * </code></pre>
  *
  * <p>Default stop words: Mr, Mme, Mrs, Ms, Dr, M, Me, Prof</p>
+ *
+ * <p>A matching LDAP entry does not flag the email when the user it holds (read from the
+ * {@code usernameAttribute}, defaulting to the {@code userIdAttribute}) can send from the envelope
+ * sender, as {@link CanSendFrom} tells: the user's own address, or one of their aliases.</p>
  */
 public class SuspiciousDisplayName extends GenericMatcher {
     private static final String DISPLAY_NAME_ATTRIBUTE = "displayName";
@@ -80,19 +87,25 @@ public class SuspiciousDisplayName extends GenericMatcher {
 
     private final LDAPConnectionPool ldapConnectionPool;
     private final LdapRepositoryConfiguration configuration;
+    private final CanSendFrom canSendFrom;
+    private final String usernameAttribute;
     private String userBase;
     private ImmutableSet<String> stopWords;
 
     @Inject
     public SuspiciousDisplayName(LDAPConnectionPool ldapConnectionPool,
-                                  LdapRepositoryConfiguration configuration) {
+                                  LdapRepositoryConfiguration configuration,
+                                  CanSendFrom canSendFrom) {
         this.ldapConnectionPool = ldapConnectionPool;
         this.configuration = configuration;
+        this.canSendFrom = canSendFrom;
+        this.usernameAttribute = configuration.getUsernameAttribute()
+            .orElse(configuration.getUserIdAttribute());
     }
 
     @VisibleForTesting
-    public SuspiciousDisplayName(LdapRepositoryConfiguration configuration) throws LDAPException {
-        this(new LDAPConnectionFactory(configuration).getLdapConnectionPool(), configuration);
+    public SuspiciousDisplayName(LdapRepositoryConfiguration configuration, CanSendFrom canSendFrom) throws LDAPException {
+        this(new LDAPConnectionFactory(configuration).getLdapConnectionPool(), configuration, canSendFrom);
     }
 
     @Override
@@ -149,16 +162,18 @@ public class SuspiciousDisplayName extends GenericMatcher {
 
             List<SearchResultEntry> entries = ldapConnectionPool
                 .search(userBase, SearchScope.SUB, filter,
-                    DISPLAY_NAME_ATTRIBUTE, configuration.getUserIdAttribute())
+                    DISPLAY_NAME_ATTRIBUTE, usernameAttribute)
                 .getSearchEntries();
 
             if (entries.isEmpty()) {
                 return false;
             }
-            // Not suspicious if the sender is the actual LDAP user whose displayName matched
+            // Not suspicious if the LDAP user whose displayName matched can send from the envelope sender
+            // A sender that is not a valid username (eg: -alice@domain.tld) cannot be vouched for
             return sender
-                .map(senderAddress -> entries.stream()
-                    .noneMatch(entry -> senderMatchesEntry(senderAddress, entry)))
+                .flatMap(senderAddress -> parseUsername(() -> Username.fromMailAddress(senderAddress)))
+                .map(senderUsername -> entries.stream()
+                    .noneMatch(entry -> entryCanSendFrom(entry, senderUsername)))
                 .orElse(true);
         } catch (LDAPSearchException e) {
             throw new RuntimeException("Failed searching LDAP for suspicious display name", e);
@@ -178,10 +193,20 @@ public class SuspiciousDisplayName extends GenericMatcher {
         }
     }
 
-    private boolean senderMatchesEntry(MailAddress sender, SearchResultEntry entry) {
-        return Optional.ofNullable(entry.getAttributeValue(configuration.getUserIdAttribute()))
-            .map(value -> value.equalsIgnoreCase(sender.asString()))
+    private boolean entryCanSendFrom(SearchResultEntry entry, Username sender) {
+        // A malformed username in the LDAP entry cannot vouch for the sender
+        return Optional.ofNullable(entry.getAttributeValue(usernameAttribute))
+            .flatMap(value -> parseUsername(() -> Username.of(value)))
+            .map(user -> canSendFrom.userCanSendFrom(user, sender))
             .orElse(false);
+    }
+
+    private static Optional<Username> parseUsername(Supplier<Username> parser) {
+        try {
+            return Optional.of(parser.get());
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
     }
 
     private ImmutableSet<String> parseStopWords(String queryString) {
