@@ -19,13 +19,15 @@
     Redis servers and the two users are on different ones.
 
   The tokens of a user (RS<user>_<token>) are not indexed: the last two SCAN the keys, a slice per call so that
-  Redis is never blocked long. Call them with cursor=0, then with the cursor and pending key they return, until
-  the cursor is 0 again. Both are idempotent. A whole run SCANs the whole database, whatever the size of the
-  Bayes of the user. With store_tokens, the sorted set RS<user>_z is deleted or merged by the first call, at once.
+  Redis is never blocked long. Call them with cursor=0, then with the cursor, pending key and server they return,
+  until the cursor is 0 again. Both are idempotent. A whole run SCANs the whole database, whatever the size of the
+  Bayes of the user. With store_tokens, the sorted set RS<user>_z is then deleted or merged, a slice per call too:
+  the cursor is then `index`. A continuation answers 503 when the Redis server of the user is no longer the one
+  that gave the cursor (sharded Bayes): it must not resume elsewhere.
 
   RS<user> stands for the key pattern of the classifier (its prefix option, %s%l%r by default) expanded for <user>.
-  The routes answer 500 when the classifier cannot be followed: a pattern that does not key the user by %r, or
-  statfiles on different Redis servers.
+  The routes answer 500 when the classifier cannot be followed: a pattern that does not key the user by %r, a
+  pattern with %l while the statfiles are labelled, a per_user script, or statfiles on different Redis servers.
 ]]
 
 if confighelp then
@@ -51,7 +53,12 @@ local settings = {
 -- next call only, after its SCAN: Kvrocks resumes a cursor from that key and skips a key when it is gone.
 -- ARGV of the scripts end with: statistics key, cursor, pending key, scan count, scan steps, max keys, statfile
 -- symbols...
+-- Once the tokens are done, the sorted set of the stored tokens (store_tokens) is processed, a slice per call: the
+-- cursor is then INDEX_CURSOR, which SCAN never answers.
+local INDEX_CURSOR = 'index'
 local slice_lua = [[
+local INDEX_CURSOR = ']] .. INDEX_CURSOR .. [['
+
 local function glob_escape(value)
   return (string.gsub(value, '([%*%?%[%]\\])', '\\%1'))
 end
@@ -66,6 +73,10 @@ end
 
 -- The tokens of a user are RS<user>_<number>: another user may be named <user>_<something>
 local function is_token(stats, key)
+  -- The pending key comes from the caller: it may be out of the keys SCAN matches
+  if string.sub(key, 1, #stats + 1) ~= stats .. '_' then
+    return false
+  end
   if not string.match(string.sub(key, #stats + 2), '^%d+$') then
     return false
   end
@@ -113,18 +124,40 @@ local function slice(first, process)
   end
   return { cursor, processed, anchor }
 end
+
+-- Runs a slice of the tokens, then of the index: process_index(index key, max) processes up to max members of the
+-- index, and answers how many keys it processed and whether members remain
+local function slices(process, process_index)
+  local stats, cursor, max = ARGV[1], ARGV[2], tonumber(ARGV[6])
+  local index = stats .. '_z'
+  if cursor ~= INDEX_CURSOR then
+    local result = slice(1, process)
+    if result[1] == '0' and redis.call('EXISTS', index) == 1 then
+      result[1] = INDEX_CURSOR
+    end
+    return result
+  end
+  local processed, remaining = process_index(index, max)
+  return { remaining and INDEX_CURSOR or '0', processed, '' }
+end
 ]]
 
 -- Deletes the statistics of a user and the sorted set of its stored tokens, then a slice of its tokens.
 -- ARGV: the slice arguments.
 local delete_script = slice_lua .. [[
 local stats = ARGV[1]
-local deleted = redis.call('DEL', stats, stats .. '_z')
+local deleted = redis.call('DEL', stats)
 for _, symbol in ipairs(symbols(1)) do
   redis.call('SREM', symbol .. '_keys', stats)
 end
-local result = slice(1, function(key)
+local result = slices(function(key)
   return redis.call('DEL', key)
+end, function(index, max)
+  redis.call('ZREMRANGEBYRANK', index, 0, max - 1)
+  if redis.call('EXISTS', index) == 1 then
+    return 0, true
+  end
+  return 1, false
 end)
 result[2] = result[2] + deleted
 return result
@@ -148,11 +181,16 @@ local function add(a, b)
   return string.format('%.17g', sum)
 end
 
--- Computed first, then written by one HSET: a failure leaves both keys untouched, so that a retry counts once
+-- Computed first, then written by one HSET: a failure leaves both keys untouched, so that a retry counts once.
+-- A key moved to an absent one keeps its expiry (bayes_expiry): merged into an existing one, it takes its expiry.
 local function merge(from, to)
   local fields = redis.call('HGETALL', from)
   if #fields == 0 then
     return 0
+  end
+  local ttl = 0
+  if redis.call('EXISTS', to) == 0 then
+    ttl = redis.call('PTTL', from)
   end
   local merged = {}
   for i = 1, #fields, 2 do
@@ -166,21 +204,14 @@ local function merge(from, to)
   end
   if #merged > 0 then
     redis.call('HSET', to, unpack(merged))
+    if ttl > 0 then
+      redis.call('PEXPIRE', to, ttl)
+    end
   end
   redis.call('DEL', from)
   return 1
 end
 
--- With store_tokens, <stats>_z scores the token keys of the user: its members are renamed along with the tokens
-local function merge_stored_tokens(from, to)
-  local entries = redis.call('ZRANGE', from .. '_z', 0, -1, 'WITHSCORES')
-  for i = 1, #entries, 2 do
-    redis.call('ZINCRBY', to .. '_z', entries[i + 1], to .. string.sub(entries[i], #from + 1))
-  end
-  redis.call('DEL', from .. '_z')
-end
-
-merge_stored_tokens(old_stats, new_stats)
 local moved = merge(old_stats, new_stats)
 if moved == 1 then
   for _, symbol in ipairs(symbols(1)) do
@@ -188,8 +219,20 @@ if moved == 1 then
     redis.call('SADD', symbol .. '_keys', new_stats)
   end
 end
-local result = slice(1, function(key)
+-- With store_tokens, <stats>_z scores the token keys of the user: its members are renamed along with the tokens.
+-- Each member is removed right after being counted, so that a retry counts it once.
+local result = slices(function(key)
   return merge(key, new_stats .. string.sub(key, #old_stats + 1))
+end, function(index, max)
+  local entries = redis.call('ZRANGE', index, 0, max - 1, 'WITHSCORES')
+  for i = 1, #entries, 2 do
+    redis.call('ZINCRBY', new_stats .. '_z', entries[i + 1], new_stats .. string.sub(entries[i], #old_stats + 1))
+    redis.call('ZREM', index, entries[i])
+  end
+  if redis.call('EXISTS', index) == 1 then
+    return 0, true
+  end
+  return 1, false
 end)
 result[2] = result[2] + moved
 return result
@@ -222,42 +265,74 @@ local function to_count(value)
   return tonumber(value) or 0
 end
 
--- Expands the statistics key pattern of the classifier like Rspamd does: %s is the prefix, %l the label (none
--- here), %r the recipient, which Rspamd lower cases
+-- Expands a statistics key pattern like Rspamd does (rspamd_redis_expand_object): %s is the prefix, %l the label,
+-- %r the recipient, which Rspamd lower cases, %u the authenticated sender, %% a percent sign. A d right after a
+-- variable is a modifier that Rspamd drops; another character after a percent sign stands for itself.
+-- `values` gives the expansion of each variable; the variables met are returned too.
+local function expand_pattern(pattern, values)
+  local expanded, met = {}, {}
+  local state = 'char'
+  local i = 1
+  while i <= #pattern do
+    local c = string.sub(pattern, i, i)
+    if state == 'char' then
+      if c == '%' then
+        state = 'percent'
+      else
+        table.insert(expanded, c)
+      end
+      i = i + 1
+    elseif state == 'percent' then
+      if c == '%' then
+        table.insert(expanded, '%')
+        state = 'char'
+      elseif values[c] ~= nil then
+        met[c] = true
+        table.insert(expanded, values[c])
+        state = 'modifier'
+      else
+        table.insert(expanded, c)
+        state = 'char'
+      end
+      i = i + 1
+    else
+      -- A modifier is consumed, another character is read again as a plain one
+      state = 'char'
+      if c == 'd' then
+        i = i + 1
+      end
+    end
+  end
+  return table.concat(expanded), met
+end
+
 local function stats_key(user)
-  return (string.gsub(classifier.key_pattern, '%%(.)', function(variable)
-    if variable == 's' then
-      return settings.bayes_key_prefix
-    elseif variable == 'l' then
-      return ''
-    elseif variable == 'r' then
-      return user:lower()
-    end
-    return variable
-  end))
+  return (expand_pattern(classifier.key_pattern,
+      { s = settings.bayes_key_prefix, l = '', r = user:lower(), u = '' }))
 end
 
--- A pattern keys a user only through %r: %u is the sender, %d is not supported by Rspamd
-local function per_user_pattern(pattern)
-  local stripped = string.gsub(pattern, '%%%%', '')
-  return string.find(stripped, '%%r') ~= nil and string.find(stripped, '%%[ud]') == nil
+local function pattern_variables(pattern)
+  local _, met = expand_pattern(pattern, { s = '', l = '', r = '', u = '' })
+  return met
 end
 
-local function same_redis_options(a, b)
-  if type(a) ~= 'table' or type(b) ~= 'table' then
-    return a == b
+local function server_of(key)
+  local servers = redis_params.write_servers
+  if not servers then
+    return ''
   end
-  for key, value in pairs(a) do
-    if not same_redis_options(value, b[key]) then
-      return false
-    end
+  local upstream = servers:get_upstream_by_hash(key)
+  return upstream and upstream:get_name() or ''
+end
+
+-- A continuation must run on the server that gave its cursor: on another one, SCAN would miss the remaining keys
+local function moved_server(conn, key, req_params)
+  local cursor, server = req_params.cursor or '0', req_params.server or ''
+  if cursor ~= '0' and server ~= '' and server ~= server_of(key) then
+    conn:send_error(503, 'the Redis server of the Bayes of the user changed: ' .. server .. ' is unavailable')
+    return true
   end
-  for key in pairs(b) do
-    if a[key] == nil then
-      return false
-    end
-  end
-  return true
+  return false
 end
 
 local function run_slice(task, conn, script, args, counter, trailing)
@@ -271,6 +346,7 @@ local function run_slice(task, conn, script, args, counter, trailing)
       cursor = tostring(data[1]),
       [counter] = tonumber(data[2]) or 0,
       pending = tostring(data[3] or ''),
+      server = server_of(args[1]),
     })
   end
 
@@ -315,6 +391,9 @@ local function handle_bayes_delete(task, conn, req_params)
     return
   end
   local stats = stats_key(user)
+  if moved_server(conn, stats, req_params) then
+    return
+  end
   run_slice(task, conn, delete_script, { stats, req_params.cursor or '0', req_params.pending or '' }, 'deleted')
 end
 
@@ -340,6 +419,9 @@ local function handle_bayes_rename(task, conn, req_params)
   local old_stats, new_stats = stats_key(user), stats_key(new_user)
   if old_stats == new_stats then
     conn:send_ucl({ cursor = '0', moved = 0, pending = '' })
+    return
+  end
+  if moved_server(conn, old_stats, req_params) then
     return
   end
   if not same_server(old_stats, new_stats) then
@@ -392,10 +474,16 @@ local per_user = bayes.per_user
 if per_user == nil then
   per_user = bayes.users_enabled
 end
-classifier.per_user = per_user == true
+-- A string is a script returning the user of a message: Rspamd keys its Bayes by what the script answers, which the
+-- plugin cannot tell from a username
+classifier.per_user = per_user == true or type(per_user) == 'string'
+if type(per_user) == 'string' then
+  classifier.unsupported = 'per_user is a script: the plugin cannot tell the Bayes of a user'
+end
 classifier.min_learns = tonumber(bayes.min_learns)
 classifier.key_pattern = type(bayes.prefix) == 'string' and bayes.prefix or '%s%l%r'
-if not per_user_pattern(classifier.key_pattern) then
+local variables = pattern_variables(classifier.key_pattern)
+if not variables.r or variables.u then
   classifier.unsupported = 'the Bayes key prefix ' .. classifier.key_pattern .. ' does not key the statistics by recipient'
 end
 
@@ -408,62 +496,56 @@ for _, statfile in ipairs(statfiles) do
   if type(statfile) == 'table' and statfile.symbol then
     table.insert(statfile_symbols, statfile.symbol)
   end
+  -- Each labelled statfile then has its own statistics key: the plugin follows a single one
+  if variables.l and type(statfile) == 'table' and type(statfile.label) == 'string' and statfile.label ~= '' then
+    classifier.unsupported = 'the Bayes key prefix ' .. classifier.key_pattern .. ' holds the labels of the statfiles'
+  end
 end
 if #statfile_symbols == 0 then
   statfile_symbols = { 'BAYES_SPAM', 'BAYES_HAM' }
 end
 
-local function defines_servers(options)
-  return type(options) == 'table'
-      and (options.servers or options.server or options.read_servers or options.write_servers) ~= nil
+local function load_redis_params(options)
+  if type(options) ~= 'table' then
+    return nil
+  end
+  return lua_redis.try_load_redis_servers(options, rspamd_config, true)
 end
 
--- The Redis options a statfile sets for itself, in its redis block or at its top level
-local function statfile_redis_options(statfile)
-  if defines_servers(statfile.redis) then
-    return statfile.redis
-  end
-  if defines_servers(statfile) then
-    return statfile
-  end
-  return nil
+-- The Redis servers of the classifier for a statfile, with the precedence of lua_bayes_redis: the redis block of the
+-- statfile, its top level, the classifier backend, redis block and top level, then the global Redis
+local function statfile_redis_params(statfile)
+  return load_redis_params(statfile.redis)
+      or load_redis_params(statfile)
+      or load_redis_params(bayes.backend)
+      or load_redis_params(bayes.redis)
+      or load_redis_params(bayes)
+      or load_redis_params(rspamd_config:get_all_opt('redis'))
 end
 
--- The Redis options of the Bayes, with the precedence of lua_bayes_redis: the statfiles, which must then agree, the
--- classifier backend, redis block and top level. Nil when the Bayes uses the Redis servers of this module or global.
-local function bayes_redis_options()
-  local statfile_options = {}
-  for _, statfile in ipairs(statfiles) do
-    if type(statfile) == 'table' then
-      table.insert(statfile_options, statfile_redis_options(statfile) or false)
-    end
+local function server_list(value)
+  if type(value) == 'table' then
+    return table.concat(value, ',')
   end
-  local own = nil
-  for _, options in ipairs(statfile_options) do
-    own = own or options or nil
-  end
-  if own then
-    for _, options in ipairs(statfile_options) do
-      if not same_redis_options(options, own) then
-        classifier.unsupported = 'the Bayes statfiles use different Redis servers'
-      end
-    end
-    return own
-  end
-  for _, options in ipairs({ bayes.backend, bayes.redis, bayes }) do
-    if defines_servers(options) then
-      return options
-    end
-  end
-  return nil
+  return tostring(value or '')
 end
 
-local bayes_redis = bayes_redis_options()
-if bayes_redis then
-  redis_params = lua_redis.try_load_redis_servers(bayes_redis, rspamd_config, true)
-else
-  redis_params = lua_redis.parse_redis_server(N, opts)
+-- What tells apart two Redis connections: not the statfile metadata loaded along with them
+local function connection(params)
+  return table.concat({ server_list(params.read_servers_str), server_list(params.write_servers_str),
+    tostring(params.db or ''), tostring(params.username or ''), tostring(params.password or '') }, '\n')
 end
+
+for _, statfile in ipairs(statfiles) do
+  if type(statfile) == 'table' then
+    local params = statfile_redis_params(statfile)
+    if params and redis_params and connection(params) ~= connection(redis_params) then
+      classifier.unsupported = 'the Bayes statfiles use different Redis servers'
+    end
+    redis_params = redis_params or params
+  end
+end
+redis_params = redis_params or lua_redis.parse_redis_server(N, opts)
 
 if classifier.unsupported then
   rspamd_logger.errx(rspamd_config, 'the per user Bayes cannot be read nor changed: %s', classifier.unsupported)
