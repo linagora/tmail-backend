@@ -51,6 +51,18 @@ public record MemoryConfiguration(ConfigurationPath configurationPath, JamesDire
                                   boolean jmapEnabled,
                                   boolean dropListEnabled,
                                   boolean oidcEnabled) implements Configuration {
+    public boolean hasConfigurationProperties(String configurationPropertiesName) {
+        try {
+            new PropertiesProvider(new FileSystemImpl(directories), configurationPath)
+                .getConfiguration(configurationPropertiesName);
+            return true;
+        } catch (FileNotFoundException notFoundException) {
+            return false;
+        } catch (ConfigurationException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
     public static class Builder {
         private Optional<String> rootDirectory;
         private Optional<ConfigurationPath> configurationPath;

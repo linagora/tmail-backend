@@ -125,6 +125,7 @@ import com.linagora.tmail.listener.CollectTrustedContactsListenerModule;
 import com.linagora.tmail.listener.FilteringRuleReferenceUpdaterListenerModule;
 import com.linagora.tmail.mailbox.quota.memory.MemoryUserQuotaReporterModule;
 import com.linagora.tmail.rate.limiter.api.memory.MemoryRateLimitingModule;
+import com.linagora.tmail.rspamd.RspamdModule;
 import com.linagora.tmail.smtp.TMailSMTPModule;
 import com.linagora.tmail.team.TMailScanningQuotaSearcherModule;
 import com.linagora.tmail.team.TeamMailboxModule;
@@ -265,6 +266,7 @@ public class MemoryServer {
             .combineWith(chooseLinagoraServiceDiscovery(configuration.linagoraServicesDiscoveryModuleChooserConfiguration()))
             .combineWith(choosePop3ServerModule(configuration))
             .combineWith(chooseDropListsModule(configuration))
+            .combineWith(chooseRspamdModule(configuration))
             .overrideWith(ExtensionModuleProvider.extentionModules(configuration.extentionConfiguration()))
             .overrideWith(chooseOpenPaas(configuration.openPaasModuleChooserConfiguration()))
             .overrideWith(chooseJmapModule(configuration))
@@ -348,6 +350,13 @@ public class MemoryServer {
         return binder -> {
 
         };
+    }
+
+    private static Module chooseRspamdModule(MemoryConfiguration configuration) {
+        if (configuration.hasConfigurationProperties("rspamd")) {
+            return new RspamdModule();
+        }
+        return Modules.EMPTY_MODULE;
     }
 
     private static Module choosePop3ServerModule(MemoryConfiguration configuration) {
