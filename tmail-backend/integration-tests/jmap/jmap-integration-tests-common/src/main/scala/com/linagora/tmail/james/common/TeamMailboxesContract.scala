@@ -57,11 +57,11 @@ import org.apache.james.jmap.rfc8621.contract.receiveMessageInTimespan
 import org.apache.james.jmap.rfc8621.contract.tags.CategoryTags
 import org.apache.james.mailbox.DefaultMailboxes
 import org.apache.james.mailbox.MessageManager.AppendCommand
-import org.apache.james.mailbox.model.{MailboxConstants, MailboxPath, MessageId}
+import org.apache.james.mailbox.model.{MailboxACL, MailboxConstants, MailboxPath, MessageId}
 import org.apache.james.mime4j.dom.Message
 import org.apache.james.mime4j.message.DefaultMessageWriter
 import org.apache.james.mime4j.stream.RawField
-import org.apache.james.modules.{MailboxProbeImpl, QuotaProbesImpl}
+import org.apache.james.modules.{ACLProbeImpl, MailboxProbeImpl, QuotaProbesImpl}
 import org.apache.james.utils.{DataProbeImpl, WebAdminGuiceProbe}
 import org.apache.james.webadmin.WebAdminUtils
 import org.assertj.core.api.Assertions.assertThat
@@ -3832,6 +3832,59 @@ trait TeamMailboxesContract {
       .addManager(marketingMailbox, bobUsername)
 
     assertCustomFolderCanNotBeMovedToBobPersonalFolders(server, marketingMailbox)
+  }
+
+  @Test
+  def managerResettingTheSharingOfTheInboxShouldNotChangeTheMailReceptionPolicy(server: GuiceJamesServer): Unit = {
+    val marketingMailbox = TeamMailbox(domain, TeamMailboxName("marketing"))
+    server.getProbe(classOf[TeamMailboxProbe])
+      .create(marketingMailbox)
+      .addManager(marketingMailbox, bobUsername)
+    // As the webadmin does, with the team mailbox owner session
+    val aclProbe = server.getProbe(classOf[ACLProbeImpl])
+    aclProbe.replaceRights(marketingMailbox.inboxPath, "-anyone", new MailboxACL.Rfc4314Rights(MailboxACL.Right.Post))
+    val inboxId = mailboxId(server, marketingMailbox.inboxPath)
+    val bobRights = aclProbe.retrieveRights(marketingMailbox.inboxPath).getEntries
+      .get(MailboxACL.EntryKey.createUserEntryKey(bobUsername))
+      .serialize()
+      .map(right => "\"" + right + "\"")
+      .mkString(", ")
+
+    // A sharedWith reset sets the whole ACL: it holds no mail reception entry
+    `given`()
+      .header(ACCEPT.toString, ACCEPT_RFC8621_VERSION_HEADER)
+      .body(s"""{
+               |  "using": [
+               |    "urn:ietf:params:jmap:core",
+               |    "urn:ietf:params:jmap:mail",
+               |    "urn:apache:james:params:jmap:mail:shares"],
+               |  "methodCalls": [[
+               |           "Mailbox/set",
+               |           {
+               |                "accountId": "$bobAccountId",
+               |                "update": {
+               |                  "$inboxId": {
+               |                      "sharedWith": {
+               |                        "${bobUsername.asString()}": [$bobRights],
+               |                        "${cedricUsername.asString()}": ["l", "r"]
+               |                      }
+               |                   }
+               |                }
+               |           },
+               |       "c1"]
+               |    ]
+               |}""".stripMargin)
+    .when()
+      .post()
+    .`then`
+      .statusCode(SC_OK)
+      .body("methodResponses[0][1].updated", hasKey(inboxId))
+
+    val inboxAcl = aclProbe.retrieveRights(marketingMailbox.inboxPath).getEntries
+    assertThat(inboxAcl.get(MailboxACL.ANYONE_NEGATIVE_KEY))
+      .isEqualTo(new MailboxACL.Rfc4314Rights(MailboxACL.Right.Post))
+    assertThat(inboxAcl.get(MailboxACL.EntryKey.createUserEntryKey(cedricUsername)))
+      .isEqualTo(new MailboxACL.Rfc4314Rights(MailboxACL.Right.Lookup, MailboxACL.Right.Read))
   }
 
   // Moving a team folder into Bob's personal folders would make Bob its owner, with every right on it:

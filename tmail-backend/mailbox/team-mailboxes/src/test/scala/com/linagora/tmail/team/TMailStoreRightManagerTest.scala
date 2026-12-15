@@ -143,6 +143,20 @@ class TMailStoreRightManagerTest {
   }
 
   @Test
+  def managerResettingTheInboxAclWithoutItsOwnEntryShouldApplyTheOtherChanges(): Unit = {
+    val aclWithoutBob = new MailboxACL((inboxAcl.getEntries.asScala
+      .filter(entry => !entry._1.equals(EntryKey.createUserEntryKey(BOB)))
+      + (EntryKey.createUserEntryKey(EXTRA_USER) -> new Rfc4314Rights(Right.Lookup, Right.Read)))
+      .asJava)
+
+    testee.setRights(MARKETING.inboxPath, aclWithoutBob, bobSession)
+
+    assertThat(inboxAcl.getEntries.get(EntryKey.createUserEntryKey(EXTRA_USER)))
+      .isEqualTo(new Rfc4314Rights(Right.Lookup, Right.Read))
+    assertThat(inboxAcl.getEntries.containsKey(EntryKey.createUserEntryKey(BOB))).isFalse
+  }
+
+  @Test
   def userWithoutAdministerRightShouldNotResetTheInboxAcl(): Unit = {
     assertThatThrownBy(() => testee.setRights(MARKETING.inboxPath, inboxAcl, mailboxManager.createSystemSession(EXTRA_USER)))
       .isInstanceOf(classOf[org.apache.james.mailbox.exception.MailboxNotFoundException])

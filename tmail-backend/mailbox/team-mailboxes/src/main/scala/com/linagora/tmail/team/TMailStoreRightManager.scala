@@ -83,7 +83,10 @@ class TMailStoreRightManager @Inject()(mailboxSessionMapperFactory: MailboxSessi
       .map { case (key, rights) => MailboxACL.command().key(key).rights(rights).asReplacement() }
     val removals = current.keySet.diff(requested.keySet)
       .map(key => MailboxACL.command().key(key).noRights().asReplacement())
-    (updates ++ removals).foreach(command => super.applyRightsCommand(mailboxPath, command, session))
+    // The entry of the writer goes last: once it loses the Administer right, it could not write the other entries
+    val (ownEntryCommands, otherCommands) = (updates ++ removals).toSeq
+      .partition(command => command.getEntryKey.equals(EntryKey.createUserEntryKey(session.getUser)))
+    (otherCommands ++ ownEntryCommands).foreach(command => super.applyRightsCommand(mailboxPath, command, session))
   }
 
   // As StoreRightManager does before setting an ACL, even when no entry changes
