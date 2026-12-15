@@ -60,18 +60,22 @@ The answer has one section per kind of information, so that more can be added.
 
 ## User deletion and rename
 
-With the Rspamd extension, the per user Bayes follows the user:
+With the Rspamd extension, and `perUserBayes=true` in `rspamd.properties`, the per-user Bayes follows the user:
 
 - the deletion of the user data (`POST /users/{user}?action=deleteData`) deletes it: the tokens derive from the
   content of the mails of the user;
 - the rename of a user (`POST /users/{old}/rename/{new}?action=rename`) merges it into the one of the new name, so that the user
   keeps what Rspamd learnt.
 
-Both steps are skipped, with a warning, when the setup of Rspamd does not allow them: no plugin, no per user Bayes, a
-James password that is not the `enable_password` of the controller, or, for a rename, a sharded Bayes that has the two
-names on different Redis servers (the Bayes of the old name is then left in place). They fail the task when Rspamd or
-Redis cannot be reached (the task can then be run again), or when the plugin cannot follow the Bayes classifier: a
-`prefix` that does not key the statistics by recipient with `%r`, or statfiles on different Redis servers.
+Both steps are skipped, without contacting Rspamd nor logging anything, when `perUserBayes` is `false` (the default):
+James then does not use the per-user Bayes of Rspamd. With `perUserBayes=true`, they are skipped, with a warning, when
+the setup of Rspamd does not allow them: no plugin, no per-user Bayes, a James password that is not the
+`enable_password` of the controller, or, for a rename, a sharded Bayes that has the two names on different Redis
+servers (the Bayes of the old name is then left in place). They fail the task when Rspamd or Redis cannot be reached,
+when Rspamd stops in the middle of an operation (the task can then be run again), or when the plugin cannot follow the
+Bayes classifier: a `prefix` that does not key the statistics by recipient with `%r`, a `prefix` with `%l` while the
+statfiles have labels, a `per_user` script, or statfiles on different Redis servers.
 
-Turning per user Bayes off does not delete what Rspamd learnt per user. As the steps are then skipped, delete or rename
-the users whose per user Bayes must follow before turning it off.
+Turning per-user Bayes off (`per_user` in Rspamd, `perUserBayes` in `rspamd.properties`) does not delete what Rspamd
+learnt per user. As the steps are then skipped, delete or rename the users whose per-user Bayes must follow before
+turning it off.

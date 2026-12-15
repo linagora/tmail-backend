@@ -74,14 +74,25 @@ public class RspamdPluginClient {
         }
     }
 
+    /**
+     * Rspamd stopped answering after it changed part of the Bayes of a user: the operation is not done, and must not
+     * be skipped like an operation Rspamd refuses upfront.
+     */
+    public static class IncompleteBayesOperationException extends RuntimeException {
+        public IncompleteBayesOperationException(Throwable cause) {
+            super("Rspamd stopped in the middle of a change of the per user Bayes: " + cause.getMessage(), cause);
+        }
+    }
+
     public static final String BAYES_ENDPOINT = "/plugins/tmail/bayes";
     public static final String BAYES_DELETE_ENDPOINT = "/plugins/tmail/bayes_delete";
     public static final String BAYES_RENAME_ENDPOINT = "/plugins/tmail/bayes_rename";
     private static final String FIRST_CURSOR = "0";
 
-    // Where a SCAN of the tokens of a user stands: done once Rspamd answers the first cursor again
-    private record Slice(String cursor, String pending) {
-        static final Slice FIRST = new Slice(FIRST_CURSOR, "");
+    // Where a SCAN of the tokens of a user stands, and the Redis server it runs on: done once Rspamd answers the first
+    // cursor again
+    private record Slice(String cursor, String pending, String server) {
+        static final Slice FIRST = new Slice(FIRST_CURSOR, "", "");
 
         boolean last() {
             return cursor.equals(FIRST_CURSOR);
@@ -159,16 +170,24 @@ public class RspamdPluginClient {
         });
     }
 
+    // Rspamd may refuse the first slice, before changing anything: the caller can then skip the operation. Once a
+    // slice is done, a refusal leaves the operation half done.
     private Mono<Void> slices(Function<Slice, QueryStringEncoder> endpoint) {
         return slice(endpoint, Slice.FIRST)
-            .expand(slice -> slice.last() ? Mono.empty() : slice(endpoint, slice))
+            .expand(slice -> slice.last() ? Mono.empty() : continuation(endpoint, slice))
             .then();
+    }
+
+    private Mono<Slice> continuation(Function<Slice, QueryStringEncoder> endpoint, Slice slice) {
+        return slice(endpoint, slice)
+            .onErrorMap(UnsupportedByRspamdException.class, IncompleteBayesOperationException::new);
     }
 
     private Mono<Slice> slice(Function<Slice, QueryStringEncoder> endpoint, Slice slice) {
         QueryStringEncoder uri = endpoint.apply(slice);
         uri.addParam("cursor", slice.cursor());
         uri.addParam("pending", slice.pending());
+        uri.addParam("server", slice.server());
 
         return httpClient.post()
             .uri(uri.toString())
@@ -193,17 +212,36 @@ public class RspamdPluginClient {
     private Slice parseSlice(String content) {
         try {
             JsonNode json = objectMapper.readTree(content);
-            return new Slice(json.path("cursor").asText(FIRST_CURSOR), json.path("pending").asText(""));
+            String cursor = requiredText(json, "cursor");
+            // The last slice may omit the pending key, as there is none
+            String pending = cursor.equals(FIRST_CURSOR) ? json.path("pending").asText("") : requiredText(json, "pending");
+            return new Slice(cursor, pending, json.path("server").asText(""));
         } catch (Exception e) {
             throw new IllegalStateException("Unexpected answer of Rspamd: " + content, e);
         }
     }
 
+    private static String requiredText(JsonNode json, String field) {
+        JsonNode value = json.path(field);
+        if (!value.isTextual() || (field.equals("cursor") && value.asText().isEmpty())) {
+            throw new IllegalArgumentException("missing " + field);
+        }
+        return value.asText();
+    }
+
+    private static long requiredNumber(JsonNode json, String field) {
+        JsonNode value = json.path(field);
+        if (!value.isIntegralNumber()) {
+            throw new IllegalArgumentException("missing " + field);
+        }
+        return value.asLong();
+    }
+
     private BayesStatistics parseBayes(String content) {
         try {
             JsonNode json = objectMapper.readTree(content);
-            return new BayesStatistics(json.path("learns_spam").asLong(),
-                json.path("learns_ham").asLong(),
+            return new BayesStatistics(requiredNumber(json, "learns_spam"),
+                requiredNumber(json, "learns_ham"),
                 Optional.of(json.path("min_learns"))
                     .filter(JsonNode::isNumber)
                     .map(JsonNode::asInt));
