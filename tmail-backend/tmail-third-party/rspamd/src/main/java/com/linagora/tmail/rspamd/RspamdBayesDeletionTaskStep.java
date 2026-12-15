@@ -54,6 +54,10 @@ public class RspamdBayesDeletionTaskStep implements DeleteUserDataTaskStep {
 
     @Override
     public Publisher<Void> deleteUserData(Username username) {
+        if (!client.usesPerUserBayes()) {
+            // James does not use per user Bayes: Rspamd holds no Bayes for the user, nor needs to be reachable
+            return Mono.empty();
+        }
         return client.deleteBayes(username)
             .onErrorResume(RspamdPluginClient.UnsupportedByRspamdException.class, e -> {
                 LOGGER.warn("Rspamd Bayes of {} not deleted: {}", username.asString(), e.getMessage());
