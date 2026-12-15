@@ -19,12 +19,15 @@
 package com.linagora.tmail.team
 
 import jakarta.inject.Inject
+import org.apache.james.core.Username
 import org.apache.james.events.EventBus
 import org.apache.james.mailbox.MailboxSession
 import org.apache.james.mailbox.acl.MailboxACLResolver
-import org.apache.james.mailbox.exception.InsufficientRightsException
-import org.apache.james.mailbox.model.MailboxACL.{ACLCommand, EntryKey}
-import org.apache.james.mailbox.model.{MailboxACL, MailboxId, MailboxPath}
+import org.apache.james.mailbox.events.MailboxIdRegistrationKey
+import org.apache.james.mailbox.exception.{DifferentDomainException, InsufficientRightsException, MailboxNotFoundException}
+import org.apache.james.mailbox.model.MailboxACL.{ACLCommand, EntryKey, NameType, Rfc4314Rights, Right}
+import org.apache.james.mailbox.model.{Mailbox, MailboxACL, MailboxId, MailboxPath}
+import org.apache.james.mailbox.store.event.EventFactory
 import org.apache.james.mailbox.store.{MailboxSessionMapperFactory, StoreRightManager}
 import reactor.core.publisher.Mono
 import reactor.core.scala.publisher.SMono
@@ -40,9 +43,14 @@ import scala.jdk.CollectionConverters._
  * could not tell the order of concurrent writes and would restore a stale state.
  *
  *  - A command on a mail reception entry, from any other session than the owner's, is refused.
- *  - A whole ACL set by any other session than the owner's keeps the mail reception entries the mailbox holds, whatever
- *    the requested ones.
+ *  - A whole ACL set by any other session than the owner's is checked as a whole, as StoreRightManager does, then written
+ *    entry by entry, leaving the mail reception entries in place.
  */
+object TMailStoreRightManager {
+  // As StoreRightManager reads it
+  private val CROSS_DOMAIN_ACCESS_ALLOWED: Boolean = System.getProperty("james.rights.crossdomain.allow", "false").toBoolean
+}
+
 class TMailStoreRightManager @Inject()(mailboxSessionMapperFactory: MailboxSessionMapperFactory,
                                        aclResolver: MailboxACLResolver,
                                        eventBus: EventBus) extends StoreRightManager(mailboxSessionMapperFactory, aclResolver, eventBus) {
@@ -71,13 +79,68 @@ class TMailStoreRightManager @Inject()(mailboxSessionMapperFactory: MailboxSessi
       case None => super.setRights(mailboxPath, mailboxACL, session)
     }
 
-  // The ACL is still set as a whole, so that StoreRightManager checks the rights of the writer and the new grants once,
-  // before writing anything. Like any whole ACL write, it overwrites a change done between the read and the write.
+  // Writing back the whole ACL would also write back the mail reception entries as read beforehand, undoing a concurrent
+  // change of the administrator. The other entries are written one by one instead, as commands applied atomically by the
+  // mappers: the mail reception entries are never written.
+  //
+  // The whole request is checked before the first write, as StoreRightManager does for a whole ACL: a refused request writes
+  // nothing. The commands are then written without checking again the rights of the writer, that the request may change.
   private def setRightsKeepingReceptionEntries(mailboxPath: MailboxPath, requestedACL: MailboxACL, receptionKeys: Set[EntryKey], session: MailboxSession): Unit = {
+    val mapper = mailboxSessionMapperFactory.getMailboxMapper(session)
+    val mailbox: Mailbox = SMono(mapper.findMailboxByPath(mailboxPath)).blockOption()
+      .getOrElse(throw new MailboxNotFoundException(mailboxPath))
+    assertCanAdminister(mailbox, session)
     val requested = requestedACL.getEntries.asScala.view.filterKeys(key => !receptionKeys.contains(key)).toMap
-    val currentReceptionEntries = listRights(mailboxPath, session).getEntries.asScala.view.filterKeys(receptionKeys.contains).toMap
-    super.setRights(mailboxPath, new MailboxACL((requested ++ currentReceptionEntries).asJava), session)
+    val stored = mailbox.getACL.getEntries.asScala.toMap
+    assertGrantsAllowed(mailboxPath.getUser, requested, stored)
+
+    val current = stored.view.filterKeys(key => !receptionKeys.contains(key)).toMap
+    val updates = requested
+      .filter { case (key, rights) => !current.get(key).contains(rights) }
+      .map { case (key, rights) => MailboxACL.command().key(key).rights(rights).asReplacement() }
+    val removals = current.keySet.diff(requested.keySet)
+      .map(key => MailboxACL.command().key(key).noRights().asReplacement())
+    // Read again for each command, as StoreRightManager does: the ACL diff of the event is computed from it
+    (updates ++ removals).foreach(command => SMono(mapper.findMailboxById(mailbox.getMailboxId))
+      .flatMap(currentMailbox => SMono(mapper.updateACL(currentMailbox, command))
+        .flatMap(aclDiff => SMono(eventBus.dispatch(EventFactory.aclUpdated()
+            .randomEventId()
+            .mailboxSession(session)
+            .mailbox(currentMailbox)
+            .aclDiff(aclDiff)
+            .build(),
+          new MailboxIdRegistrationKey(currentMailbox.getMailboxId)))))
+      .block())
   }
+
+  // As StoreRightManager does before setting an ACL, from the effective rights of the writer
+  private def assertCanAdminister(mailbox: Mailbox, session: MailboxSession): Unit = {
+    val rights: Rfc4314Rights = myRights(mailbox, session)
+    if (rights.isEmpty) {
+      throw new MailboxNotFoundException(mailbox.getMailboxId)
+    }
+    if (!rights.contains(Right.Administer)) {
+      throw new InsufficientRightsException("Setting ACL is only permitted to the owner and admins of the mailbox")
+    }
+  }
+
+  // The rules of StoreRightManager on the rights an ACL write grants over the stored ACL: a user of the domain of the
+  // mailbox owner only, and only Post to anyone and authenticated.
+  private def assertGrantsAllowed(owner: Username, requested: Map[EntryKey, Rfc4314Rights], stored: Map[EntryKey, Rfc4314Rights]): Unit =
+    if (!TMailStoreRightManager.CROSS_DOMAIN_ACCESS_ALLOWED) {
+      val grants: Map[EntryKey, Rfc4314Rights] = requested
+        .map { case (key, rights) => key -> rights.except(stored.getOrElse(key, MailboxACL.NO_RIGHTS)) }
+        .filter { case (_, rights) => !rights.isEmpty }
+      if (grants.keys.exists(key => !key.getNameType.equals(NameType.special) && !Username.of(key.getName).getDomainPart.equals(owner.getDomainPart))) {
+        throw new DifferentDomainException()
+      }
+      if (grants.exists { case (key, rights) => isAnyoneOrAuthenticated(key) && rights.list().asScala.exists(right => right != Right.Post) }) {
+        throw new DifferentDomainException()
+      }
+    }
+
+  private def isAnyoneOrAuthenticated(key: EntryKey): Boolean =
+    !key.isNegative && key.getNameType.equals(NameType.special) && !key.getName.equals(MailboxACL.SpecialName.owner.name())
 
   private def isReceptionPolicyChangeByAnotherUser(mailboxPath: MailboxPath, key: EntryKey, session: MailboxSession): Boolean =
     protectedReceptionKeys(mailboxPath, session).exists(_.contains(key))

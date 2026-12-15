@@ -28,7 +28,7 @@ import org.apache.james.mailbox.exception.{DifferentDomainException, Insufficien
 import org.apache.james.mailbox.inmemory.InMemoryMailboxManager
 import org.apache.james.mailbox.inmemory.manager.InMemoryIntegrationResources
 import org.apache.james.mailbox.model.MailboxACL.{EntryKey, Rfc4314Rights, Right}
-import org.apache.james.mailbox.model.{MailboxACL, MailboxPath}
+import org.apache.james.mailbox.model.{Mailbox, MailboxACL, MailboxPath}
 import org.apache.james.mailbox.store.StoreSubscriptionManager
 import org.assertj.core.api.Assertions.{assertThat, assertThatThrownBy}
 import org.junit.jupiter.api.{BeforeEach, Test}
@@ -108,6 +108,29 @@ class TMailStoreRightManagerTest {
   }
 
   @Test
+  def managerResettingTheInboxAclShouldNotUndoAConcurrentAdministratorChange(): Unit = {
+    val mapperFactory = mailboxManager.getMapperFactory
+    // The administrator disables the mail reception right after the manager write read the ACL
+    val racingTestee = new TMailStoreRightManager(mapperFactory, new UnionMailboxACLResolver(), mailboxManager.getEventBus) {
+      override def myRights(mailbox: Mailbox, session: MailboxSession): MailboxACL.Rfc4314Rights = {
+        val rights = super.myRights(mailbox, session)
+        disableMailReception()
+        rights
+      }
+    }
+    val aclWithExtraUser = new MailboxACL((inboxAcl.getEntries.asScala
+      + (EntryKey.createUserEntryKey(EXTRA_USER) -> new Rfc4314Rights(Right.Lookup, Right.Read)))
+      .asJava)
+
+    racingTestee.setRights(MARKETING.inboxPath, aclWithExtraUser, bobSession)
+
+    assertThat(SMono(mailReception.isMailReceptionEnabled(MARKETING)).block()).isFalse
+    assertThat(SMono(mailReception.isRemoteMailReceptionEnabled(MARKETING)).block()).isFalse
+    assertThat(inboxAcl.getEntries.get(EntryKey.createUserEntryKey(EXTRA_USER)))
+      .isEqualTo(new Rfc4314Rights(Right.Lookup, Right.Read))
+  }
+
+  @Test
   def managerResettingTheInboxAclShouldRemoveTheEntriesItOmits(): Unit = {
     testee.applyRightsCommand(MARKETING.inboxPath,
       MailboxACL.command().forUser(EXTRA_USER).rights(Right.Lookup, Right.Read).asAddition(), bobSession)
@@ -146,6 +169,28 @@ class TMailStoreRightManagerTest {
     assertThatThrownBy(() => testee.setRights(MARKETING.inboxPath, aclWithAForbiddenGrant, bobSession))
       .isInstanceOf(classOf[DifferentDomainException])
     assertThat(inboxAcl).isEqualTo(aclBefore)
+  }
+
+  @Test
+  def managerResettingTheInboxAclGrantingMoreThanPostToAnyoneShouldApplyNothing(): Unit = {
+    val aclGrantingReadToAnyone = new MailboxACL((inboxAcl.getEntries.asScala
+      + (EntryKey.createUserEntryKey(EXTRA_USER) -> new Rfc4314Rights(Right.Lookup, Right.Read))
+      + (MailboxACL.ANYONE_KEY -> new Rfc4314Rights(Right.Post, Right.Read)))
+      .asJava)
+    val aclBefore = inboxAcl
+
+    assertThatThrownBy(() => testee.setRights(MARKETING.inboxPath, aclGrantingReadToAnyone, bobSession))
+      .isInstanceOf(classOf[DifferentDomainException])
+    assertThat(inboxAcl).isEqualTo(aclBefore)
+  }
+
+  @Test
+  def managerResettingTheInboxAclShouldKeepTheEntriesItDoesNotChange(): Unit = {
+    val unchangedAcl = inboxAcl
+
+    testee.setRights(MARKETING.inboxPath, unchangedAcl, bobSession)
+
+    assertThat(inboxAcl).isEqualTo(unchangedAcl)
   }
 
   @Test
