@@ -22,6 +22,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 import jakarta.inject.Inject;
@@ -168,9 +169,11 @@ public class SuspiciousDisplayName extends GenericMatcher {
                 return false;
             }
             // Not suspicious if the LDAP user whose displayName matched can send from the envelope sender
+            // A sender that is not a valid username (eg: -alice@domain.tld) cannot be vouched for
             return sender
-                .map(senderAddress -> entries.stream()
-                    .noneMatch(entry -> entryCanSendFrom(entry, senderAddress)))
+                .flatMap(senderAddress -> parseUsername(() -> Username.fromMailAddress(senderAddress)))
+                .map(senderUsername -> entries.stream()
+                    .noneMatch(entry -> entryCanSendFrom(entry, senderUsername)))
                 .orElse(true);
         } catch (LDAPSearchException e) {
             throw new RuntimeException("Failed searching LDAP for suspicious display name", e);
@@ -190,18 +193,18 @@ public class SuspiciousDisplayName extends GenericMatcher {
         }
     }
 
-    private boolean entryCanSendFrom(SearchResultEntry entry, MailAddress sender) {
+    private boolean entryCanSendFrom(SearchResultEntry entry, Username sender) {
+        // A malformed username in the LDAP entry cannot vouch for the sender
         return Optional.ofNullable(entry.getAttributeValue(usernameAttribute))
-            .flatMap(this::parseUsername)
-            .map(user -> canSendFrom.userCanSendFrom(user, Username.fromMailAddress(sender)))
+            .flatMap(value -> parseUsername(() -> Username.of(value)))
+            .map(user -> canSendFrom.userCanSendFrom(user, sender))
             .orElse(false);
     }
 
-    private Optional<Username> parseUsername(String value) {
+    private static Optional<Username> parseUsername(Supplier<Username> parser) {
         try {
-            return Optional.of(Username.of(value));
+            return Optional.of(parser.get());
         } catch (IllegalArgumentException e) {
-            // A malformed username in the LDAP entry cannot vouch for the sender
             return Optional.empty();
         }
     }

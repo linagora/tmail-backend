@@ -203,6 +203,16 @@ class SuspiciousDisplayNameTest {
         assertThat(matched).containsOnly(RECIPIENT);
     }
 
+    @Test
+    void shouldMatchWhenSenderIsNotAValidUsername() throws Exception {
+        // -jdoe@james.org is a valid mail address but not a valid username: nobody can vouch for it → suspicious
+        SuspiciousDisplayName testee = buildTestee(USER_BASE);
+
+        Collection<MailAddress> matched = testee.match(mailWithFromDisplayName("John Doe", newAddress("-jdoe@james.org")));
+
+        assertThat(matched).containsOnly(RECIPIENT);
+    }
+
     // --- no-match cases ---
 
     @Test
