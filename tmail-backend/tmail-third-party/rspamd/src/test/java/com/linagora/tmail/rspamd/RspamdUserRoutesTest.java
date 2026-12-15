@@ -497,7 +497,7 @@ class RspamdUserRoutesTest {
         @Test
         void renameStepShouldFailWhenRspamdRefusesAContinuation() throws Exception {
             startRspamdAnswering(new Answer(200, "{\"cursor\":\"5\",\"moved\":1,\"pending\":\"\"}"),
-                new Answer(501, "{\"error\":\"the per user Bayes is sharded\"}"));
+                new Answer(404, "{\"error\":\"No command associated\"}"));
 
             assertThatThrownBy(() -> Mono.from(new RspamdBayesUsernameChangeTaskStep(pluginClient(rspamdUrl())).changeUsername(BOB, ALICE)).block())
                 .isInstanceOf(RspamdPluginClient.IncompleteBayesOperationException.class);
@@ -578,23 +578,24 @@ class RspamdUserRoutesTest {
         }
 
         @Test
-        void stepsShouldBeSkippedWhenThePasswordCannotChangeTheBayes() throws Exception {
+        void stepsShouldFailWhenThePasswordCannotChangeTheBayes() throws Exception {
+            // The Bayes of the user may exist, maybe half changed by an earlier run: a retry must not skip it
             startRspamdAnswering(403, "{\"error\":\"Unauthorized\"}");
             RspamdPluginClient client = pluginClient(new URL("http://127.0.0.1:" + rspamd.getAddress().getPort()));
 
-            assertThatCode(() -> Mono.from(new RspamdBayesDeletionTaskStep(client).deleteUserData(BOB)).block())
-                .doesNotThrowAnyException();
-            assertThatCode(() -> Mono.from(new RspamdBayesUsernameChangeTaskStep(client).changeUsername(BOB, ALICE)).block())
-                .doesNotThrowAnyException();
+            assertThatThrownBy(() -> Mono.from(new RspamdBayesDeletionTaskStep(client).deleteUserData(BOB)).block())
+                .isInstanceOf(RspamdPluginClient.EnablePasswordRequiredException.class);
+            assertThatThrownBy(() -> Mono.from(new RspamdBayesUsernameChangeTaskStep(client).changeUsername(BOB, ALICE)).block())
+                .isInstanceOf(RspamdPluginClient.EnablePasswordRequiredException.class);
         }
 
         @Test
-        void renameStepShouldBeSkippedWhenTheUsersAreOnDifferentShards() throws Exception {
+        void renameStepShouldFailWhenTheUsersAreOnDifferentShards() throws Exception {
             startRspamdAnswering(501, "{\"error\":\"the per user Bayes is sharded\"}");
             RspamdPluginClient client = pluginClient(new URL("http://127.0.0.1:" + rspamd.getAddress().getPort()));
 
-            assertThatCode(() -> Mono.from(new RspamdBayesUsernameChangeTaskStep(client).changeUsername(BOB, ALICE)).block())
-                .doesNotThrowAnyException();
+            assertThatThrownBy(() -> Mono.from(new RspamdBayesUsernameChangeTaskStep(client).changeUsername(BOB, ALICE)).block())
+                .isInstanceOf(RspamdPluginClient.ShardedRenameException.class);
         }
 
         @Test
@@ -706,6 +707,57 @@ class RspamdUserRoutesTest {
         @Test
         void stepsShouldFailWhenThePrefixHoldsTheLabelsOfTheStatfiles() {
             RspamdPluginClient client = startRspamd("redis:6379", "true", "", "label = \"%class\";");
+
+            assertThatThrownBy(() -> Mono.from(new RspamdBayesDeletionTaskStep(client).deleteUserData(BOB)).block())
+                .isInstanceOf(IllegalStateException.class);
+        }
+
+        private GenericContainer<?> secondRedis() {
+            GenericContainer<?> secondRedis = new GenericContainer<>(DockerImageName.parse("redis").withTag("7.4"))
+                .withNetwork(network)
+                .withNetworkAliases("redis2");
+            secondRedis.start();
+            return secondRedis;
+        }
+
+        private static List<String> bayesKeysOfBob(GenericContainer<?> redisServer) throws Exception {
+            return Arrays.stream(redisServer.execInContainer("redis-cli", "--scan", "--pattern", "RSbob@domain.tld*").getStdout().split("\n"))
+                .map(String::trim)
+                .filter(key -> !key.isEmpty())
+                .toList();
+        }
+
+        @Test
+        void deletionStepShouldDeleteTheBayesOfTheUserOnEveryRedisServer() throws Exception {
+            GenericContainer<?> secondRedis = secondRedis();
+            try {
+                RspamdPluginClient client = startRspamd("redis:6379,redis2:6379", "true", "", "");
+                learn(learner(), BOB, 2, 1);
+                // During an outage of its Redis server, Rspamd learns for the user on another one
+                for (GenericContainer<?> redisServer : List.of(redis, secondRedis)) {
+                    redisServer.execInContainer("redis-cli", "HINCRBY", "RSbob@domain.tld", "learns_spam", "1");
+                    redisServer.execInContainer("redis-cli", "HSET", "RSbob@domain.tld_42", "S", "1");
+                }
+
+                Mono.from(new RspamdBayesDeletionTaskStep(client).deleteUserData(BOB)).block();
+
+                assertThat(bayesKeysOfBob(redis)).isEmpty();
+                assertThat(bayesKeysOfBob(secondRedis)).isEmpty();
+            } finally {
+                secondRedis.stop();
+            }
+        }
+
+        @Test
+        void deletionStepShouldFailWhenARedisServerOfTheBayesIsUnreachable() throws Exception {
+            GenericContainer<?> secondRedis = secondRedis();
+            RspamdPluginClient client;
+            try {
+                client = startRspamd("redis:6379,redis2:6379", "true", "", "");
+                learn(learner(), BOB, 2, 1);
+            } finally {
+                secondRedis.stop();
+            }
 
             assertThatThrownBy(() -> Mono.from(new RspamdBayesDeletionTaskStep(client).deleteUserData(BOB)).block())
                 .isInstanceOf(IllegalStateException.class);

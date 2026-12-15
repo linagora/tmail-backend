@@ -69,12 +69,19 @@ With the Rspamd extension, and `perUserBayes=true` in `rspamd.properties`, the p
 
 Both steps are skipped, without contacting Rspamd nor logging anything, when `perUserBayes` is `false` (the default):
 James then does not use the per-user Bayes of Rspamd. With `perUserBayes=true`, they are skipped, with a warning, when
-the setup of Rspamd does not allow them: no plugin, no per-user Bayes, a James password that is not the
-`enable_password` of the controller, or, for a rename, a sharded Bayes that has the two names on different Redis
-servers (the Bayes of the old name is then left in place). They fail the task when Rspamd or Redis cannot be reached,
-when Rspamd stops in the middle of an operation (the task can then be run again), or when the plugin cannot follow the
-Bayes classifier: a `prefix` that does not key the statistics by recipient with `%r`, a `prefix` with `%l` while the
-statfiles have labels, a `per_user` script, or statfiles on different Redis servers.
+Rspamd holds no per-user Bayes: no plugin, or no per-user Bayes.
+
+They fail the task, which can then be run again, when the Bayes of the user may exist but cannot be changed:
+
+- Rspamd or one of the Redis servers of the Bayes cannot be reached, or Rspamd stops in the middle of an operation;
+- the James password is not the `enable_password` of the controller;
+- for a rename, the Bayes is sharded over several Redis servers and the two names are on different ones;
+- the plugin cannot follow the Bayes classifier: a `prefix` that does not key the statistics by recipient with `%r`,
+  a `prefix` with `%l` while the statfiles have labels, a `per_user` script, or statfiles on different Redis servers.
+
+With a sharded Bayes, Rspamd learns for a user on another Redis server while the one of the user is down. The deletion
+goes through every Redis server of the Bayes. The rename only moves what is on the Redis server of the user: what Rspamd
+learnt elsewhere during an outage stays under the old name.
 
 Turning per-user Bayes off (`per_user` in Rspamd, `perUserBayes` in `rspamd.properties`) does not delete what Rspamd
 learnt per user. As the steps are then skipped, delete or rename the users whose per-user Bayes must follow before

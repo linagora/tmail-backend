@@ -12,8 +12,9 @@
 
   - GET /plugins/tmail/bayes?user=<user>: the messages Rspamd learnt for the per user Bayes of <user>,
     read from its Redis statistics (hash RS<user>, fields learns_spam and learns_ham).
-  - POST /plugins/tmail/bayes_delete?user=<user>&cursor=<cursor>&pending=<pending>: deletes the per user Bayes
-    of <user>.
+  - POST /plugins/tmail/bayes_delete?user=<user>&cursor=<cursor>&pending=<pending>&server=<server>: deletes the
+    per user Bayes of <user>, on every Redis server of the classifier: during an outage of the server of <user>,
+    Rspamd learns on another one. It answers 503 when one cannot be reached.
   - POST /plugins/tmail/bayes_rename?user=<user>&new_user=<new user>&cursor=<cursor>&pending=<pending>: merges
     the per user Bayes of <user> into the one of <new user>. Answers 501 when the Bayes is sharded over several
     Redis servers and the two users are on different ones.
@@ -22,8 +23,10 @@
   Redis is never blocked long. Call them with cursor=0, then with the cursor, pending key and server they return,
   until the cursor is 0 again. Both are idempotent. A whole run SCANs the whole database, whatever the size of the
   Bayes of the user. With store_tokens, the sorted set RS<user>_z is then deleted or merged, a slice per call too:
-  the cursor is then `index`. A continuation answers 503 when the Redis server of the user is no longer the one
-  that gave the cursor (sharded Bayes): it must not resume elsewhere.
+  the cursor is then `index`. A deletion goes from a Redis server to the next with the cursor `next` and the server
+  to process. A rename continuation answers 503 when the Redis server of the user is no longer the one that gave
+  the cursor (sharded Bayes): it must not resume elsewhere. A rename only handles the server of <user>: what Rspamd
+  learnt on another one during an outage stays under <user>.
 
   RS<user> stands for the key pattern of the classifier (its prefix option, %s%l%r by default) expanded for <user>.
   The routes answer 500 when the classifier cannot be followed: a pattern that does not key the user by %r, a
@@ -38,6 +41,7 @@ local N = 'tmail'
 
 local rspamd_logger = require "rspamd_logger"
 local lua_redis = require "lua_redis"
+local rspamd_redis = require "rspamd_redis"
 local lua_util = require "lua_util"
 
 local settings = {
@@ -316,6 +320,9 @@ local function pattern_variables(pattern)
   return met
 end
 
+-- The cursor of a deletion moving to the next Redis server of the classifier
+local NEXT_SERVER_CURSOR = 'next'
+
 local function server_of(key)
   local servers = redis_params.write_servers
   if not servers then
@@ -335,18 +342,71 @@ local function moved_server(conn, key, req_params)
   return false
 end
 
-local function run_slice(task, conn, script, args, counter, trailing)
+-- The Redis servers of the classifier, in a stable order
+local function shards()
+  local list = {}
+  local servers = redis_params.write_servers
+  if servers then
+    for _, upstream in ipairs(servers:all_upstreams()) do
+      table.insert(list, upstream)
+    end
+    table.sort(list, function(a, b)
+      return a:get_name() < b:get_name()
+    end)
+  end
+  return list
+end
+
+-- EVAL on the given Redis server, rather than on the one Rspamd hashes the key to: as lua_redis does otherwise
+local function eval_on(task, upstream, key, eval_args, callback)
+  if not upstream then
+    return lua_redis.redis_make_request(task, redis_params, key, true, callback, 'EVAL', eval_args)
+  end
+  local addr = upstream:get_addr()
+  if not addr then
+    return false
+  end
+  local ret = rspamd_redis.make_request({
+    task = task,
+    callback = function(err, data)
+      if err then
+        upstream:fail()
+      else
+        upstream:ok()
+      end
+      callback(err, data)
+    end,
+    host = addr,
+    timeout = redis_params.timeout,
+    cmd = 'EVAL',
+    args = eval_args,
+    connection = redis_params,
+  })
+  if not ret then
+    upstream:fail()
+  end
+  return ret
+end
+
+-- Runs a slice of script, on shard.upstream when given (then followed by shard.next, the name of the next server)
+local function run_slice(task, conn, script, args, counter, trailing, shard)
   local function eval_cb(err, data)
     if err or type(data) ~= 'table' then
       rspamd_logger.errx(task, 'cannot update the Bayes statistics: %s', err)
       conn:send_error(503, 'cannot update the Bayes statistics: ' .. tostring(err))
       return
     end
+    local cursor, pending = tostring(data[1]), tostring(data[3] or '')
+    local server = shard and shard.upstream:get_name() or server_of(args[1])
+    if shard and cursor == '0' and shard.next then
+      -- This server is done: the next one starts from its first key
+      cursor, pending, server = NEXT_SERVER_CURSOR, '', shard.next
+    end
     conn:send_ucl({
-      cursor = tostring(data[1]),
+      cursor = cursor,
       [counter] = tonumber(data[2]) or 0,
-      pending = tostring(data[3] or ''),
-      server = server_of(args[1]),
+      pending = pending,
+      server = server,
     })
   end
 
@@ -364,7 +424,7 @@ local function run_slice(task, conn, script, args, counter, trailing)
     table.insert(eval_args, arg)
   end
 
-  if not lua_redis.redis_make_request(task, redis_params, args[1], true, eval_cb, 'EVAL', eval_args) then
+  if not eval_on(task, shard and shard.upstream, args[1], eval_args, eval_cb) then
     conn:send_error(503, 'cannot reach Redis')
   end
 end
@@ -385,16 +445,39 @@ local function checked_user(conn, value)
   return value
 end
 
+-- Rspamd writes the Bayes of a user on the Redis server it hashes the user to among the available ones: during an outage,
+-- on another one. The deletion therefore runs on every server of the classifier, one after the other, and fails when one
+-- cannot be reached rather than reporting a deletion that left data behind.
 local function handle_bayes_delete(task, conn, req_params)
   local user = checked_user(conn, req_params.user)
   if not user then
     return
   end
   local stats = stats_key(user)
-  if moved_server(conn, stats, req_params) then
+  local cursor, pending, server = req_params.cursor or '0', req_params.pending or '', req_params.server or ''
+  local list = shards()
+  if #list == 0 then
+    run_slice(task, conn, delete_script, { stats, cursor, pending }, 'deleted')
     return
   end
-  run_slice(task, conn, delete_script, { stats, req_params.cursor or '0', req_params.pending or '' }, 'deleted')
+  local index = 1
+  if server ~= '' then
+    index = nil
+    for i, upstream in ipairs(list) do
+      if upstream:get_name() == server then
+        index = i
+      end
+    end
+    if not index then
+      conn:send_error(503, 'the Redis server ' .. server .. ' is no longer a server of the Bayes')
+      return
+    end
+  end
+  if cursor == NEXT_SERVER_CURSOR then
+    cursor = '0'
+  end
+  run_slice(task, conn, delete_script, { stats, cursor, pending }, 'deleted', nil,
+      { upstream = list[index], next = list[index + 1] and list[index + 1]:get_name() })
 end
 
 -- Rspamd keeps the statistics and the tokens of a user on the Redis server it hashes the statistics key to
