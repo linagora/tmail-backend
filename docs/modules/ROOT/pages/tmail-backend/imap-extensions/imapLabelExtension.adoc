@@ -1,6 +1,96 @@
 = IMAP Labels
 
-Allows IMAP clients to retrieve JMAP labels (read only)
+Allows IMAP clients to list, create and delete the labels of Twake Mail. Two extensions are available:
+
+- <<x-tmail-label>>: commands listing, creating and deleting labels.
+- <<label-metadata>>: labels exposed as read-only METADATA.
+
+[[x-tmail-label]]
+== X-TMAIL-LABEL extension
+
+It follows the xref:tmail-backend/imap-extensions/index.adoc#conventions[conventions of the Twake Mail IMAP extensions],
+and calls the label repository as the JMAP `Label/get` and `Label/set` methods do. Labels created or deleted over IMAP are
+seen by JMAP clients (and pushed to them), and conversely.
+
+A label marks the messages carrying its keyword (IMAP flag). Its id derives from its keyword.
+
+=== Capability
+
+`X-TMAIL-LABEL`
+
+=== Label response
+
+....
+label-response = "*" SP "X-TMAIL-LABEL" SP id SP display-name SP color SP keyword SP description SP access
+id             = string
+display-name   = string
+color          = nstring    ; eg "#FF00AA"
+keyword        = string     ; the IMAP flag of the messages having the label
+description    = nstring
+access         = "READ-ONLY" / "READ-WRITE"
+....
+
+=== X-TMAIL-LABEL-LIST command
+
+Lists the labels of the account.
+
+....
+C: A1 X-TMAIL-LABEL-LIST
+S: * X-TMAIL-LABEL "work" "Work" "#FF00AA" "work" "Work stuff" READ-WRITE
+S: * X-TMAIL-LABEL "3e1bd6e6-1cba-4fd6-9d2d-0c7d6ad0e45a" "Archive" NIL "3e1bd6e6-1cba-4fd6-9d2d-0c7d6ad0e45a" NIL READ-ONLY
+S: A1 OK X-TMAIL-LABEL-LIST completed.
+....
+
+=== X-TMAIL-LABEL-CREATE command
+
+Creates a label, and returns it.
+
+....
+create = "X-TMAIL-LABEL-CREATE" SP display-name [SP color [SP keyword [SP description]]]
+          ; display-name is an astring, the others astring or NIL
+....
+
+- The color must match `#[a-fA-F0-9]{6}`.
+- When the keyword is absent the server generates one. A given keyword lets a client turn the tags it already uses into
+  labels. It must only contain `[#a-zA-Z0-9-_]`: the default Thunderbird tags (`$label1`...) are refused (`BAD`).
+- Creating a label for a keyword that already has one fails (`NO`). This check is not atomic: two concurrent creations
+  of the same keyword both succeed, and the last one wins.
+- The description is at most 4096 characters, and at most 8 KiB (IMAP string literals limit).
+
+....
+C: A2 X-TMAIL-LABEL-CREATE "Work" "#FF00AA" "work" "Work stuff"
+S: * X-TMAIL-LABEL "work" "Work" "#FF00AA" "work" "Work stuff" READ-WRITE
+S: A2 OK X-TMAIL-LABEL-CREATE completed.
+C: A3 X-TMAIL-LABEL-CREATE "Other" NIL "work"
+S: A3 NO X-TMAIL-LABEL-CREATE A label already exists for this keyword.
+C: A4 X-TMAIL-LABEL-CREATE "Bad" "red"
+S: A4 BAD X-TMAIL-LABEL-CREATE failed. Illegal arguments.
+....
+
+=== X-TMAIL-LABEL-DELETE command
+
+Deletes a label. The keyword stays on the messages carrying it.
+
+....
+delete = "X-TMAIL-LABEL-DELETE" SP id
+....
+
+Deleting an unknown label, or a read-only one, fails (`NO`).
+
+....
+C: A5 X-TMAIL-LABEL-DELETE "work"
+S: A5 OK X-TMAIL-LABEL-DELETE completed.
+C: A6 X-TMAIL-LABEL-DELETE "work"
+S: A6 NO X-TMAIL-LABEL-DELETE No such label.
+....
+
+=== How to deploy this extension
+
+Add `<imapPackages>com.linagora.tmail.imap.label.TMailLabelImapPackage</imapPackages>` to the `imapserver.xml` file,
+beside the other `imapPackages` (eg `com.linagora.tmail.imap.TMailImapPackage`).
+
+[[label-metadata]]
+== Labels as METADATA
 
 NOTE: This extension is *read-only*. Clients may use `GETMETADATA` to inspect label metadata under `/private/vendor/tmail/labels/...` (see example below), but any attempt to modify labels via `SETMETADATA` on `/private/vendor/tmail/labels/<id>` will be rejected. The server returns a `NO` response for such requests, for example:
 
@@ -11,8 +101,8 @@ A1 NO SETMETADATA failed: label annotations are read-only.
 
 Syntax
 
-...
+....
 A1 GETMETADATA "INBOX" (DEPTH infinity) /private/vendor/tmail/labels
 * METADATA "INBOX" (/private/vendor/tmail/labels/b69e4560/keyword "b0cdcdb8-97a7-4534-bd89-054e33c522bf" /private/vendor/tmail/labels/b69e4560/displayname "New label" /private/vendor/tmail/labels/ddccf2df/keyword "99585cfa-fb89-4b8e-bd64-d7fbe6032409" /private/vendor/tmail/labels/ddccf2df/displayname "fvev er re rg er")
 A1 OK GETMETADATA completed.
-...
+....

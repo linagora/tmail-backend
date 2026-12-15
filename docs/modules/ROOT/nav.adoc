@@ -36,6 +36,7 @@
 ** xref:tmail-backend/imap-extensions/index.adoc[]
 *** xref:tmail-backend/imap-extensions/imapAuthDelegationExtension.adoc[]
 *** xref:tmail-backend/imap-extensions/imapAutocompleteExtension.adoc[]
+*** xref:tmail-backend/imap-extensions/imapLabelExtension.adoc[]
 ** xref:tmail-backend/jmap-extensions/index.adoc[]
 *** xref:tmail-backend/jmap-extensions/calendarEventParsing.adoc[]
 *** xref:tmail-backend/jmap-extensions/contactAutocomplete.adoc[]
