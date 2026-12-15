@@ -1076,6 +1076,73 @@ class IMAPTeamMailboxIntegrationTest {
             .contains("OK RENAME completed");
     }
 
+    private TestIMAPClient managerOfMarketingWithMailReceptionDisabled(GuiceJamesServer server) throws Exception {
+        server.getProbe(TeamMailboxProbe.class)
+            .removeMember(MARKETING_TEAM_MAILBOX, MINISTER)
+            .addManager(MARKETING_TEAM_MAILBOX, MINISTER);
+        // As the webadmin does, with the team mailbox owner session
+        server.getProbe(ACLProbeImpl.class)
+            .replaceRights(MARKETING_TEAM_MAILBOX.inboxPath(), "-anyone", MailboxACL.Rfc4314Rights.of(List.of(MailboxACL.Right.Post)));
+
+        TestIMAPClient imapClient = testIMAPClient.connect(IMAP_HOST, imapPort)
+            .login(MINISTER, MINISTER_PASSWORD);
+        calmlyAwait.untilAsserted(() -> assertThat(imapClient.sendCommand("MYRIGHTS #TeamMailbox.marketing.INBOX"))
+            .contains("* MYRIGHTS \"#TeamMailbox.marketing.INBOX\" \"aeiklrstw\""));
+        return imapClient;
+    }
+
+    private MailboxACL.Rfc4314Rights marketingInboxEntry(GuiceJamesServer server, String entry) throws Exception {
+        return server.getProbe(ACLProbeImpl.class)
+            .retrieveRights(MARKETING_TEAM_MAILBOX.inboxPath())
+            .getEntries()
+            .get(MailboxACL.EntryKey.deserialize(entry));
+    }
+
+    @Test
+    void managerShouldNotDeleteTheMailReceptionPolicyOfTheTeamMailboxInbox(GuiceJamesServer server) throws Exception {
+        TestIMAPClient imapClient = managerOfMarketingWithMailReceptionDisabled(server);
+
+        assertThat(imapClient.sendCommand("DELETEACL #TeamMailbox.marketing.INBOX -anyone"))
+            .contains("NO DELETEACL");
+        assertThat(marketingInboxEntry(server, "-anyone"))
+            .isEqualTo(MailboxACL.Rfc4314Rights.of(List.of(MailboxACL.Right.Post)));
+    }
+
+    @Test
+    void managerShouldNotSetTheMailReceptionPolicyOfTheTeamMailboxInbox(GuiceJamesServer server) throws Exception {
+        TestIMAPClient imapClient = managerOfMarketingWithMailReceptionDisabled(server);
+
+        assertThat(imapClient.sendCommand("SETACL #TeamMailbox.marketing.INBOX -$remote@" + DOMAIN + " p"))
+            .contains("NO SETACL");
+        assertThat(marketingInboxEntry(server, "-$remote@" + DOMAIN)).isNull();
+    }
+
+    // Reverting the changes of the managers from their events re-enabled the mail reception upon this sequence
+    @Test
+    void managerDeletingThenSettingBackTheMailReceptionPolicyShouldNotEnableMailReception(GuiceJamesServer server) throws Exception {
+        TestIMAPClient imapClient = managerOfMarketingWithMailReceptionDisabled(server);
+
+        assertThat(imapClient.sendCommand("DELETEACL #TeamMailbox.marketing.INBOX -anyone"))
+            .contains("NO DELETEACL");
+        assertThat(imapClient.sendCommand("SETACL #TeamMailbox.marketing.INBOX -anyone p"))
+            .contains("NO SETACL");
+
+        calmlyAwait.untilAsserted(() -> assertThat(marketingInboxEntry(server, "-anyone"))
+            .isEqualTo(MailboxACL.Rfc4314Rights.of(List.of(MailboxACL.Right.Post))));
+    }
+
+    @Test
+    void managerShouldStillShareTheTeamMailboxInbox(GuiceJamesServer server) throws Exception {
+        TestIMAPClient imapClient = managerOfMarketingWithMailReceptionDisabled(server);
+
+        assertThat(imapClient.sendCommand("SETACL #TeamMailbox.marketing.INBOX " + OTHER3.asString() + " lr"))
+            .contains("OK SETACL completed");
+        assertThat(marketingInboxEntry(server, OTHER3.asString()))
+            .isEqualTo(MailboxACL.Rfc4314Rights.of(List.of(MailboxACL.Right.Lookup, MailboxACL.Right.Read)));
+        assertThat(marketingInboxEntry(server, "-anyone"))
+            .isEqualTo(MailboxACL.Rfc4314Rights.of(List.of(MailboxACL.Right.Post)));
+    }
+
     private void awaitToUpdateRightsByListener(TestIMAPClient imapClient, String mailboxPath) {
         calmlyAwait.untilAsserted(() -> assertThat(imapClient
             .sendCommand("MYRIGHTS " + mailboxPath))
