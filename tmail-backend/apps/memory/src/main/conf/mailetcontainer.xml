@@ -35,6 +35,16 @@
 
     <processors>
         <processor state="root" enableJmx="true">
+            <!-- Set by the SuspiciousDisplayName and SuspiciousDomainInDisplayName matchers: never trust the ones of the sender.
+                 First thing, so that a matcher placed anywhere sets them -->
+            <mailet match="All" class="RemoveMimeHeader">
+                <name>X-Suspicious-DisplayName</name>
+                <onMailetException>ignore</onMailetException>
+            </mailet>
+            <mailet match="All" class="RemoveMimeHeader">
+                <name>X-Suspicious-Domain</name>
+                <onMailetException>ignore</onMailetException>
+            </mailet>
             <mailet match="All" class="PostmasterAlias"/>
             <mailet match="RelayLimit=30" class="Null"/>
             <mailet match="All" class="ToProcessor">
@@ -105,6 +115,16 @@
         </processor>
 
         <processor state="relay" enableJmx="true">
+            <!-- The verdicts of the SuspiciousDisplayName and SuspiciousDomainInDisplayName matchers are for local recipients:
+                 an external recipient would learn whether a name is the one of a user -->
+            <mailet match="All" class="RemoveMimeHeader">
+                <name>X-Suspicious-DisplayName</name>
+                <onMailetException>ignore</onMailetException>
+            </mailet>
+            <mailet match="All" class="RemoveMimeHeader">
+                <name>X-Suspicious-Domain</name>
+                <onMailetException>ignore</onMailetException>
+            </mailet>
             <mailet match="All" class="RemoteDelivery">
                 <outgoing>outgoing</outgoing>
                 <!-- Opportunistic STARTTLS: used when the receiving server offers it, without checking its certificate, as many MX
