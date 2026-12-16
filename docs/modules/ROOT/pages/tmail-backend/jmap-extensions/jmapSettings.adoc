@@ -294,3 +294,22 @@ When the xref:tmail-backend/configure/twake-workplace.adoc[Twake Workplace setti
 is synchronized from the `theme` field of Twake Workplace common settings: theme changes made in Twake Workplace are
 reflected here. Messages without a `theme` leave the stored value untouched. Unlike `language`, this setting is not
 read-only and remains editable by clients.
+
+=== List quick actions
+Setting key: `list.quick-actions`.
+Optional. String: up to 4 action ids, in display order, separated by commas (eg `toggle-seen,archive,remove`).
+An empty string means no quick action.
+
+Allowed ids: `open-in-new-tab`, `toggle-seen`, `toggle-star`, `archive`, `move`, `remove`, `spam`, `label-as`.
+Clients ignore unknown and repeated ids and keep only the first 4.
+
+Default value (when absent): `open-in-new-tab,toggle-seen,move,remove`.
+
+This setting stores the buttons TMail web clients show on hover of a row of the email list, before "More".
+
+=== Keyboard shortcuts on the hovered row
+Setting key: `shortcuts.hover.enabled`.
+Optional. Boolean as String. Default value to `false`.
+
+When enabled, the keyboard shortcuts of the email list act on the row under the mouse pointer before the focused row.
+Clients only apply it when keyboard shortcuts are enabled and the device has a mouse.
