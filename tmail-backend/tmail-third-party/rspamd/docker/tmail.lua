@@ -380,17 +380,9 @@ local function eval_on(task, upstream, key, eval_args, callback)
     timeout = redis_params.timeout,
     cmd = 'EVAL',
     args = eval_args,
+    -- Carries the credentials, the database and the TLS settings, as lua_redis does
+    connection = redis_params,
   }
-  -- rspamd_redis takes the credentials and the database one by one, as lua_redis passes them
-  if redis_params.username then
-    options.username = redis_params.username
-  end
-  if redis_params.password then
-    options.password = redis_params.password
-  end
-  if redis_params.db then
-    options.dbname = redis_params.db
-  end
   local ret = rspamd_redis.make_request(options)
   if not ret then
     upstream:fail()
