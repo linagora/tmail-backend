@@ -319,6 +319,14 @@ public class TeamMailboxManagementRoutes implements Routes {
                         .message(e.getMessage())
                         .haltError();
                 })
+                .onErrorResume(MailboxNameException.class, e -> {
+                    throw ErrorResponder.builder()
+                        .statusCode(HttpStatus.BAD_REQUEST_400)
+                        .type(ErrorResponder.ErrorType.INVALID_ARGUMENT)
+                        .message("Attempt to create an invalid team mailbox")
+                        .cause(e)
+                        .haltError();
+                })
                 .block();
         };
     }

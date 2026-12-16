@@ -52,18 +52,25 @@ object TeamMailboxName {
 
   case class TeamMailboxNameConstraint()
 
+  // James refuses mailbox names longer than 200 characters
+  private val MAXIMUM_MAILBOX_NAME_LENGTH: Int = 200
+  private val DEFAULT_FOLDERS: Seq[String] = Seq(MailboxConstants.INBOX, "Sent", DefaultMailboxes.TRASH,
+    DefaultMailboxes.OUTBOX, DefaultMailboxes.DRAFTS, DefaultMailboxes.TEMPLATES)
+  // The default folders of the team mailbox, eg '<name>.Templates', must fit into the James mailbox name length limit
+  val MAXIMUM_LENGTH: Int = MAXIMUM_MAILBOX_NAME_LENGTH - DEFAULT_FOLDERS.map(_.length + 1).max
+
   // The owner and the administrator of every team mailbox of a domain
   def isReserved(localPart: String): Boolean =
     localPart.equalsIgnoreCase(TEAM_MAILBOX_LOCAL_PART) || localPart.equalsIgnoreCase(TEAM_MAILBOX_ADMIN_LOCAL_PART)
 
   implicit val validateTeamMailboxName: Validate.Plain[String, TeamMailboxNameConstraint] =
-    Validate.fromPredicate(s => s.nonEmpty && s.length < 256 && charMatcher.matchesAllOf(s) && !s.startsWith("#") && !isReserved(s),
+    Validate.fromPredicate(s => s.nonEmpty && s.length <= MAXIMUM_LENGTH && charMatcher.matchesAllOf(s) && !s.startsWith("#") && !isReserved(s),
       s => if (s.startsWith("#")) {
         s"'$s' should not start with '#', which is the mailbox namespace prefix"
       } else if (isReserved(s)) {
         s"'$s' is reserved for the team mailbox system accounts"
       } else {
-        s"'$s' contains some invalid characters. Should be [#a-zA-Z0-9-_] and no longer than 255 chars"
+        s"'$s' contains some invalid characters. Should be [#a-zA-Z0-9-_] and no longer than $MAXIMUM_LENGTH chars"
       },
       TeamMailboxNameConstraint())
 

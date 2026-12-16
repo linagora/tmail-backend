@@ -277,7 +277,7 @@ public class TeamMailboxManagementRoutesTest {
                 .containsEntry("statusCode", BAD_REQUEST_400)
                 .containsEntry("type", "InvalidArgument")
                 .containsEntry("message", "Invalid arguments supplied in the user request")
-                .containsEntry("details", String.format("Predicate failed: '%s' contains some invalid characters. Should be [#a-zA-Z0-9-_] and no longer than 255 chars.", teamMailboxName));
+                .containsEntry("details", String.format("Predicate failed: '%s' contains some invalid characters. Should be [#a-zA-Z0-9-_] and no longer than 190 chars.", teamMailboxName));
         }
 
         @Test
@@ -295,6 +295,39 @@ public class TeamMailboxManagementRoutesTest {
                 .containsEntry("statusCode", BAD_REQUEST_400)
                 .containsEntry("type", "InvalidArgument")
                 .containsEntry("details", "Predicate failed: '#hash' should not start with '#', which is the mailbox namespace prefix.");
+        }
+
+        @ParameterizedTest
+        @ValueSource(ints = {191, 250, 255})
+        void createTeamMailboxShouldReturnBadRequestWhenNameIsTooLong(int length) {
+            String teamMailboxName = "x".repeat(length);
+
+            Map<String, Object> errors = given()
+                .put("/" + teamMailboxName)
+            .then()
+                .statusCode(BAD_REQUEST_400)
+                .extract()
+                .body()
+                .jsonPath()
+                .getMap(".");
+
+            assertThat(errors)
+                .containsEntry("statusCode", BAD_REQUEST_400)
+                .containsEntry("type", "InvalidArgument")
+                .containsEntry("details", String.format("Predicate failed: '%s' contains some invalid characters. Should be [#a-zA-Z0-9-_] and no longer than 190 chars.", teamMailboxName));
+            assertThat(Flux.from(teamMailboxRepository.listTeamMailboxes(TEAM_MAILBOX_DOMAIN)).collectList().block())
+                .isEmpty();
+        }
+
+        @Test
+        void createTeamMailboxShouldAcceptTheLongestName() {
+            given()
+                .put("/" + "x".repeat(190))
+            .then()
+                .statusCode(NO_CONTENT_204);
+
+            assertThat(Flux.from(teamMailboxRepository.listTeamMailboxes(TEAM_MAILBOX_DOMAIN)).collectList().block())
+                .hasSize(1);
         }
 
         @Test
@@ -488,7 +521,7 @@ public class TeamMailboxManagementRoutesTest {
                 .containsEntry("statusCode", BAD_REQUEST_400)
                 .containsEntry("type", "InvalidArgument")
                 .containsEntry("message", "Invalid arguments supplied in the user request")
-                .containsEntry("details", String.format("Predicate failed: '%s' contains some invalid characters. Should be [#a-zA-Z0-9-_] and no longer than 255 chars.", teamMailboxName));
+                .containsEntry("details", String.format("Predicate failed: '%s' contains some invalid characters. Should be [#a-zA-Z0-9-_] and no longer than 190 chars.", teamMailboxName));
         }
 
         @Test
@@ -897,7 +930,7 @@ public class TeamMailboxManagementRoutesTest {
                 .containsEntry("statusCode", BAD_REQUEST_400)
                 .containsEntry("type", "InvalidArgument")
                 .containsEntry("message", "Invalid arguments supplied in the user request")
-                .containsEntry("details", String.format("Predicate failed: '%s' contains some invalid characters. Should be [#a-zA-Z0-9-_] and no longer than 255 chars.", teamMailboxName));
+                .containsEntry("details", String.format("Predicate failed: '%s' contains some invalid characters. Should be [#a-zA-Z0-9-_] and no longer than 190 chars.", teamMailboxName));
         }
 
         @Test
@@ -1003,7 +1036,7 @@ public class TeamMailboxManagementRoutesTest {
                 .containsEntry("statusCode", BAD_REQUEST_400)
                 .containsEntry("type", "InvalidArgument")
                 .containsEntry("message", "Invalid arguments supplied in the user request")
-                .containsEntry("details", String.format("Predicate failed: '%s' contains some invalid characters. Should be [#a-zA-Z0-9-_] and no longer than 255 chars.", teamMailboxName));
+                .containsEntry("details", String.format("Predicate failed: '%s' contains some invalid characters. Should be [#a-zA-Z0-9-_] and no longer than 190 chars.", teamMailboxName));
         }
 
         @Test
@@ -1153,7 +1186,7 @@ public class TeamMailboxManagementRoutesTest {
                 .containsEntry("statusCode", BAD_REQUEST_400)
                 .containsEntry("type", "InvalidArgument")
                 .containsEntry("message", "Invalid arguments supplied in the user request")
-                .containsEntry("details", String.format("Predicate failed: '%s' contains some invalid characters. Should be [#a-zA-Z0-9-_] and no longer than 255 chars.", teamMailboxName));
+                .containsEntry("details", String.format("Predicate failed: '%s' contains some invalid characters. Should be [#a-zA-Z0-9-_] and no longer than 190 chars.", teamMailboxName));
         }
 
         @Test
@@ -1281,7 +1314,7 @@ public class TeamMailboxManagementRoutesTest {
                 .containsEntry("statusCode", BAD_REQUEST_400)
                 .containsEntry("type", "InvalidArgument")
                 .containsEntry("message", "Invalid arguments supplied in the user request")
-                .containsEntry("details", String.format("Predicate failed: '%s' contains some invalid characters. Should be [#a-zA-Z0-9-_] and no longer than 255 chars.", teamMailboxName));
+                .containsEntry("details", String.format("Predicate failed: '%s' contains some invalid characters. Should be [#a-zA-Z0-9-_] and no longer than 190 chars.", teamMailboxName));
         }
 
         @Test
@@ -1407,7 +1440,7 @@ public class TeamMailboxManagementRoutesTest {
                 .containsEntry("statusCode", BAD_REQUEST_400)
                 .containsEntry("type", "InvalidArgument")
                 .containsEntry("message", "Invalid arguments supplied in the user request")
-                .containsEntry("details", String.format("Predicate failed: '%s' contains some invalid characters. Should be [#a-zA-Z0-9-_] and no longer than 255 chars.", teamMailboxName));
+                .containsEntry("details", String.format("Predicate failed: '%s' contains some invalid characters. Should be [#a-zA-Z0-9-_] and no longer than 190 chars.", teamMailboxName));
         }
 
         @Test

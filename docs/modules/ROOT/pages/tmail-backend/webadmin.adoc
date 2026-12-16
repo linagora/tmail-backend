@@ -48,6 +48,9 @@ curl -XPUT http://ip:port/domains/domain.tld/team-mailboxes/marketting
 
 Allows to create a team mailbox.
 
+A team mailbox name is made of `[#a-zA-Z0-9-_]` characters, does not start with `#`, and is at most 190 characters long: its
+default folders, eg `<name>.Templates`, must fit into the 200 characters limit of mailbox names.
+
 Return codes:
 
  - `204` the team mailbox now exists (existed before or was created)
