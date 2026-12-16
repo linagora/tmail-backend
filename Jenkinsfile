@@ -168,7 +168,7 @@ def runTestBranch(String branch, boolean integrationModules) {
 
 pipeline {
     agent {
-        label 'heavy'
+        label 'ci-debug'
     }
 
     tools {
