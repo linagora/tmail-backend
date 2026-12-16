@@ -66,13 +66,23 @@ final class Homoglyphs {
             return override;
         }
         String skeleton = SPOOF_CHECKER.getSkeleton(character);
-        if (skeleton.isEmpty() || !skeleton.chars().allMatch(c -> c < 128 && Character.isLetter(c))) {
+        if (!isAsciiLetters(skeleton)) {
             return character;
         }
-        // The skeleton of I is l: an upper case letter looking like it stays I
-        if (skeleton.equals("l") && UCharacter.isUUppercase(codePoint)) {
+        if (looksLikeCapitalI(codePoint, skeleton)) {
             return "I";
         }
         return skeleton;
+    }
+
+    private static boolean isAsciiLetters(String skeleton) {
+        boolean asciiLetters = skeleton.chars().allMatch(c -> c < 128 && Character.isLetter(c));
+        return !skeleton.isEmpty() && asciiLetters;
+    }
+
+    // The skeleton of I is l: an upper case letter looking like it stays I
+    private static boolean looksLikeCapitalI(int codePoint, String skeleton) {
+        boolean upperCase = UCharacter.isUUppercase(codePoint);
+        return skeleton.equals("l") && upperCase;
     }
 }

@@ -115,17 +115,21 @@ public class LdapDisplayNameUsurpationDetector implements DisplayNameUsurpationD
     // The entries James considers as users: of the user object class, matching the extra filter
     private final Filter userFilter;
 
+    // What the matcher condition overrides of usersrepository.xml
+    public record ConditionOverrides(Optional<String> userBase, Optional<String> mailAttribute) {
+    }
+
     public LdapDisplayNameUsurpationDetector(LDAPConnectionPool ldapConnectionPool, LdapRepositoryConfiguration configuration,
-                                             RecipientRewriteTable recipientRewriteTable,
-                                             Optional<String> userBase, Optional<String> mailAttribute, Predicate<Domain> isLocalDomain) {
+                                             RecipientRewriteTable recipientRewriteTable, ConditionOverrides overrides,
+                                             Predicate<Domain> isLocalDomain) {
         this.isLocalDomain = isLocalDomain;
         this.ldapConnectionPool = ldapConnectionPool;
         this.configuration = configuration;
         this.recipientRewriteTable = recipientRewriteTable;
         this.usernameAttribute = configuration.getUsernameAttribute()
             .orElse(configuration.getUserIdAttribute());
-        this.userBase = userBase.orElse(configuration.getUserBase());
-        this.mailAttribute = mailAttribute.orElse(usernameAttribute);
+        this.userBase = overrides.userBase().orElse(configuration.getUserBase());
+        this.mailAttribute = overrides.mailAttribute().orElse(usernameAttribute);
         Filter objectClassFilter = Filter.createEqualityFilter("objectClass", configuration.getUserObjectClass());
         this.userFilter = Optional.ofNullable(configuration.getFilter())
             .map(LdapDisplayNameUsurpationDetector::parseFilter)

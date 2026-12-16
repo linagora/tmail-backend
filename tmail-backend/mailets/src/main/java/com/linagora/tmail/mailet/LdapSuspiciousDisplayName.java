@@ -18,8 +18,6 @@
 
 package com.linagora.tmail.mailet;
 
-import java.util.Optional;
-
 import jakarta.inject.Inject;
 
 import org.apache.james.rrt.api.RecipientRewriteTable;
@@ -64,10 +62,9 @@ public class LdapSuspiciousDisplayName extends AbstractSuspiciousDisplayName {
     }
 
     @Override
-    protected DisplayNameUsurpationDetector createDetector(String base, String queryString) {
+    protected DisplayNameUsurpationDetector createDetector(MatcherCondition condition) {
         return new LdapDisplayNameUsurpationDetector(ldapConnectionPool, configuration, recipientRewriteTable,
-            Optional.of(base).filter(value -> !value.isEmpty()),
-            parseParameter(queryString, "mailAttribute"),
+            new LdapDisplayNameUsurpationDetector.ConditionOverrides(condition.base(), condition.parameter("mailAttribute")),
             getMailetContext()::isLocalServer);
     }
 }
