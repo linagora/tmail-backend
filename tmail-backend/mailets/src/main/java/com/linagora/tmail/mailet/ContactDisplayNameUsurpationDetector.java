@@ -69,25 +69,36 @@ public class ContactDisplayNameUsurpationDetector implements DisplayNameUsurpati
 
     @Override
     public Publisher<MailAddress> suspiciousRecipients(Sender sender, Collection<MailAddress> recipients) {
-        ImmutableSet<String> displayName = normalizedTokens(sender.displayNameTokens());
-        String searched = sender.displayNameTokens().stream()
+        List<String> tokens = sender.displayNameTokens();
+        List<String> lookalikes = tokens.stream()
+            .map(Homoglyphs::asciiLookalike)
+            .collect(ImmutableList.toImmutableList());
+        // "Jоhn Doe", its "о" being cyrillic, displays as "John Doe": it is looked for as it is written, and as it displays
+        ImmutableSet<ImmutableSet<String>> displayNames = ImmutableSet.of(normalizedTokens(tokens), normalizedTokens(lookalikes));
+        String searched = tokens.stream()
             .max(Comparator.comparingInt(String::length))
             .orElseThrow();
+        ImmutableSet<String> searches = ImmutableSet.of(searched, Homoglyphs.asciiLookalike(searched));
         return Flux.fromIterable(recipients)
-            .filterWhen(recipient -> isSuspiciousTo(recipient, sender, displayName, searched));
+            .filterWhen(recipient -> isSuspiciousTo(recipient, sender, displayNames, searches));
     }
 
-    private Mono<Boolean> isSuspiciousTo(MailAddress recipient, Sender sender, ImmutableSet<String> displayName, String searched) {
+    private Mono<Boolean> isSuspiciousTo(MailAddress recipient, Sender sender, ImmutableSet<ImmutableSet<String>> displayNames,
+                                         ImmutableSet<String> searches) {
         return Mono.justOrEmpty(asUsername(recipient))
-            .flatMapMany(user -> contactSearchEngine.autoComplete(AccountId.fromUsername(user), searched, MAX_CANDIDATES))
+            .flatMapMany(user -> Flux.fromIterable(searches)
+                .concatMap(searched -> Flux.from(contactSearchEngine.autoComplete(AccountId.fromUsername(user), searched, MAX_CANDIDATES))
+                    .collect(ImmutableList.toImmutableList())))
             .collect(ImmutableList.toImmutableList())
-            .flatMap(candidates -> {
-                List<EmailAddressContact> namesakes = candidates.stream()
-                    .filter(contact -> bears(contact, displayName))
+            .flatMap(searchResults -> {
+                List<EmailAddressContact> namesakes = searchResults.stream()
+                    .flatMap(List::stream)
+                    .filter(contact -> displayNames.stream().anyMatch(displayName -> bears(contact, displayName)))
+                    .distinct()
                     .collect(ImmutableList.toImmutableList());
                 if (namesakes.isEmpty()) {
                     // Candidates may have been left out: a namesake is not proven absent
-                    return Mono.just(candidates.size() >= MAX_CANDIDATES);
+                    return Mono.just(searchResults.stream().anyMatch(candidates -> candidates.size() >= MAX_CANDIDATES));
                 }
                 return Mono.just(!vouchedFor(sender, namesakes, domainContacts(recipient, namesakes)));
             })

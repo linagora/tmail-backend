@@ -276,10 +276,24 @@ public class LdapDisplayNameUsurpationDetector implements DisplayNameUsurpationD
         return Filter.createANDFilter(Stream.of(
                 Stream.of(userFilter),
                 tokens.stream()
-                    .map(token -> Filter.createSubstringFilter(DISPLAY_NAME_ATTRIBUTE, null, new String[]{token}, null)),
+                    .map(LdapDisplayNameUsurpationDetector::tokenFilter),
                 tenantFilter(tenantDomains).stream())
             .flatMap(filters -> filters)
             .collect(ImmutableList.toImmutableList()));
+    }
+
+    // "Jоhn", its "о" being cyrillic, displays as "John": it is searched as it is written, or as it displays
+    private static Filter tokenFilter(String token) {
+        Filter written = displayNameContains(token);
+        String lookalike = Homoglyphs.asciiLookalike(token);
+        if (lookalike.equals(token)) {
+            return written;
+        }
+        return Filter.createORFilter(written, displayNameContains(lookalike));
+    }
+
+    private static Filter displayNameContains(String value) {
+        return Filter.createSubstringFilter(DISPLAY_NAME_ATTRIBUTE, null, new String[]{value}, null);
     }
 
     // Users are not defined in an alias domain: a domain that is a domain alias, or a domain mapping, is replaced
