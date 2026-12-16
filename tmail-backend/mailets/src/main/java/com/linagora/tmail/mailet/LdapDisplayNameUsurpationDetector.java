@@ -1,0 +1,333 @@
+/********************************************************************
+ *  As a subpart of Twake Mail, this file is edited by Linagora.    *
+ *                                                                  *
+ *  https://twake-mail.com/                                         *
+ *  https://linagora.com                                            *
+ *                                                                  *
+ *  This file is subject to The Affero Gnu Public License           *
+ *  version 3.                                                      *
+ *                                                                  *
+ *  https://www.gnu.org/licenses/agpl-3.0.en.html                   *
+ *                                                                  *
+ *  This program is distributed in the hope that it will be         *
+ *  useful, but WITHOUT ANY WARRANTY; without even the implied      *
+ *  warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR         *
+ *  PURPOSE. See the GNU Affero General Public License for          *
+ *  more details.                                                   *
+ ********************************************************************/
+
+package com.linagora.tmail.mailet;
+
+import java.util.Collection;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
+
+import org.apache.james.core.Domain;
+import org.apache.james.core.MailAddress;
+import org.apache.james.core.Username;
+import org.apache.james.rrt.api.RecipientRewriteTable;
+import org.apache.james.rrt.api.RecipientRewriteTableException;
+import org.apache.james.rrt.lib.Mapping;
+import org.apache.james.rrt.lib.MappingSource;
+import org.apache.james.user.ldap.LdapRepositoryConfiguration;
+import org.reactivestreams.Publisher;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.google.common.annotations.VisibleForTesting;
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.Multimaps;
+import com.unboundid.ldap.sdk.Filter;
+import com.unboundid.ldap.sdk.LDAPConnectionPool;
+import com.unboundid.ldap.sdk.LDAPException;
+import com.unboundid.ldap.sdk.LDAPSearchException;
+import com.unboundid.ldap.sdk.ResultCode;
+import com.unboundid.ldap.sdk.SearchRequest;
+import com.unboundid.ldap.sdk.SearchResultEntry;
+import com.unboundid.ldap.sdk.SearchScope;
+
+import reactor.core.publisher.Flux;
+
+/**
+ * Flags the display names of local users, as LDAP tells: an AND substring search of the tokens on the
+ * {@code displayName} attribute. Because the filter applies to a single LDAP entry, partial combinations like
+ * "Alice Doe" or "John Martin" do not match a user named "John Doe".
+ *
+ * <p>With virtual hosting, homonyms are searched in the tenant of each recipient, which are flagged separately (a
+ * recipient learns nothing about the users of another tenant), and in the tenant of the authenticated user.
+ * Users are not defined in alias domains: a domain that is a domain alias or a domain mapping is replaced by the
+ * domain it maps to (a single mapping is followed).</p>
+ *
+ * <p>Users are read as {@code usersrepository.xml} defines them; the condition can override some of it:</p>
+ * <ul>
+ *   <li>{@code userBase}: the DN under which users are searched, the base of the condition when given;</li>
+ *   <li>{@code userObjectClass} and {@code filter}: the entries searched are the users James knows;</li>
+ *   <li>{@code usernameAttribute}, defaulting to {@code userIdAttribute}: the username of a user, compared with the
+ *   authenticated user and the users who can send from the sender;</li>
+ *   <li>{@code supportsVirtualHosting}: whether homonyms are searched by tenant;</li>
+ *   <li>the mail attribute, telling the tenant of a user: the {@code usernameAttribute}, unless the
+ *   {@code mailAttribute} parameter of the condition is given. It must hold the address of the user, else the user is
+ *   not protected.</li>
+ * </ul>
+ *
+ * <p>Whether a matching LDAP entry flags the email depends on where it comes from:</p>
+ * <ul>
+ *   <li>from outside (no trusted attribute): it is flagged. Its addresses prove nothing, neither are they checked.</li>
+ *   <li>from an authenticated user (SMTP AUTH, JMAP): not flagged when that user, or the user of the From address, is
+ *   one of the matching users. Users may change their display name, and send under it from any address they can send
+ *   from (an alias, a team mailbox), but not take the one of somebody else; a delegate sends under the name of the
+ *   delegator from its address. SMTP ({@code verifyIdentity}) and JMAP check the authenticated user can send from the
+ *   From address.</li>
+ *   <li>sent by a mailet, or relayed by an authorized network, without user: not flagged when the user of the From
+ *   address is one of the matching users.</li>
+ * </ul>
+ *
+ * <p>The username of a matching user is read from the {@code usernameAttribute}, defaulting to the
+ * {@code userIdAttribute}. At most {@value #MAX_HOMONYMS} matching users are listed and compared in memory; beyond,
+ * LDAP is asked whether one of the (at most two) vouching users is among them.</p>
+ */
+public class LdapDisplayNameUsurpationDetector implements DisplayNameUsurpationDetector {
+    private static final Logger LOGGER = LoggerFactory.getLogger(LdapDisplayNameUsurpationDetector.class);
+    private static final String DISPLAY_NAME_ATTRIBUTE = "displayName";
+    private static final EnumSet<Mapping.Type> DOMAIN_MAPPING_TYPES = EnumSet.of(Mapping.Type.DomainAlias, Mapping.Type.Domain);
+    // The matching users compared in memory with the users who can send from the sender
+    @VisibleForTesting
+    static final int MAX_HOMONYMS = 16;
+
+    private final LDAPConnectionPool ldapConnectionPool;
+    private final LdapRepositoryConfiguration configuration;
+    private final RecipientRewriteTable recipientRewriteTable;
+    private final String usernameAttribute;
+    private final String userBase;
+    private final String mailAttribute;
+    // The entries James considers as users: of the user object class, matching the extra filter
+    private final Filter userFilter;
+
+    public LdapDisplayNameUsurpationDetector(LDAPConnectionPool ldapConnectionPool, LdapRepositoryConfiguration configuration,
+                                             RecipientRewriteTable recipientRewriteTable,
+                                             Optional<String> userBase, Optional<String> mailAttribute) {
+        this.ldapConnectionPool = ldapConnectionPool;
+        this.configuration = configuration;
+        this.recipientRewriteTable = recipientRewriteTable;
+        this.usernameAttribute = configuration.getUsernameAttribute()
+            .orElse(configuration.getUserIdAttribute());
+        this.userBase = userBase.orElse(configuration.getUserBase());
+        this.mailAttribute = mailAttribute.orElse(usernameAttribute);
+        Filter objectClassFilter = Filter.createEqualityFilter("objectClass", configuration.getUserObjectClass());
+        this.userFilter = Optional.ofNullable(configuration.getFilter())
+            .map(LdapDisplayNameUsurpationDetector::parseFilter)
+            .map(extraFilter -> Filter.createANDFilter(objectClassFilter, extraFilter))
+            .orElse(objectClassFilter);
+    }
+
+    private static Filter parseFilter(String filter) {
+        try {
+            return Filter.create(filter);
+        } catch (LDAPException e) {
+            throw new IllegalArgumentException("Invalid LDAP filter in usersrepository.xml: " + filter, e);
+        }
+    }
+
+    @Override
+    public Publisher<MailAddress> suspiciousRecipients(Sender sender, Collection<MailAddress> recipients) {
+        return Flux.defer(() -> Flux.fromIterable(suspiciousRecipientsBlocking(sender, recipients)));
+    }
+
+    private Collection<MailAddress> suspiciousRecipientsBlocking(Sender sender, Collection<MailAddress> recipients) {
+        List<String> tokens = sender.displayNameTokens();
+        Optional<Username> fromUser = sender.fromUser();
+        Origin origin = sender.origin();
+        return switch (origin) {
+            case Origin.External external -> matchInTheTenantsOfTheRecipients(recipients, tokens);
+            case Origin.Authenticated authenticated -> matchAVouchedSender(recipients, tokens, authenticated.user().getDomainPart(),
+                vouchingUsers(origin, fromUser));
+            case Origin.Internal internal -> fromUser
+                // The From address of a mail sent by a mailet (eg: a forward) may come from outside: its tenant is not searched,
+                // else the matcher would tell a forwarding recipient whether a name exists in a tenant of its choice
+                .map(user -> matchAVouchedSender(recipients, tokens, Optional.empty(), vouchingUsers(origin, fromUser)))
+                .orElseGet(() -> matchInTheTenantsOfTheRecipients(recipients, tokens));
+        };
+    }
+
+    // No sender to vouch for: each recipient is flagged when its own tenant has a homonym. A recipient learns nothing
+    // about the users of another tenant: the matcher can not be used as an oracle telling whether a name exists there.
+    private Collection<MailAddress> matchInTheTenantsOfTheRecipients(Collection<MailAddress> recipients, List<String> tokens) {
+        if (!configuration.supportsVirtualHosting()) {
+            return hasHomonym(createLdapFilter(tokens, ImmutableSet.of())) ? recipients : ImmutableList.of();
+        }
+        return Multimaps.index(recipients, MailAddress::getDomain)
+            .asMap()
+            .entrySet()
+            .stream()
+            .filter(domainRecipients -> hasHomonym(createLdapFilter(tokens, anchorDomains(domainRecipients.getKey()))))
+            .flatMap(domainRecipients -> domainRecipients.getValue().stream())
+            .collect(ImmutableList.toImmutableList());
+    }
+
+    // The sender is vouched for: the homonyms looked for are the users of its tenant and of the tenant of each recipient,
+    // which is flagged separately.
+    private Collection<MailAddress> matchAVouchedSender(Collection<MailAddress> recipients, List<String> tokens, Optional<Domain> senderDomain,
+                                                        ImmutableSet<Username> vouchingUsers) {
+        if (!configuration.supportsVirtualHosting()) {
+            return isSuspicious(createLdapFilter(tokens, ImmutableSet.of()), vouchingUsers)
+                ? recipients : ImmutableList.of();
+        }
+        ImmutableSet<Domain> senderTenant = senderDomain.map(this::anchorDomains).orElse(ImmutableSet.of());
+        return Multimaps.index(recipients, MailAddress::getDomain)
+            .asMap()
+            .entrySet()
+            .stream()
+            .filter(domainRecipients -> {
+                ImmutableSet<Domain> tenants = ImmutableSet.<Domain>builder()
+                    .addAll(senderTenant)
+                    .addAll(anchorDomains(domainRecipients.getKey()))
+                    .build();
+                return isSuspicious(createLdapFilter(tokens, tenants), vouchingUsers);
+            })
+            .flatMap(domainRecipients -> domainRecipients.getValue().stream())
+            .collect(ImmutableList.toImmutableList());
+    }
+
+    private boolean hasHomonym(Filter displayNameFilter) {
+        return !(searchHomonyms(displayNameFilter, 1) instanceof Homonyms.None);
+    }
+
+    // The users whose displayName matches: none, a few (listed), or too many to be listed
+    private sealed interface Homonyms {
+        record None() implements Homonyms {
+        }
+
+        record Few(ImmutableSet<String> usernames) implements Homonyms {
+            boolean contains(Username user) {
+                return usernames.contains(normalize(user.asString()));
+            }
+        }
+
+        record Many() implements Homonyms {
+        }
+    }
+
+    // The users whose matching display name does not flag the mail. None for a mail from outside. For an authenticated
+    // user: that user, sending under its own name from any address (an alias, a team mailbox), and the user of the From
+    // address, as SMTP and JMAP check the authenticated user can send from it (a delegation). For a mail relayed by an
+    // authorized network or sent by a mailet: the user of the From address.
+    // A From address that is not a valid username (eg: -alice@domain.tld) cannot be vouched for.
+    private static ImmutableSet<Username> vouchingUsers(Origin origin, Optional<Username> fromUser) {
+        return switch (origin) {
+            case Origin.External external -> ImmutableSet.of();
+            case Origin.Authenticated authenticated -> ImmutableSet.<Username>builder()
+                .add(authenticated.user())
+                .addAll(fromUser.stream().iterator())
+                .build();
+            case Origin.Internal internal -> fromUser.stream().collect(ImmutableSet.toImmutableSet());
+        };
+    }
+
+    private boolean isSuspicious(Filter search, ImmutableSet<Username> vouchingUsers) {
+        return switch (searchHomonyms(search, MAX_HOMONYMS)) {
+            case Homonyms.None none -> false;
+            case Homonyms.Few few -> vouchingUsers.stream().noneMatch(few::contains);
+            // Too many to be listed: LDAP is asked whether one of the vouching users is among them
+            case Homonyms.Many many -> vouchingUsers.isEmpty()
+                || !(searchHomonyms(Filter.createANDFilter(search, usernameFilter(vouchingUsers.asList())), MAX_HOMONYMS) instanceof Homonyms.Few vouching
+                    && vouchingUsers.stream().anyMatch(vouching::contains));
+        };
+    }
+
+    private Filter usernameFilter(List<Username> users) {
+        return Filter.createORFilter(users.stream()
+            .map(user -> Filter.createEqualityFilter(usernameAttribute, user.asString()))
+            .collect(ImmutableList.toImmutableList()));
+    }
+
+    private Homonyms searchHomonyms(Filter filter, int sizeLimit) {
+        SearchRequest request = new SearchRequest(userBase, SearchScope.SUB, filter, usernameAttribute);
+        request.setSizeLimit(sizeLimit);
+        try {
+            List<SearchResultEntry> entries = ldapConnectionPool.search(request).getSearchEntries();
+            if (entries.isEmpty()) {
+                return new Homonyms.None();
+            }
+            // A malformed username in the LDAP entry cannot vouch for the sender
+            return new Homonyms.Few(entries.stream()
+                .map(entry -> Optional.ofNullable(entry.getAttributeValue(usernameAttribute)))
+                .flatMap(Optional::stream)
+                .flatMap(value -> parseUsername(() -> Username.of(value)).stream())
+                .map(username -> normalize(username.asString()))
+                .collect(ImmutableSet.toImmutableSet()));
+        } catch (LDAPSearchException e) {
+            if (e.getResultCode() == ResultCode.SIZE_LIMIT_EXCEEDED) {
+                return new Homonyms.Many();
+            }
+            throw new RuntimeException("Failed searching LDAP for suspicious display name", e);
+        }
+    }
+
+    private static String normalize(String username) {
+        return username.toLowerCase(Locale.ROOT);
+    }
+
+    private Filter createLdapFilter(List<String> tokens, ImmutableSet<Domain> tenantDomains) {
+        return Filter.createANDFilter(Stream.of(
+                Stream.of(userFilter),
+                tokens.stream()
+                    .map(token -> Filter.createSubstringFilter(DISPLAY_NAME_ATTRIBUTE, null, new String[]{token}, null)),
+                tenantFilter(tenantDomains).stream())
+            .flatMap(filters -> filters)
+            .collect(ImmutableList.toImmutableList()));
+    }
+
+    // Users are not defined in an alias domain: a domain that is a domain alias, or a domain mapping, is replaced
+    // by the domain it maps to (a single mapping is followed), where its users are defined
+    private ImmutableSet<Domain> anchorDomains(Domain domain) {
+        ImmutableSet<Domain> targets = domainMappingTargets(domain);
+        if (targets.isEmpty()) {
+            return ImmutableSet.of(domain);
+        }
+        return targets;
+    }
+
+    private ImmutableSet<Domain> domainMappingTargets(Domain domain) {
+        try {
+            return recipientRewriteTable.getStoredMappings(MappingSource.fromDomain(domain)).asStream()
+                .filter(mapping -> DOMAIN_MAPPING_TYPES.contains(mapping.getType()))
+                .flatMap(mapping -> parseDomain(mapping.getMappingValue()).stream())
+                .collect(ImmutableSet.toImmutableSet());
+        } catch (RecipientRewriteTableException e) {
+            LOGGER.warn("Failed resolving the domain mappings of {}", domain.asString(), e);
+            return ImmutableSet.of();
+        }
+    }
+
+    private static Optional<Domain> parseDomain(String value) {
+        try {
+            return Optional.of(Domain.of(value));
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
+    }
+
+    // Without virtual hosting, there is a single tenant
+    private Optional<Filter> tenantFilter(ImmutableSet<Domain> tenantDomains) {
+        if (!configuration.supportsVirtualHosting() || tenantDomains.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(Filter.createORFilter(tenantDomains.stream()
+            .map(domain -> Filter.createSubstringFilter(mailAttribute, null, null, "@" + domain.asString()))
+            .collect(ImmutableList.toImmutableList())));
+    }
+
+    private static Optional<Username> parseUsername(Supplier<Username> parser) {
+        try {
+            return Optional.of(parser.get());
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
+    }
+
+}

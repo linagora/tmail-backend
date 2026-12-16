@@ -1,0 +1,283 @@
+/********************************************************************
+ *  As a subpart of Twake Mail, this file is edited by Linagora.    *
+ *                                                                  *
+ *  https://twake-mail.com/                                         *
+ *  https://linagora.com                                            *
+ *                                                                  *
+ *  This file is subject to The Affero Gnu Public License           *
+ *  version 3.                                                      *
+ *                                                                  *
+ *  https://www.gnu.org/licenses/agpl-3.0.en.html                   *
+ *                                                                  *
+ *  This program is distributed in the hope that it will be         *
+ *  useful, but WITHOUT ANY WARRANTY; without even the implied      *
+ *  warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR         *
+ *  PURPOSE. See the GNU Affero General Public License for          *
+ *  more details.                                                   *
+ ********************************************************************/
+
+package com.linagora.tmail.mailet;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.Collection;
+
+import jakarta.mail.internet.InternetAddress;
+import jakarta.mail.internet.MimeMessage;
+
+import org.apache.james.core.Domain;
+import org.apache.james.core.MailAddress;
+import org.apache.james.core.Username;
+import org.apache.james.core.builder.MimeMessageBuilder;
+import org.apache.james.jmap.api.model.AccountId;
+import org.apache.mailet.Attribute;
+import org.apache.mailet.AttributeValue;
+import org.apache.mailet.Mail;
+import org.apache.mailet.base.test.FakeMail;
+import org.apache.mailet.base.test.FakeMatcherConfig;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import com.linagora.tmail.james.jmap.contact.ContactFields;
+import com.linagora.tmail.james.jmap.contact.InMemoryEmailAddressContactSearchEngine;
+
+import reactor.core.publisher.Mono;
+
+class ContactSuspiciousDisplayNameTest {
+    private static final Domain DOMAIN = Domain.of("james.org");
+    private static final MailAddress BOB = address("bob@james.org");
+    private static final MailAddress ALICE = address("alice@james.org");
+    private static final MailAddress JOHN_DOE = address("john-doe@james.org");
+    private static final MailAddress EXTERNAL_JOHN = address("john@partner.org");
+    private static final MailAddress ATTACKER = address("attacker@evil.org");
+
+    private InMemoryEmailAddressContactSearchEngine contacts;
+    private ContactSuspiciousDisplayName testee;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        contacts = new InMemoryEmailAddressContactSearchEngine();
+        testee = new ContactSuspiciousDisplayName(contacts);
+        testee.init(FakeMatcherConfig.builder()
+            .matcherName("ContactSuspiciousDisplayName")
+            .build());
+    }
+
+    @Test
+    void shouldNotMatchANameUnknownToTheRecipient() throws Exception {
+        Collection<MailAddress> matched = testee.match(mail("John Doe", ATTACKER, BOB));
+
+        assertThat(matched).isEmpty();
+    }
+
+    @Test
+    void shouldNotMatchAPersonalContactSendingFromItsAddress() throws Exception {
+        personalContact(BOB, EXTERNAL_JOHN, "John", "Doe");
+
+        Collection<MailAddress> matched = testee.match(mail("John Doe", EXTERNAL_JOHN, BOB));
+
+        assertThat(matched).isEmpty();
+    }
+
+    @Test
+    void shouldMatchTheNameOfAPersonalContactFromAnotherAddress() throws Exception {
+        personalContact(BOB, EXTERNAL_JOHN, "John", "Doe");
+
+        Collection<MailAddress> matched = testee.match(mail("John Doe", ATTACKER, BOB));
+
+        assertThat(matched).containsOnly(BOB);
+    }
+
+    @Test
+    void shouldMatchOnlyTheRecipientsKnowingTheName() throws Exception {
+        personalContact(BOB, EXTERNAL_JOHN, "John", "Doe");
+
+        Collection<MailAddress> matched = testee.match(mail("John Doe", ATTACKER, BOB, ALICE));
+
+        assertThat(matched).containsOnly(BOB);
+    }
+
+    @Test
+    void shouldIgnoreAccentsCaseAndOrder() throws Exception {
+        personalContact(BOB, EXTERNAL_JOHN, "Hélène", "Durand");
+
+        Collection<MailAddress> matched = testee.match(mail("DURAND, helene", ATTACKER, BOB));
+
+        assertThat(matched).containsOnly(BOB);
+    }
+
+    @Test
+    void shouldNotMatchAContactBearingOnlyALongerToken() throws Exception {
+        personalContact(BOB, EXTERNAL_JOHN, "Jeanne", "Doe");
+
+        Collection<MailAddress> matched = testee.match(mail("Jean Doe", ATTACKER, BOB));
+
+        assertThat(matched).isEmpty();
+    }
+
+    @Test
+    void shouldMatchAnExternalMailTakingTheNameOfAUserOfTheDomainEvenFromItsAddress() throws Exception {
+        domainContact(JOHN_DOE, "John", "Doe");
+
+        Collection<MailAddress> matched = testee.match(mail("John Doe", JOHN_DOE, BOB));
+
+        assertThat(matched).containsOnly(BOB);
+    }
+
+    @Test
+    void shouldNotMatchTheAuthenticatedUserOfTheDomain() throws Exception {
+        domainContact(JOHN_DOE, "John", "Doe");
+
+        Collection<MailAddress> matched = testee.match(authenticated(mail("John Doe", JOHN_DOE, BOB), JOHN_DOE));
+
+        assertThat(matched).isEmpty();
+    }
+
+    @Test
+    void shouldNotMatchTheAuthenticatedUserSendingFromAnotherAddress() throws Exception {
+        // An alias, a team mailbox: the authenticated user vouches for its own name
+        domainContact(JOHN_DOE, "John", "Doe");
+
+        Collection<MailAddress> matched = testee.match(authenticated(mail("John Doe", address("marketing@james.org"), BOB), JOHN_DOE));
+
+        assertThat(matched).isEmpty();
+    }
+
+    @Test
+    void shouldMatchAnAuthenticatedUserTakingTheNameOfAnotherUser() throws Exception {
+        domainContact(JOHN_DOE, "John", "Doe");
+
+        Collection<MailAddress> matched = testee.match(authenticated(mail("John Doe", ALICE, BOB), ALICE));
+
+        assertThat(matched).containsOnly(BOB);
+    }
+
+    @Test
+    void shouldNotMatchAnInternalMailFromTheAddressOfTheUser() throws Exception {
+        domainContact(JOHN_DOE, "John", "Doe");
+
+        Collection<MailAddress> matched = testee.match(internal(mail("John Doe", JOHN_DOE, BOB)));
+
+        assertThat(matched).isEmpty();
+    }
+
+    @Test
+    void shouldNotLetACollectedContactVouchForTheNameOfAUserOfTheDomain() throws Exception {
+        // Bob once replied to the attacker, collecting "John Doe <attacker@evil.org>"
+        domainContact(JOHN_DOE, "John", "Doe");
+        personalContact(BOB, ATTACKER, "John", "Doe");
+
+        Collection<MailAddress> matched = testee.match(mail("John Doe", ATTACKER, BOB));
+
+        assertThat(matched).containsOnly(BOB);
+    }
+
+    @Test
+    void shouldNotLetACollectedContactVouchForTheNameOfAUserOfTheDomainInAForwardedMail() throws Exception {
+        // A forward is sent by a mailet: its From address vouches, but not through a collected contact
+        domainContact(JOHN_DOE, "John", "Doe");
+        personalContact(BOB, ATTACKER, "John", "Doe");
+
+        Collection<MailAddress> matched = testee.match(internal(mail("John Doe", ATTACKER, BOB)));
+
+        assertThat(matched).containsOnly(BOB);
+    }
+
+    @Test
+    void shouldMatchADisplayNameWithinQuotes() throws Exception {
+        personalContact(BOB, EXTERNAL_JOHN, "John", "Doe");
+
+        Collection<MailAddress> matched = testee.match(mail("'John Doe'", ATTACKER, BOB));
+
+        assertThat(matched).containsOnly(BOB);
+    }
+
+    @Test
+    void shouldMatchADisplayNameSeparatedByUnusualSpaces() throws Exception {
+        personalContact(BOB, EXTERNAL_JOHN, "John", "Doe");
+
+        Collection<MailAddress> matched = testee.match(mail("John\u00A0Do\u200Be", ATTACKER, BOB));
+
+        assertThat(matched).containsOnly(BOB);
+    }
+
+    @Test
+    void shouldMatchWhenTheCandidatesAreTruncated() throws Exception {
+        // The namesake may be among the contacts left out
+        for (int i = 0; i < ContactDisplayNameUsurpationDetector.MAX_CANDIDATES; i++) {
+            personalContact(BOB, address("john" + i + "@partner.org"), "John", "Smith" + i);
+        }
+
+        Collection<MailAddress> matched = testee.match(mail("John Doe", ATTACKER, BOB));
+
+        assertThat(matched).containsOnly(BOB);
+    }
+
+    @Test
+    void shouldMatchAnOversizedDisplayName() throws Exception {
+        Collection<MailAddress> matched = testee.match(mail("x".repeat(AbstractSuspiciousDisplayName.MAX_DISPLAY_NAME_LENGTH + 1), ATTACKER, BOB, ALICE));
+
+        assertThat(matched).containsOnly(BOB, ALICE);
+    }
+
+    @Test
+    void shouldMatchADisplayNameOfTooManyWords() throws Exception {
+        Collection<MailAddress> matched = testee.match(mail("a ".repeat(AbstractSuspiciousDisplayName.MAX_DISPLAY_NAME_WORDS + 1), ATTACKER, BOB));
+
+        assertThat(matched).containsOnly(BOB);
+    }
+
+    @Test
+    void shouldNotMatchADisplayNameAtTheLimits() throws Exception {
+        Collection<MailAddress> matched = testee.match(mail("a ".repeat(AbstractSuspiciousDisplayName.MAX_DISPLAY_NAME_WORDS).trim(), ATTACKER, BOB));
+
+        assertThat(matched).isEmpty();
+    }
+
+    @Test
+    void shouldNotMatchWithoutDisplayName() throws Exception {
+        personalContact(BOB, EXTERNAL_JOHN, "John", "Doe");
+
+        Collection<MailAddress> matched = testee.match(mail("", ATTACKER, BOB));
+
+        assertThat(matched).isEmpty();
+    }
+
+    private void personalContact(MailAddress owner, MailAddress address, String firstname, String surname) {
+        Mono.from(contacts.index(AccountId.fromUsername(Username.fromMailAddress(owner)), new ContactFields(address, firstname, surname))).block();
+    }
+
+    private void domainContact(MailAddress address, String firstname, String surname) {
+        Mono.from(contacts.index(DOMAIN, new ContactFields(address, firstname, surname))).block();
+    }
+
+    private static FakeMail authenticated(FakeMail mail, MailAddress user) {
+        mail.setAttribute(new Attribute(Mail.SMTP_AUTH_USER, AttributeValue.of(user.asString())));
+        return mail;
+    }
+
+    private static FakeMail internal(FakeMail mail) {
+        mail.setAttribute(Mail.SENT_BY_MAILET_ATTRIBUTE);
+        return mail;
+    }
+
+    private static FakeMail mail(String displayName, MailAddress from, MailAddress... recipients) throws Exception {
+        MimeMessage message = MimeMessageBuilder.mimeMessageBuilder()
+            .addFrom(new InternetAddress(from.asString(), displayName))
+            .build();
+        return FakeMail.builder()
+            .name("test")
+            .sender(from)
+            .recipients(recipients)
+            .mimeMessage(message)
+            .build();
+    }
+
+    private static MailAddress address(String value) {
+        try {
+            return new MailAddress(value);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+}
