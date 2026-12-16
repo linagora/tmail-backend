@@ -30,8 +30,9 @@ import reactor.core.publisher.Mono;
 
 /**
  * Merges the per user Bayes Rspamd holds for the old name of a user into the one of its new name, so that the user
- * keeps what Rspamd learnt. Skipped, with a warning, when the setup of Rspamd does not allow it (no tmail plugin,
- * no per user Bayes, no enable password, users on different Redis shards...): the rename carries on.
+ * keeps what Rspamd learnt. Skipped, with a warning, only when Rspamd has no tmail plugin or no per user Bayes: the
+ * rename carries on. Fails otherwise, for instance without the enable password or with the users on different Redis
+ * shards.
  */
 public class RspamdBayesUsernameChangeTaskStep implements UsernameChangeTaskStep {
     private static final Logger LOGGER = LoggerFactory.getLogger(RspamdBayesUsernameChangeTaskStep.class);

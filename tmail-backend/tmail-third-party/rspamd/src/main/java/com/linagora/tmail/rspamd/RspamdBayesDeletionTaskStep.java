@@ -29,8 +29,9 @@ import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Mono;
 
 /**
- * Deletes the per user Bayes Rspamd holds for a deleted user. Skipped, with a warning, when the setup of Rspamd does
- * not allow it (no tmail plugin, no per user Bayes, no enable password...): the deletion of the user carries on.
+ * Deletes the per user Bayes Rspamd holds for a deleted user. Skipped, with a warning, only when Rspamd has no
+ * tmail plugin or no per user Bayes: the deletion of the user carries on. Fails otherwise, for instance without the
+ * enable password.
  */
 public class RspamdBayesDeletionTaskStep implements DeleteUserDataTaskStep {
     private static final Logger LOGGER = LoggerFactory.getLogger(RspamdBayesDeletionTaskStep.class);
