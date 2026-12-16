@@ -52,6 +52,7 @@ object CapabilityIdentifier {
   val LINAGORA_UPLOAD_FROM_URL: CapabilityIdentifier = "com:linagora:params:jmap:upload:from-url"
   val LINAGORA_MAILBOX_CLEAR: CapabilityIdentifier = "com:linagora:params:jmap:mailbox:clear"
   val LINAGORA_SAAS: CapabilityIdentifier = "com:linagora:params:saas"
+  val LINAGORA_APPLICATIVE_ACCOUNTS: CapabilityIdentifier = "com:linagora:params:applicative:accounts"
 }
 
 case object CustomCapabilityProperties extends CapabilityProperties {

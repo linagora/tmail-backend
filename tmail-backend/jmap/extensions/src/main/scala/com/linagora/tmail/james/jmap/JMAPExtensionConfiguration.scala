@@ -89,6 +89,8 @@ object JMAPExtensionConfiguration {
 
     val viewKeywordQueryEnabled: Boolean = configuration.getBoolean(VIEW_KEYWORD_QUERY_ENABLED, VIEW_KEYWORD_QUERY_ENABLED_DEFAULT)
 
+    val applicativeAccountsConfiguration: ApplicativeAccountsConfiguration = ApplicativeAccountsConfiguration.from(configuration)
+
     JMAPExtensionConfiguration(publicAssetTotalSizeLimit = publicAssetTotalSizeLimit,
       supportMailAddress = supportMailAddressOpt,
       supportHttpLink = supportHttpLinkOpt,
@@ -98,7 +100,8 @@ object JMAPExtensionConfiguration {
       unauthenticatedBlobAccessConfiguration = unauthenticatedBlobAccessConfiguration,
       webFingerConfiguration = webFingerConfiguration,
       readOnlySettingsProviders = readOnlySettingsProviders,
-      viewKeywordQueryEnabled = viewKeywordQueryEnabled)
+      viewKeywordQueryEnabled = viewKeywordQueryEnabled,
+      applicativeAccountsConfiguration = applicativeAccountsConfiguration)
   }
 }
 
@@ -111,7 +114,8 @@ case class JMAPExtensionConfiguration(publicAssetTotalSizeLimit: PublicAssetTota
                                       unauthenticatedBlobAccessConfiguration: UnauthenticatedBlobAccessConfiguration = UnauthenticatedBlobAccessConfiguration.DEFAULT,
                                       webFingerConfiguration: WebFingerConfiguration = WebFingerConfiguration.DEFAULT,
                                       readOnlySettingsProviders: Option[java.util.List[String]] = None,
-                                      viewKeywordQueryEnabled: Boolean = false) {
+                                      viewKeywordQueryEnabled: Boolean = false,
+                                      applicativeAccountsConfiguration: ApplicativeAccountsConfiguration = ApplicativeAccountsConfiguration.DEFAULT) {
   def this(publicAssetTotalSizeLimit: PublicAssetTotalSizeLimit) = {
     this(publicAssetTotalSizeLimit, Option.empty)
   }
@@ -120,6 +124,29 @@ case class JMAPExtensionConfiguration(publicAssetTotalSizeLimit: PublicAssetTota
 }
 
 case class TicketIpValidationEnable(value: Boolean)
+
+object ApplicativeAccountsConfiguration {
+  val ENABLED_PROPERTY: String = "applicative.accounts.enabled"
+  val APPLY_WHEN_PROPERTY: String = "applicative.accounts.applyWhen"
+  val URL_PROPERTY: String = "applicative.accounts.url"
+  val USE_INTENT_PROPERTY: String = "applicative.accounts.use.intent"
+  val DEFAULT: ApplicativeAccountsConfiguration = ApplicativeAccountsConfiguration(enabled = false, applyWhen = None, url = None, useIntent = false)
+
+  def from(configuration: Configuration): ApplicativeAccountsConfiguration = {
+    val url: Option[URL] = Option(configuration.getString(URL_PROPERTY, null))
+      .filter(_.nonEmpty)
+      .map(url => Try(new URI(url).toURL)
+        .getOrElse(throw new MissingArgumentException(s"Invalid `$URL_PROPERTY` in the jmap configuration file: " + url)))
+
+    ApplicativeAccountsConfiguration(
+      enabled = configuration.getBoolean(ENABLED_PROPERTY, false),
+      applyWhen = Option(configuration.getString(APPLY_WHEN_PROPERTY, null)).map(_.trim).filter(_.nonEmpty),
+      url = url,
+      useIntent = configuration.getBoolean(USE_INTENT_PROPERTY, false))
+  }
+}
+
+case class ApplicativeAccountsConfiguration(enabled: Boolean, applyWhen: Option[String], url: Option[URL], useIntent: Boolean)
 
 case class CalendarEventReplySupportedLanguagesConfig(supportedLanguages: Set[Locale])
 
