@@ -68,9 +68,15 @@ public abstract class AbstractSuspiciousDisplayName extends GenericMatcher {
     private static final ImmutableSet<String> DEFAULT_STOP_WORDS =
         ImmutableSet.of("mr", "mme", "mrs", "ms", "dr", "m", "me", "prof");
     private static final Pattern PUNCTUATION = Pattern.compile("[()\\[\\]{}.,<>:;\"']");
-    // Invisible characters (eg: zero width space) are dropped, any space (eg: non breaking) separates words
-    private static final Pattern INVISIBLE = Pattern.compile("\\p{Cf}");
-    private static final Pattern SPACES = Pattern.compile("[\\s\\p{Z}]+");
+    // Invisible characters are dropped: format characters (eg: zero width space, bidirectional embeddings and
+    // isolates), variation selectors, the combining grapheme joiner
+    private static final Pattern INVISIBLE = Pattern.compile("[\\p{Cf}\\x{FE00}-\\x{FE0F}\\x{E0100}-\\x{E01EF}\\x{180B}-\\x{180D}\\x{180F}\\x{034F}]");
+    // The bidirectional overrides display the letters in another order than written. Embeddings and isolates (eg:
+    // around an arabic or hebrew name) do not reverse the letters: they are dropped as format characters
+    private static final Pattern BIDI_OVERRIDES = Pattern.compile("[\\x{202D}\\x{202E}]");
+    // Any space separates words: the white spaces (eg: non breaking) and the characters displaying as one (the hangul
+    // fillers, the braille blank)
+    private static final Pattern SPACES = Pattern.compile("[\\s\\p{Z}\\x{115F}\\x{1160}\\x{3164}\\x{FFA0}\\x{2800}]+");
 
     // A display name beyond either is suspicious: it is no one's name, and searching it would be costly
     @VisibleForTesting
@@ -105,11 +111,20 @@ public abstract class AbstractSuspiciousDisplayName extends GenericMatcher {
 
     @Override
     public Collection<MailAddress> match(Mail mail) throws MessagingException {
-        Optional<Mailbox> from = extractFrom(mail);
+        return switch (extractFrom(mail)) {
+            case From.None none -> ImmutableList.of();
+            // Several From headers, or several addresses: which one a client displays is unknown
+            case From.Ambiguous ambiguous -> mail.getRecipients();
+            case From.One one -> match(mail, one.mailbox());
+        };
+    }
+
+    private Collection<MailAddress> match(Mail mail, Mailbox mailbox) {
+        Optional<Mailbox> from = Optional.of(mailbox);
         Optional<String> displayName = from
             .map(Mailbox::getName)
             .filter(name -> name != null && !name.isBlank());
-        if (displayName.filter(AbstractSuspiciousDisplayName::isOversized).isPresent()) {
+        if (displayName.filter(name -> isOversized(name) || reordersItsText(name)).isPresent()) {
             return mail.getRecipients();
         }
         List<String> significantWords = displayName
@@ -127,16 +142,33 @@ public abstract class AbstractSuspiciousDisplayName extends GenericMatcher {
             .block();
     }
 
-    private Optional<Mailbox> extractFrom(Mail mail) throws MessagingException {
+    private sealed interface From {
+        record None() implements From {
+        }
+
+        record One(Mailbox mailbox) implements From {
+        }
+
+        record Ambiguous() implements From {
+        }
+    }
+
+    private From extractFrom(Mail mail) throws MessagingException {
         String[] fromHeaders = mail.getMessage().getHeader("From");
         if (fromHeaders == null || fromHeaders.length == 0) {
-            return Optional.empty();
+            return new From.None();
         }
-        return LenientAddressParser.DEFAULT
+        if (fromHeaders.length > 1) {
+            return new From.Ambiguous();
+        }
+        List<Mailbox> mailboxes = LenientAddressParser.DEFAULT
             .parseAddressList(fromHeaders[0])
-            .flatten()
-            .stream()
-            .findFirst();
+            .flatten();
+        return switch (mailboxes.size()) {
+            case 0 -> new From.None();
+            case 1 -> new From.One(mailboxes.getFirst());
+            default -> new From.Ambiguous();
+        };
     }
 
     private static Optional<MailAddress> asMailAddress(Mailbox mailbox) {
@@ -145,6 +177,11 @@ public abstract class AbstractSuspiciousDisplayName extends GenericMatcher {
         } catch (AddressException e) {
             return Optional.empty();
         }
+    }
+
+    // Displayed in another order than written: "\u202EeoD nhoJ" displays as "John Doe"
+    private static boolean reordersItsText(String displayName) {
+        return BIDI_OVERRIDES.matcher(displayName).find();
     }
 
     private static boolean isOversized(String displayName) {
