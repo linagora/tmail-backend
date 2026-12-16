@@ -111,6 +111,22 @@ class TeamMailboxTest {
   }
 
   @Test
+  def teamMailboxNameShouldAccept190Characters(): Unit = {
+    assertThat(TeamMailboxName.fromString("x" * 190).isRight).isTrue
+  }
+
+  @Test
+  def teamMailboxNameShouldRejectMoreThan190Characters(): Unit = {
+    assertThat(TeamMailboxName.fromString("x" * 191).isLeft).isTrue
+  }
+
+  @Test
+  def defaultMailboxPathsOfTheLongestTeamMailboxNameShouldFitIntoTheMailboxNameLimit(): Unit = {
+    val teamMailbox: TeamMailbox = TeamMailbox(DOMAIN_1, TeamMailboxName.fromString("x" * 190).toOption.get)
+    assertThat(teamMailbox.defaultMailboxPaths.map(_.getName.length).max).isEqualTo(200)
+  }
+
+  @Test
   def mailboxPathTeamMailboxShouldRespectAsStringMethod(): Unit = {
     val teamMailbox: TeamMailbox = TeamMailbox.from(new MailboxPath("#TeamMailbox", TEAM_MAILBOX_DOMAIN_1, "sales")).get
     assertThat(teamMailbox.mailboxPath.asString())
