@@ -23,6 +23,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -139,42 +140,42 @@ public class LdapDisplayNameUsurpationDetector implements DisplayNameUsurpationD
     }
 
     private Collection<MailAddress> suspiciousRecipientsBlocking(Sender sender, Collection<MailAddress> recipients) {
-        List<String> tokens = sender.displayNameTokens();
+        Filter nameFilter = nameFilter(sender);
         Optional<Username> fromUser = sender.fromUser();
         Origin origin = sender.origin();
         return switch (origin) {
-            case Origin.External external -> matchInTheTenantsOfTheRecipients(recipients, tokens);
-            case Origin.Authenticated authenticated -> matchAVouchedSender(recipients, tokens, authenticated.user().getDomainPart(),
+            case Origin.External external -> matchInTheTenantsOfTheRecipients(recipients, nameFilter);
+            case Origin.Authenticated authenticated -> matchAVouchedSender(recipients, nameFilter, authenticated.user().getDomainPart(),
                 vouchingUsers(origin, fromUser));
             case Origin.Internal internal -> fromUser
                 // The From address of a mail sent by a mailet (eg: a forward) may come from outside: its tenant is not searched,
                 // else the matcher would tell a forwarding recipient whether a name exists in a tenant of its choice
-                .map(user -> matchAVouchedSender(recipients, tokens, Optional.empty(), vouchingUsers(origin, fromUser)))
-                .orElseGet(() -> matchInTheTenantsOfTheRecipients(recipients, tokens));
+                .map(user -> matchAVouchedSender(recipients, nameFilter, Optional.empty(), vouchingUsers(origin, fromUser)))
+                .orElseGet(() -> matchInTheTenantsOfTheRecipients(recipients, nameFilter));
         };
     }
 
     // No sender to vouch for: each recipient is flagged when its own tenant has a homonym. A recipient learns nothing
     // about the users of another tenant: the matcher can not be used as an oracle telling whether a name exists there.
-    private Collection<MailAddress> matchInTheTenantsOfTheRecipients(Collection<MailAddress> recipients, List<String> tokens) {
+    private Collection<MailAddress> matchInTheTenantsOfTheRecipients(Collection<MailAddress> recipients, Filter nameFilter) {
         if (!configuration.supportsVirtualHosting()) {
-            return hasHomonym(createLdapFilter(tokens, ImmutableSet.of())) ? recipients : ImmutableList.of();
+            return hasHomonym(createLdapFilter(nameFilter, ImmutableSet.of())) ? recipients : ImmutableList.of();
         }
         return Multimaps.index(recipients, MailAddress::getDomain)
             .asMap()
             .entrySet()
             .stream()
-            .filter(domainRecipients -> hasHomonym(createLdapFilter(tokens, anchorDomains(domainRecipients.getKey()))))
+            .filter(domainRecipients -> hasHomonym(createLdapFilter(nameFilter, anchorDomains(domainRecipients.getKey()))))
             .flatMap(domainRecipients -> domainRecipients.getValue().stream())
             .collect(ImmutableList.toImmutableList());
     }
 
     // The sender is vouched for: the homonyms looked for are the users of its tenant and of the tenant of each recipient,
     // which is flagged separately.
-    private Collection<MailAddress> matchAVouchedSender(Collection<MailAddress> recipients, List<String> tokens, Optional<Domain> senderDomain,
+    private Collection<MailAddress> matchAVouchedSender(Collection<MailAddress> recipients, Filter nameFilter, Optional<Domain> senderDomain,
                                                         ImmutableSet<Username> vouchingUsers) {
         if (!configuration.supportsVirtualHosting()) {
-            return isSuspicious(createLdapFilter(tokens, ImmutableSet.of()), vouchingUsers)
+            return isSuspicious(createLdapFilter(nameFilter, ImmutableSet.of()), vouchingUsers)
                 ? recipients : ImmutableList.of();
         }
         ImmutableSet<Domain> senderTenant = senderDomain.map(this::anchorDomains).orElse(ImmutableSet.of());
@@ -187,7 +188,7 @@ public class LdapDisplayNameUsurpationDetector implements DisplayNameUsurpationD
                     .addAll(senderTenant)
                     .addAll(anchorDomains(domainRecipients.getKey()))
                     .build();
-                return isSuspicious(createLdapFilter(tokens, tenants), vouchingUsers);
+                return isSuspicious(createLdapFilter(nameFilter, tenants), vouchingUsers);
             })
             .flatMap(domainRecipients -> domainRecipients.getValue().stream())
             .collect(ImmutableList.toImmutableList());
@@ -272,24 +273,44 @@ public class LdapDisplayNameUsurpationDetector implements DisplayNameUsurpationD
         return username.toLowerCase(Locale.ROOT);
     }
 
-    private Filter createLdapFilter(List<String> tokens, ImmutableSet<Domain> tenantDomains) {
+    // Each token is a substring of the display name. A name of short words only (eg: "Li Wu") has no token: each of its
+    // words is a whole word of the display name ("Eli Wuster" does not match), in any order
+    private static Filter nameFilter(Sender sender) {
+        if (sender.displayNameTokens().isEmpty()) {
+            return Filter.createANDFilter(sender.displayNameWords().stream()
+                .map(word -> lookalikeAware(word, LdapDisplayNameUsurpationDetector::displayNameHasWord))
+                .collect(ImmutableList.toImmutableList()));
+        }
+        return Filter.createANDFilter(sender.displayNameTokens().stream()
+            .map(token -> lookalikeAware(token, LdapDisplayNameUsurpationDetector::displayNameContains))
+            .collect(ImmutableList.toImmutableList()));
+    }
+
+    private Filter createLdapFilter(Filter nameFilter, ImmutableSet<Domain> tenantDomains) {
         return Filter.createANDFilter(Stream.of(
-                Stream.of(userFilter),
-                tokens.stream()
-                    .map(LdapDisplayNameUsurpationDetector::tokenFilter),
+                Stream.of(userFilter, nameFilter),
                 tenantFilter(tenantDomains).stream())
             .flatMap(filters -> filters)
             .collect(ImmutableList.toImmutableList()));
     }
 
     // "Jоhn", its "о" being cyrillic, displays as "John": it is searched as it is written, or as it displays
-    private static Filter tokenFilter(String token) {
-        Filter written = displayNameContains(token);
-        String lookalike = Homoglyphs.asciiLookalike(token);
-        if (lookalike.equals(token)) {
+    private static Filter lookalikeAware(String word, Function<String, Filter> filter) {
+        Filter written = filter.apply(word);
+        String lookalike = Homoglyphs.asciiLookalike(word);
+        if (lookalike.equals(word)) {
             return written;
         }
-        return Filter.createORFilter(written, displayNameContains(lookalike));
+        return Filter.createORFilter(written, filter.apply(lookalike));
+    }
+
+    // The display name is the word, starts with it, ends with it, or holds it, between spaces
+    private static Filter displayNameHasWord(String word) {
+        return Filter.createORFilter(
+            Filter.createEqualityFilter(DISPLAY_NAME_ATTRIBUTE, word),
+            Filter.createSubstringFilter(DISPLAY_NAME_ATTRIBUTE, word + " ", null, null),
+            Filter.createSubstringFilter(DISPLAY_NAME_ATTRIBUTE, null, null, " " + word),
+            Filter.createSubstringFilter(DISPLAY_NAME_ATTRIBUTE, null, new String[]{" " + word + " "}, null));
     }
 
     private static Filter displayNameContains(String value) {

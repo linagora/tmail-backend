@@ -264,6 +264,11 @@ When the matcher sets another header, remove that one instead.
    A word holding characters looking like ASCII letters (cyrillic or greek lookalikes such as the `о`
    of `Jоhn`, fullwidth or mathematical forms) is searched as it is written, or as it displays:
    `Jоhn Doe` matches `John Doe`, in the same search.
+   A name of short words only, such as `Li Wu`, has no token: each of its words is searched as a whole
+   word of the display name (the display name, its first or last word, or a word between spaces), in
+   any order: `Wu Li` matches `Li Wu`, `Eli Wuster` does not. A word followed by punctuation in the
+   directory (`Wu, Li`) is not found.
+   Accents are compared as LDAP does: `Jerome` does not match `Jérôme`.
 2. Searches the configured user base for homonyms:
    * *External email*: any homonym flags the email.
    * *Authenticated email*: not flagged when the authenticated user, or the user of the `From`
@@ -344,6 +349,8 @@ name holds every token, accents and case ignored (`Jean Doe` does not match `Jea
   collected from an email of the attacker can not vouch for the name of a colleague, and an external
   email can not take it.
 
+* A name of short words only, such as `Li Wu`, is looked for by its words: they are whole words of
+  the contact name.
 * A display name holding characters looking like ASCII letters (cyrillic or greek lookalikes such as
   the `о` of `Jоhn`, fullwidth or mathematical forms) is looked for as it is written, and as it
   displays: a second autocompletion when the searched word differs.

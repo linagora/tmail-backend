@@ -263,6 +263,24 @@ class ContactSuspiciousDisplayNameTest {
     }
 
     @Test
+    void shouldMatchANameOfShortWords() throws Exception {
+        personalContact(BOB, EXTERNAL_JOHN, "Li", "Wu");
+
+        Collection<MailAddress> matched = testee.match(mail("Wu Li", ATTACKER, BOB));
+
+        assertThat(matched).containsOnly(BOB);
+    }
+
+    @Test
+    void shouldNotMatchANameOfShortWordsWithinOtherWords() throws Exception {
+        personalContact(BOB, EXTERNAL_JOHN, "Eli", "Wuster");
+
+        Collection<MailAddress> matched = testee.match(mail("Li Wu", ATTACKER, BOB));
+
+        assertThat(matched).isEmpty();
+    }
+
+    @Test
     void shouldNotMatchWithoutDisplayName() throws Exception {
         personalContact(BOB, EXTERNAL_JOHN, "John", "Doe");
 

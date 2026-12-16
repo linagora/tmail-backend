@@ -46,10 +46,11 @@ public interface DisplayNameUsurpationDetector {
 
     /**
      * @param displayNameTokens the display name of the From header, tokenized: punctuation, short tokens and stop words
-     *                          left out. Never empty.
+     *                          left out. Empty when all its words are short (eg: "Li Wu").
+     * @param displayNameWords the words of the display name, stop words left out. Never empty.
      * @param from the address of the From header, if valid
      */
-    record Sender(List<String> displayNameTokens, Optional<MailAddress> from, Origin origin) {
+    record Sender(List<String> displayNameTokens, List<String> displayNameWords, Optional<MailAddress> from, Origin origin) {
         public Optional<Username> fromUser() {
             return from.flatMap(address -> {
                 try {
