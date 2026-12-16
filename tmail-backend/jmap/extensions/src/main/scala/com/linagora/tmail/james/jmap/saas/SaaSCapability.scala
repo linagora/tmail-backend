@@ -27,6 +27,7 @@ import jakarta.inject.Inject
 import org.apache.james.core.Username
 import org.apache.james.jmap.core.CapabilityIdentifier.CapabilityIdentifier
 import org.apache.james.jmap.core.{Capability, CapabilityFactory, CapabilityProperties, UrlPrefixes}
+import org.slf4j.{Logger, LoggerFactory}
 import play.api.libs.json.{JsObject, Json}
 import reactor.core.scala.publisher.SMono
 
@@ -41,6 +42,10 @@ case class SaaSCapabilityProperties(saasAccount: SaaSAccount, mailDnsConfigurati
 final case class SaaSCapability(properties: SaaSCapabilityProperties,
                                 identifier: CapabilityIdentifier = LINAGORA_SAAS) extends Capability
 
+object SaaSCapabilityFactory {
+  private val LOGGER: Logger = LoggerFactory.getLogger(classOf[SaaSCapabilityFactory])
+}
+
 class SaaSCapabilityFactory @Inject()(val saaSUserRepository: SaaSAccountRepository,
                                       val domainSendingValidator: DomainSendingValidator) extends CapabilityFactory {
   override def create(urlPrefixes: UrlPrefixes, username: Username): Capability =
@@ -50,11 +55,21 @@ class SaaSCapabilityFactory @Inject()(val saaSUserRepository: SaaSAccountReposit
     SMono(saaSUserRepository.getSaaSAccount(username))
       .flatMap(saaSPlan => mailDnsConfigurationValidated(username)
         .map(mailDnsValidated => SaaSCapability(SaaSCapabilityProperties(saaSPlan, mailDnsValidated))))
+      // Lenient: an optional capability must not fail the whole session
+      .onErrorResume(e => {
+        SaaSCapabilityFactory.LOGGER.warn("Failed to load the SaaS account of {}, omitting the SaaS capability", username.asString(), e)
+        SMono.empty
+      })
 
   // Domain level status: false while the domain awaits mail DNS validation, hence cannot send mails.
   private def mailDnsConfigurationValidated(username: Username): SMono[Boolean] =
     username.getDomainPart.toScala
-      .map(domain => SMono(domainSendingValidator.isMailDnsConfigurationValidated(domain)).map(_.booleanValue()))
+      .map(domain => SMono(domainSendingValidator.isMailDnsConfigurationValidated(domain)).map(_.booleanValue())
+        // Lenient: like domains without DNS state, considered validated
+        .onErrorResume(e => {
+          SaaSCapabilityFactory.LOGGER.warn("Failed to load the mail DNS configuration status of {}, considering it validated", domain.asString(), e)
+          SMono.just(true)
+        }))
       .getOrElse(SMono.just(true))
 
   override def id(): CapabilityIdentifier = LINAGORA_SAAS
