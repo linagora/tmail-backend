@@ -1132,6 +1132,29 @@ class IMAPTeamMailboxIntegrationTest {
     }
 
     @Test
+    void managerShouldNotGrantThemselvesTheRightToDeleteTheTeamMailboxInbox(GuiceJamesServer server) throws Exception {
+        TestIMAPClient imapClient = managerOfMarketingWithMailReceptionDisabled(server);
+
+        assertThat(imapClient.sendCommand("SETACL #TeamMailbox.marketing.INBOX " + MINISTER.asString() + " +x"))
+            .contains("NO SETACL");
+        assertThat(marketingInboxEntry(server, MINISTER.asString()).contains(MailboxACL.Right.DeleteMailbox)).isFalse();
+    }
+
+    // Moving the INBOX away, then creating a new one, would drop the mail reception policy stored in its ACL
+    @Test
+    void managerShouldNotMoveTheTeamMailboxInboxAway(GuiceJamesServer server) throws Exception {
+        TestIMAPClient imapClient = managerOfMarketingWithMailReceptionDisabled(server);
+        imapClient.sendCommand("SETACL #TeamMailbox.marketing.INBOX " + MINISTER.asString() + " +x");
+
+        assertThat(imapClient.sendCommand("RENAME #TeamMailbox.marketing.INBOX #TeamMailbox.marketing.old"))
+            .contains("NO RENAME");
+        assertThat(imapClient.sendCommand("DELETE #TeamMailbox.marketing.INBOX"))
+            .contains("NO DELETE");
+        assertThat(marketingInboxEntry(server, "-anyone"))
+            .isEqualTo(MailboxACL.Rfc4314Rights.of(List.of(MailboxACL.Right.Post)));
+    }
+
+    @Test
     void managerShouldStillShareTheTeamMailboxInbox(GuiceJamesServer server) throws Exception {
         TestIMAPClient imapClient = managerOfMarketingWithMailReceptionDisabled(server);
 

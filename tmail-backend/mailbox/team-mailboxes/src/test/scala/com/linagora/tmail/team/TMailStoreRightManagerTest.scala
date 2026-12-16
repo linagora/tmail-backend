@@ -309,4 +309,142 @@ class TMailStoreRightManagerTest {
       .getEntries.get(MailboxACL.ANYONE_NEGATIVE_KEY))
       .isEqualTo(new Rfc4314Rights(Right.Post))
   }
+
+  private def ownerSession: MailboxSession = mailboxManager.createSystemSession(MARKETING.owner)
+
+  private def rightsOf(path: MailboxPath, user: Username): Rfc4314Rights =
+    mailboxManager.listRights(path, ownerSession).getEntries.get(EntryKey.createUserEntryKey(user))
+
+  @Test
+  def managerGrantingThemselvesDeleteMailboxOnTheInboxShouldBeRefused(): Unit = {
+    assertThatThrownBy(() => testee.applyRightsCommand(MARKETING.inboxPath,
+      MailboxACL.command().forUser(BOB).rights(Right.DeleteMailbox).asAddition(), bobSession))
+      .isInstanceOf(classOf[InsufficientRightsException])
+
+    assertThat(rightsOf(MARKETING.inboxPath, BOB).contains(Right.DeleteMailbox)).isFalse
+  }
+
+  @Test
+  def managerGrantingDeleteMailboxOnEveryDefaultFolderShouldBeRefused(): Unit =
+    MARKETING.defaultMailboxPaths.foreach(path => {
+      assertThatThrownBy(() => testee.applyRightsCommand(path,
+        MailboxACL.command().forUser(BOB).rights(Right.DeleteMailbox).asAddition(), bobSession))
+        .isInstanceOf(classOf[InsufficientRightsException])
+      assertThat(rightsOf(path, BOB).contains(Right.DeleteMailbox)).isFalse
+    })
+
+  @Test
+  def managerReplacingTheirRightsWithDeleteMailboxOnTheInboxShouldBeRefused(): Unit = {
+    val rights = rightsOf(MARKETING.inboxPath, BOB).union(new Rfc4314Rights(Right.DeleteMailbox))
+
+    assertThatThrownBy(() => testee.applyRightsCommand(MARKETING.inboxPath,
+      MailboxACL.command().forUser(BOB).rights(rights).asReplacement(), bobSession))
+      .isInstanceOf(classOf[InsufficientRightsException])
+
+    assertThat(rightsOf(MARKETING.inboxPath, BOB).contains(Right.DeleteMailbox)).isFalse
+  }
+
+  @Test
+  def managerGrantingDeleteMailboxOnTheInboxToAnotherUserShouldBeRefused(): Unit = {
+    assertThatThrownBy(() => testee.applyRightsCommand(MARKETING.inboxPath,
+      MailboxACL.command().forUser(EXTRA_USER).rights(Right.Lookup, Right.DeleteMailbox).asAddition(), bobSession))
+      .isInstanceOf(classOf[InsufficientRightsException])
+
+    assertThat(rightsOf(MARKETING.inboxPath, EXTRA_USER)).isNull()
+  }
+
+  @Test
+  def managerSettingAnInboxAclGrantingDeleteMailboxShouldBeRefused(): Unit = {
+    val aclGrantingDeleteMailbox = new MailboxACL((inboxAcl.getEntries.asScala
+      + (EntryKey.createUserEntryKey(BOB) -> rightsOf(MARKETING.inboxPath, BOB).union(new Rfc4314Rights(Right.DeleteMailbox)))
+      + (EntryKey.createUserEntryKey(EXTRA_USER) -> new Rfc4314Rights(Right.Lookup, Right.Read)))
+      .asJava)
+
+    assertThatThrownBy(() => testee.setRights(MARKETING.inboxPath, aclGrantingDeleteMailbox, bobSession))
+      .isInstanceOf(classOf[InsufficientRightsException])
+
+    assertThat(rightsOf(MARKETING.inboxPath, BOB).contains(Right.DeleteMailbox)).isFalse
+    assertThat(rightsOf(MARKETING.inboxPath, EXTRA_USER)).isNull()
+  }
+
+  @Test
+  def managerSettingASentAclGrantingDeleteMailboxShouldBeRefused(): Unit = {
+    val sentAcl = mailboxManager.listRights(MARKETING.sentPath, ownerSession)
+    val aclGrantingDeleteMailbox = new MailboxACL((sentAcl.getEntries.asScala
+      + (EntryKey.createUserEntryKey(BOB) -> rightsOf(MARKETING.sentPath, BOB).union(new Rfc4314Rights(Right.DeleteMailbox))))
+      .asJava)
+
+    assertThatThrownBy(() => testee.setRights(MARKETING.sentPath, aclGrantingDeleteMailbox, bobSession))
+      .isInstanceOf(classOf[InsufficientRightsException])
+
+    assertThat(rightsOf(MARKETING.sentPath, BOB).contains(Right.DeleteMailbox)).isFalse
+  }
+
+  @Test
+  def managerRestoringADeleteMailboxRightGrantedByTheOwnerShouldBeAllowed(): Unit = {
+    testee.applyRightsCommand(MARKETING.inboxPath,
+      MailboxACL.command().forUser(EXTRA_USER).rights(Right.Lookup, Right.DeleteMailbox).asAddition(), ownerSession)
+    // A failed JMAP update reverts its sharedWith change by restoring the rights held before
+    testee.applyRightsCommand(MARKETING.inboxPath,
+      MailboxACL.command().forUser(EXTRA_USER).rights(Right.Lookup).asReplacement(), bobSession)
+
+    testee.restoreRights(inboxMailboxId,
+      MailboxACL.command().forUser(EXTRA_USER).rights(Right.Lookup, Right.DeleteMailbox).asReplacement(), bobSession)
+
+    assertThat(rightsOf(MARKETING.inboxPath, EXTRA_USER)).isEqualTo(new Rfc4314Rights(Right.Lookup, Right.DeleteMailbox))
+  }
+
+  @Test
+  def managerDenyingDeleteMailboxOnTheInboxShouldBeAllowed(): Unit = {
+    testee.applyRightsCommand(MARKETING.inboxPath,
+      MailboxACL.command().key(EntryKey.createUserEntryKey(EXTRA_USER, true)).rights(Right.DeleteMailbox).asAddition(), bobSession)
+
+    assertThat(mailboxManager.listRights(MARKETING.inboxPath, ownerSession).getEntries
+      .get(EntryKey.createUserEntryKey(EXTRA_USER, true)))
+      .isEqualTo(new Rfc4314Rights(Right.DeleteMailbox))
+  }
+
+  @Test
+  def managerKeepingADeleteMailboxRightGrantedByTheOwnerShouldBeAllowed(): Unit = {
+    testee.applyRightsCommand(MARKETING.inboxPath,
+      MailboxACL.command().forUser(EXTRA_USER).rights(Right.Lookup, Right.DeleteMailbox).asAddition(), ownerSession)
+
+    testee.applyRightsCommand(MARKETING.inboxPath,
+      MailboxACL.command().forUser(EXTRA_USER).rights(Right.Lookup, Right.Read, Right.DeleteMailbox).asReplacement(), bobSession)
+
+    assertThat(rightsOf(MARKETING.inboxPath, EXTRA_USER))
+      .isEqualTo(new Rfc4314Rights(Right.Lookup, Right.Read, Right.DeleteMailbox))
+  }
+
+  @Test
+  def managerRemovingDeleteMailboxOnTheInboxShouldBeAllowed(): Unit = {
+    testee.applyRightsCommand(MARKETING.inboxPath,
+      MailboxACL.command().forUser(EXTRA_USER).rights(Right.Lookup, Right.DeleteMailbox).asAddition(), ownerSession)
+
+    testee.applyRightsCommand(MARKETING.inboxPath,
+      MailboxACL.command().forUser(EXTRA_USER).rights(Right.DeleteMailbox).asRemoval(), bobSession)
+
+    assertThat(rightsOf(MARKETING.inboxPath, EXTRA_USER)).isEqualTo(new Rfc4314Rights(Right.Lookup))
+  }
+
+  @Test
+  def ownerShouldGrantDeleteMailboxOnTheInbox(): Unit = {
+    testee.applyRightsCommand(MARKETING.inboxPath,
+      MailboxACL.command().forUser(BOB).rights(Right.DeleteMailbox).asAddition(), ownerSession)
+
+    assertThat(rightsOf(MARKETING.inboxPath, BOB).contains(Right.DeleteMailbox)).isTrue
+  }
+
+  @Test
+  def managerShouldGrantDeleteMailboxOnOtherTeamMailboxFolders(): Unit = {
+    val folder: MailboxPath = MARKETING.mailboxPath("custom")
+    mailboxManager.createMailbox(folder, ownerSession)
+    mailboxManager.applyRightsCommand(folder,
+      MailboxACL.command().forUser(BOB).rights(TeamMailboxRepositoryImpl.TEAM_MAILBOX_MANAGER_RIGHTS).asReplacement(), ownerSession)
+
+    testee.applyRightsCommand(folder,
+      MailboxACL.command().forUser(EXTRA_USER).rights(Right.Lookup, Right.DeleteMailbox).asAddition(), bobSession)
+
+    assertThat(rightsOf(folder, EXTRA_USER)).isEqualTo(new Rfc4314Rights(Right.Lookup, Right.DeleteMailbox))
+  }
 }

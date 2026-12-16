@@ -3887,6 +3887,55 @@ trait TeamMailboxesContract {
       .isEqualTo(new MailboxACL.Rfc4314Rights(MailboxACL.Right.Lookup, MailboxACL.Right.Read))
   }
 
+  // Moving the INBOX away, then creating a new one, would drop the mail reception policy stored in its ACL
+  @Test
+  def managerShouldNotGrantThemselvesTheRightToDeleteTheInbox(server: GuiceJamesServer): Unit = {
+    val marketingMailbox = TeamMailbox(domain, TeamMailboxName("marketing"))
+    server.getProbe(classOf[TeamMailboxProbe])
+      .create(marketingMailbox)
+      .addManager(marketingMailbox, bobUsername)
+    val aclProbe = server.getProbe(classOf[ACLProbeImpl])
+    val inboxId = mailboxId(server, marketingMailbox.inboxPath)
+    val bobRights = (aclProbe.retrieveRights(marketingMailbox.inboxPath).getEntries
+      .get(MailboxACL.EntryKey.createUserEntryKey(bobUsername))
+      .serialize() + "x")
+      .map(right => "\"" + right + "\"")
+      .mkString(", ")
+
+    `given`()
+      .header(ACCEPT.toString, ACCEPT_RFC8621_VERSION_HEADER)
+      .body(s"""{
+               |  "using": [
+               |    "urn:ietf:params:jmap:core",
+               |    "urn:ietf:params:jmap:mail",
+               |    "urn:apache:james:params:jmap:mail:shares"],
+               |  "methodCalls": [[
+               |           "Mailbox/set",
+               |           {
+               |                "accountId": "$bobAccountId",
+               |                "update": {
+               |                  "$inboxId": {
+               |                      "sharedWith": {
+               |                        "${bobUsername.asString()}": [$bobRights]
+               |                      }
+               |                   }
+               |                }
+               |           },
+               |       "c1"]
+               |    ]
+               |}""".stripMargin)
+    .when()
+      .post()
+    .`then`
+      .statusCode(SC_OK)
+      .body(s"methodResponses[0][1].notUpdated.$inboxId.type", equalTo("forbidden"))
+
+    assertThat(aclProbe.retrieveRights(marketingMailbox.inboxPath).getEntries
+      .get(MailboxACL.EntryKey.createUserEntryKey(bobUsername))
+      .contains(MailboxACL.Right.DeleteMailbox))
+      .isFalse
+  }
+
   // Moving a team folder into Bob's personal folders would make Bob its owner, with every right on it:
   // the DeleteMailbox right (RFC 4314) allows renaming a mailbox, not taking its ownership.
   private def assertCustomFolderCanNotBeMovedToBobPersonalFolders(server: GuiceJamesServer, marketingMailbox: TeamMailbox): Unit = {
