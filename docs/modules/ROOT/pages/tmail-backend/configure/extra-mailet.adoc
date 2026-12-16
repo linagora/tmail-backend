@@ -181,7 +181,9 @@ added for them only.
 
 1. Parses the `From` header display name using MIME4J. An email with several `From` headers, or
    several addresses in its `From` header, is suspicious to every recipient: which one a client
-   displays is unknown.
+   displays is unknown. So is a `From` header that is not a mailbox: a group
+   (`"Jean Dupont": x@evil.com;`), whose name a client may display, or text that is not an address
+   (`"Jean Dupont" x@evil.com`), which a client may display as is.
 2. Splits the display name into words. Punctuation (`()[]{}.,<>:;"'`) separates words, as does any
    character displaying as a space (white spaces, hangul fillers, braille blank). Characters displaying
    as nothing are dropped (the default ignorable code points of Unicode: format characters such as the

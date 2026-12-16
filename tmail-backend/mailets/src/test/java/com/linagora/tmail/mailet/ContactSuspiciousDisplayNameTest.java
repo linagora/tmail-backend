@@ -321,10 +321,28 @@ class ContactSuspiciousDisplayNameTest {
         assertThat(matched).containsOnly(BOB);
     }
 
-    @Test
-    void shouldNotMatchAFromHeaderWithoutAddress() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "\"Jean Dupont\": attacker@evil.com;", // a group: its name may be displayed
+        "Jean Dupont:;", // an empty group
+        "undisclosed-senders:;",
+        "Jean Dupont", // not an address: may be displayed as is
+        "\"Jean Dupont\" attacker@evil.com",
+        "Jean Dupont <>"})
+    void shouldMatchAFromHeaderThatIsNotAMailbox(String from) throws Exception {
         MimeMessage message = MimeMessageBuilder.mimeMessageBuilder()
-            .addHeader("From", "undisclosed-senders:;")
+            .addHeader("From", from)
+            .build();
+
+        Collection<MailAddress> matched = testee.match(mail(message, ATTACKER, BOB));
+
+        assertThat(matched).containsOnly(BOB);
+    }
+
+    @Test
+    void shouldNotMatchWithoutFromHeader() throws Exception {
+        MimeMessage message = MimeMessageBuilder.mimeMessageBuilder()
+            .setSubject("no from")
             .build();
 
         Collection<MailAddress> matched = testee.match(mail(message, ATTACKER, BOB));
