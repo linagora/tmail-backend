@@ -69,7 +69,8 @@ public class ContactDisplayNameUsurpationDetector implements DisplayNameUsurpati
 
     @Override
     public Publisher<MailAddress> suspiciousRecipients(Sender sender, Collection<MailAddress> recipients) {
-        List<String> tokens = sender.displayNameTokens();
+        // A name of short words only (eg: "Li Wu") has no token: its words are looked for
+        List<String> tokens = sender.displayNameTokens().isEmpty() ? sender.displayNameWords() : sender.displayNameTokens();
         List<String> lookalikes = tokens.stream()
             .map(Homoglyphs::asciiLookalike)
             .collect(ImmutableList.toImmutableList());

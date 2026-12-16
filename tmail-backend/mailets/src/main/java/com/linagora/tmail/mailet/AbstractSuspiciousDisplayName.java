@@ -112,13 +112,16 @@ public abstract class AbstractSuspiciousDisplayName extends GenericMatcher {
         if (displayName.filter(AbstractSuspiciousDisplayName::isOversized).isPresent()) {
             return mail.getRecipients();
         }
-        List<String> tokens = displayName
-            .map(this::tokenize)
+        List<String> significantWords = displayName
+            .map(this::significantWords)
             .orElse(ImmutableList.of());
-        if (tokens.isEmpty()) {
+        if (significantWords.isEmpty()) {
             return ImmutableList.of();
         }
-        Sender sender = new Sender(tokens, from.flatMap(AbstractSuspiciousDisplayName::asMailAddress), origin(mail));
+        List<String> tokens = significantWords.stream()
+            .filter(word -> word.length() >= 3)
+            .collect(ImmutableList.toImmutableList());
+        Sender sender = new Sender(tokens, significantWords, from.flatMap(AbstractSuspiciousDisplayName::asMailAddress), origin(mail));
         return Flux.from(detector.suspiciousRecipients(sender, mail.getRecipients()))
             .collect(ImmutableList.toImmutableList())
             .block();
@@ -158,10 +161,9 @@ public abstract class AbstractSuspiciousDisplayName extends GenericMatcher {
             .filter(word -> !word.isEmpty());
     }
 
-    private List<String> tokenize(String displayName) {
+    private List<String> significantWords(String displayName) {
         return words(displayName)
-            .filter(token -> token.length() >= 3)
-            .filter(token -> !stopWords.contains(token.toLowerCase(Locale.ROOT)))
+            .filter(word -> !stopWords.contains(word.toLowerCase(Locale.ROOT)))
             .collect(ImmutableList.toImmutableList());
     }
 

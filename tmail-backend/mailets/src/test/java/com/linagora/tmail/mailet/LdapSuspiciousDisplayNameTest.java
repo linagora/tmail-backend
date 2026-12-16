@@ -597,6 +597,85 @@ class LdapSuspiciousDisplayNameTest {
     }
 
     @Test
+    void shouldMatchTheWholeNameOfShortWords() throws Exception {
+        withUser("li-wu", "Li Wu", () -> {
+            LdapSuspiciousDisplayName testee = buildTestee(USER_BASE);
+
+            Collection<MailAddress> matched = testee.match(mailWithFromDisplayName("Mr li wu", SENDER));
+
+            assertThat(matched).containsOnly(RECIPIENT);
+        });
+    }
+
+    @Test
+    void shouldMatchANameOfShortWordsWithinALongerDisplayName() throws Exception {
+        withUser("li-wu", "Dr Li Wu (Sales)", () -> {
+            LdapSuspiciousDisplayName testee = buildTestee(USER_BASE);
+
+            Collection<MailAddress> matched = testee.match(mailWithFromDisplayName("Li Wu", SENDER));
+
+            assertThat(matched).containsOnly(RECIPIENT);
+        });
+    }
+
+    @Test
+    void shouldNotMatchANameOfShortWordsWithinOtherWords() throws Exception {
+        // "eli wuster" holds "li wu", not as whole words
+        withUser("eli-wuster", "Eli Wuster", () -> {
+            LdapSuspiciousDisplayName testee = buildTestee(USER_BASE);
+
+            Collection<MailAddress> matched = testee.match(mailWithFromDisplayName("Li Wu", SENDER));
+
+            assertThat(matched).isEmpty();
+        });
+    }
+
+    @Test
+    void shouldMatchANameOfShortWordsInAnyOrder() throws Exception {
+        withUser("li-wu", "Li Wu", () -> {
+            LdapSuspiciousDisplayName testee = buildTestee(USER_BASE);
+
+            Collection<MailAddress> matched = testee.match(mailWithFromDisplayName("Wu Li", SENDER));
+
+            assertThat(matched).containsOnly(RECIPIENT);
+        });
+    }
+
+    @Test
+    void shouldMatchANameOfShortWordsOfLookalikes() throws Exception {
+        withUser("li-wu", "Li Wu", () -> {
+            LdapSuspiciousDisplayName testee = buildTestee(USER_BASE);
+
+            Collection<MailAddress> matched = testee.match(mailWithFromDisplayName("L\u0456 Wu", SENDER));
+
+            assertThat(matched).containsOnly(RECIPIENT);
+        });
+    }
+
+    @Test
+    void shouldMatchANameOfShortWordsAmongFalsePositives() throws Exception {
+        withUser("eli-wuster", "Eli Wuster", () -> withUser("li-wu", "Li Wu", () -> {
+            LdapSuspiciousDisplayName testee = buildTestee(USER_BASE);
+
+            Collection<MailAddress> matched = testee.match(mailWithFromDisplayName("Li Wu", SENDER));
+
+            assertThat(matched).containsOnly(RECIPIENT);
+        }));
+    }
+
+    @Test
+    void shouldNotMatchTheAuthenticatedUserOfAShortName() throws Exception {
+        withUser("li-wu", "Li Wu", () -> {
+            LdapSuspiciousDisplayName testee = buildTestee(USER_BASE);
+
+            Collection<MailAddress> matched = testee.match(authenticatedBySmtp(
+                mailWithFromDisplayName("Li Wu", newAddress("li-wu@james.org")), "li-wu@james.org"));
+
+            assertThat(matched).isEmpty();
+        });
+    }
+
+    @Test
     void shouldSearchOnlyTheUsersOfTheUsersRepository() throws Exception {
         // The filter of usersrepository.xml leaves John Doe out of the users
         HierarchicalConfiguration<ImmutableNode> configuration = ldapRepositoryConfiguration(ldapContainer);
@@ -722,6 +801,24 @@ class LdapSuspiciousDisplayNameTest {
                     // best effort cleanup
                 }
             }
+            pool.close();
+        }
+    }
+
+    private void withUser(String uid, String displayName, ThrowingRunnable test) throws Exception {
+        LDAPConnectionPool pool = new LDAPConnectionFactory(LdapRepositoryConfiguration.from(ldapRepositoryConfiguration(ldapContainer)))
+            .getLdapConnectionPool();
+        try {
+            pool.add("dn: uid=" + uid + ",ou=people,dc=james,dc=org",
+                "objectClass: inetOrgPerson",
+                "uid: " + uid,
+                "cn: " + uid,
+                "sn: " + uid,
+                "displayName: " + displayName,
+                "mail: " + uid + "@james.org");
+            test.run();
+        } finally {
+            pool.delete("uid=" + uid + ",ou=people,dc=james,dc=org");
             pool.close();
         }
     }
