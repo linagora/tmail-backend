@@ -351,6 +351,89 @@ LdapSuspiciousDisplayName[=<userBase>][?stopWords=<csv>][&mailAttribute=<attribu
  the address of the user, else the user is not protected. Several values are allowed.
 |===
 
+==== LDAP indexes
+
+The matcher searches the display name by substrings (`displayName=\*doe*`, and `displayName=li *`
+for short words) and, with virtual hosting, the tenant by the end of the mail attribute
+(`mail=*@domain.tld`). Without substring indexes on these attributes, each search reads every user:
+its cost grows with the size of the directory, and anyone sending an email chooses when it is paid.
+
+With OpenLDAP, index them (adapt `mail` to the mail attribute, keeping its existing indexes):
+
+....
+dn: olcDatabase={1}mdb,cn=config
+changetype: modify
+add: olcDbIndex
+olcDbIndex: displayName pres,eq,sub
+-
+delete: olcDbIndex
+olcDbIndex: mail eq
+-
+add: olcDbIndex
+olcDbIndex: mail eq,sub
+....
+
+Apply it with `ldapmodify -Y EXTERNAL -H ldapi:/// -f indexes.ldif`. Adding an index to a populated
+directory starts reindexing it in the background: searches are not faster until it completes (or
+run `slapindex` while `slapd` is stopped). OpenLDAP indexes substrings of 2 characters at the start
+or the end of a value, and of 4 in its middle (`olcIndexSubstrIfMinLen`, `olcIndexSubstrAnyLen`):
+shorter words are filtered among the entries found by the other ones, a name of such words only
+reads every user.
+
+Measured per email with OpenLDAP 2.4 (`LdapSuspiciousDisplayNameBench`, one tenant out of ten
+searched), median / 99th percentile in milliseconds:
+
+[cols="3,1,1,1,1", options="header"]
+|===
+|Email
+|10k users, no index
+|10k users, indexes
+|100k users, no index
+|100k users, indexes
+
+|External, a unique name
+|9.8 / 17.7
+|2.3 / 4.2
+|46 / 54
+|1.0 / 2.3
+
+|External, a common name (more than 16 homonyms)
+|2.9 / 5.8
+|2.0 / 2.7
+|2.0 / 3.6
+|1.7 / 3.8
+
+|External, a name of short words (`Li Wu`)
+|11.6 / 20.8
+|1.7 / 2.8
+|57 / 122
+|1.1 / 2.1
+
+|Authenticated, its own common name
+|4.6 / 14.6
+|3.3 / 5.9
+|3.8 / 7.1
+|4.4 / 7.6
+
+|Forged: 16 words, each with a lookalike
+|10.3 / 16.4
+|2.8 / 6.1
+|51 / 121
+|13 / 28
+
+|Forged: 16 short words, each with a lookalike
+|15.7 / 24.6
+|1.3 / 3.4
+|78 / 107
+|0.7 / 1.8
+
+|External, 20 recipients in 5 tenants
+|6.9 / 19.2
+|5.7 / 10.4
+|6.5 / 13.5
+|6.0 / 16.2
+|===
+
 === ContactSuspiciousDisplayName
 
 For each recipient, its contacts bearing the display name are looked for: a contact bears it when its
