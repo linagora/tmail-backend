@@ -41,6 +41,8 @@ import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Splitter;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
+import com.ibm.icu.lang.UCharacter;
+import com.ibm.icu.lang.UProperty;
 import com.linagora.tmail.mailet.DisplayNameUsurpationDetector.Origin;
 import com.linagora.tmail.mailet.DisplayNameUsurpationDetector.Sender;
 
@@ -68,14 +70,11 @@ public abstract class AbstractSuspiciousDisplayName extends GenericMatcher {
     private static final ImmutableSet<String> DEFAULT_STOP_WORDS =
         ImmutableSet.of("mr", "mme", "mrs", "ms", "dr", "m", "me", "prof");
     private static final Pattern PUNCTUATION = Pattern.compile("[()\\[\\]{}.,<>:;\"']");
-    // Invisible characters are dropped: format characters (eg: zero width space, bidirectional embeddings and
-    // isolates), variation selectors, the combining grapheme joiner
-    private static final Pattern INVISIBLE = Pattern.compile("[\\p{Cf}\\x{FE00}-\\x{FE0F}\\x{E0100}-\\x{E01EF}\\x{180B}-\\x{180D}\\x{180F}\\x{034F}]");
     // The bidirectional overrides display the letters in another order than written. Embeddings and isolates (eg:
     // around an arabic or hebrew name) do not reverse the letters: they are dropped as format characters
     private static final Pattern BIDI_OVERRIDES = Pattern.compile("[\\x{202D}\\x{202E}]");
-    // Any space separates words: the white spaces (eg: non breaking) and the characters displaying as one (the hangul
-    // fillers, the braille blank)
+    // Characters displaying as a space separate words: the white spaces (eg: non breaking), the hangul fillers, the
+    // braille blank
     private static final Pattern SPACES = Pattern.compile("[\\s\\p{Z}\\x{115F}\\x{1160}\\x{3164}\\x{FFA0}\\x{2800}]+");
 
     // A display name beyond either is suspicious: it is no one's name, and searching it would be costly
@@ -192,9 +191,21 @@ public abstract class AbstractSuspiciousDisplayName extends GenericMatcher {
     /**
      * The words of a name, as a mail client displays them: punctuation and invisible characters left out
      */
+    // Characters displaying as nothing are dropped (the default ignorable code points of Unicode and the format
+    // characters: zero width space, variation selectors, combining grapheme joiner, interlinear annotations...), but
+    // the ones displaying as a space
+    private static String visible(String name) {
+        StringBuilder visible = new StringBuilder();
+        name.codePoints()
+            .filter(codePoint -> SPACES.matcher(Character.toString(codePoint)).matches()
+                || !(UCharacter.hasBinaryProperty(codePoint, UProperty.DEFAULT_IGNORABLE_CODE_POINT)
+                    || Character.getType(codePoint) == Character.FORMAT))
+            .forEach(visible::appendCodePoint);
+        return visible.toString();
+    }
+
     static Stream<String> words(String name) {
-        String visible = INVISIBLE.matcher(name).replaceAll("");
-        return SPACES.splitAsStream(PUNCTUATION.matcher(visible).replaceAll(" "))
+        return SPACES.splitAsStream(PUNCTUATION.matcher(visible(name)).replaceAll(" "))
             .filter(word -> !word.isEmpty());
     }
 

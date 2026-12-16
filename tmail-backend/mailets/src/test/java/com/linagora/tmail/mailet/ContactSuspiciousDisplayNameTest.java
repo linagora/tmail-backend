@@ -20,6 +20,9 @@ package com.linagora.tmail.mailet;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Collection;
 
 import jakarta.mail.internet.InternetAddress;
@@ -30,6 +33,8 @@ import org.apache.james.core.MailAddress;
 import org.apache.james.core.Username;
 import org.apache.james.core.builder.MimeMessageBuilder;
 import org.apache.james.jmap.api.model.AccountId;
+import org.apache.james.server.core.MimeMessageSource;
+import org.apache.james.server.core.MimeMessageWrapper;
 import org.apache.mailet.Attribute;
 import org.apache.mailet.AttributeValue;
 import org.apache.mailet.Mail;
@@ -211,7 +216,11 @@ class ContactSuspiciousDisplayNameTest {
         "John\u3164Doe", // hangul filler
         "John\u115FDoe", // hangul choseong filler
         "John\uFFA0Doe", // halfwidth hangul filler
-        "John\u2800Doe"}) // braille blank
+        "John\u2800Doe", // braille blank
+        "Jo\u17B4hn Doe", // khmer inherent vowel
+        "Jo\uFFF9hn Doe", // interlinear annotation anchor
+        "J\u0585hn Doe", // armenian o
+        "J\u03BFhn D\u03BF\u0435"}) // greek and cyrillic o, cyrillic e
     void shouldMatchADisplayNameHoldingCharactersDisplayingAsNothingOrAsASpace(String displayName) throws Exception {
         personalContact(BOB, EXTERNAL_JOHN, "John", "Doe");
 
@@ -259,6 +268,33 @@ class ContactSuspiciousDisplayNameTest {
         Collection<MailAddress> matched = testee.match(mail("\u200FJohn Doe", ATTACKER, BOB));
 
         assertThat(matched).isEmpty();
+    }
+
+    @Test
+    void shouldMatchARawUtf8DisplayName() throws Exception {
+        // Not encoded (RFC 6532): the message James receives decodes it as UTF-8
+        personalContact(BOB, EXTERNAL_JOHN, "John", "Doe");
+        byte[] raw = "From: J\u043Ehn Doe <attacker@evil.com>\r\nSubject: test\r\n\r\nbody\r\n".getBytes(StandardCharsets.UTF_8);
+        MimeMessage message = new MimeMessageWrapper(new MimeMessageSource() {
+            @Override
+            public String getSourceId() {
+                return "raw";
+            }
+
+            @Override
+            public InputStream getInputStream() {
+                return new ByteArrayInputStream(raw);
+            }
+
+            @Override
+            public long getMessageSize() {
+                return raw.length;
+            }
+        });
+
+        Collection<MailAddress> matched = testee.match(mail(message, ATTACKER, BOB));
+
+        assertThat(matched).containsOnly(BOB);
     }
 
     @Test

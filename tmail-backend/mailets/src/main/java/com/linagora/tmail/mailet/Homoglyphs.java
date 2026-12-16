@@ -21,31 +21,22 @@ package com.linagora.tmail.mailet;
 import java.text.Normalizer;
 
 import com.google.common.collect.ImmutableMap;
+import com.ibm.icu.lang.UCharacter;
+import com.ibm.icu.text.SpoofChecker;
 
 /**
  * Characters displayed like ASCII letters: compatibility forms (fullwidth, mathematical alphanumerics, ligatures),
- * folded by NFKC, and the cyrillic and greek letters looking like latin ones.
+ * folded by NFKC, and the letters of other scripts confusable with latin ones, as the Unicode confusables data tells
+ * (UTS #39 skeleton: cyrillic, greek, armenian, cherokee...).
  */
 final class Homoglyphs {
-    private static final ImmutableMap<Integer, Character> LOOKALIKES = ImmutableMap.<Integer, Character>builder()
-        // Cyrillic
-        .put((int) 'а', 'a').put((int) 'е', 'e').put((int) 'о', 'o').put((int) 'р', 'p').put((int) 'с', 'c')
-        .put((int) 'у', 'y').put((int) 'х', 'x').put((int) 'ѕ', 's').put((int) 'і', 'i').put((int) 'ј', 'j')
-        .put((int) 'ԁ', 'd').put((int) 'ԛ', 'q').put((int) 'ԝ', 'w').put((int) 'һ', 'h').put((int) 'ӏ', 'l')
-        .put((int) 'ү', 'y').put((int) 'к', 'k')
-        .put((int) 'А', 'A').put((int) 'В', 'B').put((int) 'Е', 'E').put((int) 'К', 'K').put((int) 'М', 'M')
-        .put((int) 'Н', 'H').put((int) 'О', 'O').put((int) 'Р', 'P').put((int) 'С', 'C').put((int) 'Т', 'T')
-        .put((int) 'Х', 'X').put((int) 'Ѕ', 'S').put((int) 'І', 'I').put((int) 'Ј', 'J').put((int) 'Ү', 'Y')
-        .put((int) 'Ԛ', 'Q').put((int) 'Ԝ', 'W').put((int) 'Ӏ', 'I')
-        // Greek
-        .put((int) 'α', 'a').put((int) 'ο', 'o').put((int) 'ν', 'v').put((int) 'ρ', 'p').put((int) 'υ', 'u')
-        .put((int) 'ι', 'i').put((int) 'κ', 'k')
-        .put((int) 'Α', 'A').put((int) 'Β', 'B').put((int) 'Ε', 'E').put((int) 'Ζ', 'Z').put((int) 'Η', 'H')
-        .put((int) 'Ι', 'I').put((int) 'Κ', 'K').put((int) 'Μ', 'M').put((int) 'Ν', 'N').put((int) 'Ο', 'O')
-        .put((int) 'Ρ', 'P').put((int) 'Τ', 'T').put((int) 'Υ', 'Y').put((int) 'Χ', 'X')
-        // Latin
-        .put((int) 'ı', 'i')
-        .build();
+    private static final SpoofChecker SPOOF_CHECKER = new SpoofChecker.Builder().build();
+    // The skeleton of these is not an ASCII letter (eg: the one of к and κ is ĸ), or not the one they look like
+    private static final ImmutableMap<Integer, String> OVERRIDES = ImmutableMap.of(
+        (int) 'к', "k", // cyrillic ka
+        (int) 'κ', "k", // greek kappa
+        (int) 'Ԛ', "Q", // cyrillic qa
+        (int) 'ӏ', "l"); // cyrillic small palochka
 
     private Homoglyphs() {
     }
@@ -60,14 +51,28 @@ final class Homoglyphs {
         StringBuilder lookalike = new StringBuilder();
         Normalizer.normalize(token, Normalizer.Form.NFKC)
             .codePoints()
-            .forEach(codePoint -> {
-                Character letter = LOOKALIKES.get(codePoint);
-                if (letter != null) {
-                    lookalike.append(letter);
-                } else {
-                    lookalike.appendCodePoint(codePoint);
-                }
-            });
+            .forEach(codePoint -> lookalike.append(asciiLookalike(codePoint)));
         return lookalike.toString();
+    }
+
+    // The skeleton of a character, when made of ASCII letters: a letter with a diacritic is kept, as it displays so
+    private static String asciiLookalike(int codePoint) {
+        String character = Character.toString(codePoint);
+        if (codePoint < 128) {
+            return character;
+        }
+        String override = OVERRIDES.get(codePoint);
+        if (override != null) {
+            return override;
+        }
+        String skeleton = SPOOF_CHECKER.getSkeleton(character);
+        if (skeleton.isEmpty() || !skeleton.chars().allMatch(c -> c < 128 && Character.isLetter(c))) {
+            return character;
+        }
+        // The skeleton of I is l: an upper case letter looking like it stays I
+        if (skeleton.equals("l") && UCharacter.isUUppercase(codePoint)) {
+            return "I";
+        }
+        return skeleton;
     }
 }
