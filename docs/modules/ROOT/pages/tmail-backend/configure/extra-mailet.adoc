@@ -298,6 +298,9 @@ Users are read as `usersrepository.xml` defines them: by default, the matcher ne
 |`userBase`
 |DN under which users are searched, unless the condition gives one
 
+|`domains`
+|DN under which the users of a domain are searched, instead of the `userBase`
+
 |`userObjectClass`, `filter`
 |Only the entries James considers as users are searched
 

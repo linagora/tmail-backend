@@ -676,6 +676,37 @@ class LdapSuspiciousDisplayNameTest {
     }
 
     @Test
+    void shouldSearchTheUsersUnderTheBaseOfTheirDomain() throws Exception {
+        LDAPConnectionPool pool = new LDAPConnectionFactory(LdapRepositoryConfiguration.from(ldapRepositoryConfiguration(ldapContainer)))
+            .getLdapConnectionPool();
+        try {
+            pool.add("dn: ou=other,dc=james,dc=org", "objectClass: organizationalUnit", "ou: other");
+            pool.add("dn: uid=alice-other,ou=other,dc=james,dc=org",
+                "objectClass: inetOrgPerson",
+                "uid: alice-other",
+                "cn: alice-other",
+                "sn: Other",
+                "displayName: Alice Other",
+                "mail: alice@other.org");
+            HierarchicalConfiguration<ImmutableNode> configuration = ldapRepositoryConfiguration(ldapContainer);
+            configuration.addProperty("domains.other.org", "ou=other,dc=james,dc=org");
+            LdapSuspiciousDisplayName testee = new LdapSuspiciousDisplayName(
+                LdapRepositoryConfiguration.from(configuration), recipientRewriteTable);
+            testee.init(FakeMatcherConfig.builder()
+                .matcherName("LdapSuspiciousDisplayName")
+                .build());
+
+            Collection<MailAddress> matched = testee.match(mailWithFromDisplayName("Alice Other", SENDER, newAddress("bob@other.org"), RECIPIENT));
+
+            assertThat(matched).containsOnly(newAddress("bob@other.org"));
+        } finally {
+            pool.delete("uid=alice-other,ou=other,dc=james,dc=org");
+            pool.delete("ou=other,dc=james,dc=org");
+            pool.close();
+        }
+    }
+
+    @Test
     void shouldSearchOnlyTheUsersOfTheUsersRepository() throws Exception {
         // The filter of usersrepository.xml leaves John Doe out of the users
         HierarchicalConfiguration<ImmutableNode> configuration = ldapRepositoryConfiguration(ldapContainer);

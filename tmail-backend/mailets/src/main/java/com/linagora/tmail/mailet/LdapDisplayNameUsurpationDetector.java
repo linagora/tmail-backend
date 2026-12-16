@@ -67,6 +67,7 @@ import reactor.core.publisher.Flux;
  * <p>Users are read as {@code usersrepository.xml} defines them; the condition can override some of it:</p>
  * <ul>
  *   <li>{@code userBase}: the DN under which users are searched, the base of the condition when given;</li>
+ *   <li>{@code domains}: the DN under which the users of a domain are searched, instead of the {@code userBase};</li>
  *   <li>{@code userObjectClass} and {@code filter}: the entries searched are the users James knows;</li>
  *   <li>{@code usernameAttribute}, defaulting to {@code userIdAttribute}: the username of a user, compared with the
  *   authenticated user and the users who can send from the sender;</li>
@@ -194,7 +195,7 @@ public class LdapDisplayNameUsurpationDetector implements DisplayNameUsurpationD
             .collect(ImmutableList.toImmutableList());
     }
 
-    private boolean hasHomonym(Filter displayNameFilter) {
+    private boolean hasHomonym(Search displayNameFilter) {
         return !(searchHomonyms(displayNameFilter, 1) instanceof Homonyms.None);
     }
 
@@ -229,13 +230,13 @@ public class LdapDisplayNameUsurpationDetector implements DisplayNameUsurpationD
         };
     }
 
-    private boolean isSuspicious(Filter search, ImmutableSet<Username> vouchingUsers) {
+    private boolean isSuspicious(Search search, ImmutableSet<Username> vouchingUsers) {
         return switch (searchHomonyms(search, MAX_HOMONYMS)) {
             case Homonyms.None none -> false;
             case Homonyms.Few few -> vouchingUsers.stream().noneMatch(few::contains);
             // Too many to be listed: LDAP is asked whether one of the vouching users is among them
             case Homonyms.Many many -> vouchingUsers.isEmpty()
-                || !(searchHomonyms(Filter.createANDFilter(search, usernameFilter(vouchingUsers.asList())), MAX_HOMONYMS) instanceof Homonyms.Few vouching
+                || !(searchHomonyms(search.and(usernameFilter(vouchingUsers.asList())), MAX_HOMONYMS) instanceof Homonyms.Few vouching
                     && vouchingUsers.stream().anyMatch(vouching::contains));
         };
     }
@@ -246,8 +247,40 @@ public class LdapDisplayNameUsurpationDetector implements DisplayNameUsurpationD
             .collect(ImmutableList.toImmutableList()));
     }
 
-    private Homonyms searchHomonyms(Filter filter, int sizeLimit) {
-        SearchRequest request = new SearchRequest(userBase, SearchScope.SUB, filter, usernameAttribute);
+    // An LDAP search, under the base DNs of the tenants searched
+    private record Search(Filter filter, ImmutableSet<String> bases) {
+        Search and(Filter other) {
+            return new Search(Filter.createANDFilter(filter, other), bases);
+        }
+    }
+
+    private Homonyms searchHomonyms(Search search, int sizeLimit) {
+        boolean found = false;
+        ImmutableSet.Builder<String> usernames = ImmutableSet.builder();
+        for (String base : search.bases()) {
+            switch (searchHomonyms(base, search.filter(), sizeLimit)) {
+                case Homonyms.None none -> { }
+                case Homonyms.Many many -> {
+                    return many;
+                }
+                case Homonyms.Few few -> {
+                    found = true;
+                    usernames.addAll(few.usernames());
+                }
+            }
+        }
+        ImmutableSet<String> all = usernames.build();
+        if (!found) {
+            return new Homonyms.None();
+        }
+        if (all.size() > sizeLimit) {
+            return new Homonyms.Many();
+        }
+        return new Homonyms.Few(all);
+    }
+
+    private Homonyms searchHomonyms(String base, Filter filter, int sizeLimit) {
+        SearchRequest request = new SearchRequest(base, SearchScope.SUB, filter, usernameAttribute);
         request.setSizeLimit(sizeLimit);
         try {
             List<SearchResultEntry> entries = ldapConnectionPool.search(request).getSearchEntries();
@@ -286,12 +319,27 @@ public class LdapDisplayNameUsurpationDetector implements DisplayNameUsurpationD
             .collect(ImmutableList.toImmutableList()));
     }
 
-    private Filter createLdapFilter(Filter nameFilter, ImmutableSet<Domain> tenantDomains) {
-        return Filter.createANDFilter(Stream.of(
+    private Search createLdapFilter(Filter nameFilter, ImmutableSet<Domain> tenantDomains) {
+        return new Search(Filter.createANDFilter(Stream.of(
                 Stream.of(userFilter, nameFilter),
                 tenantFilter(tenantDomains).stream())
             .flatMap(filters -> filters)
-            .collect(ImmutableList.toImmutableList()));
+            .collect(ImmutableList.toImmutableList())),
+            bases(tenantDomains));
+    }
+
+    // The users of a domain are under its base DN (domains of usersrepository.xml), else under the user base. Without
+    // tenant, all of them are searched
+    private ImmutableSet<String> bases(ImmutableSet<Domain> tenantDomains) {
+        if (!configuration.supportsVirtualHosting() || tenantDomains.isEmpty()) {
+            return ImmutableSet.<String>builder()
+                .add(userBase)
+                .addAll(configuration.getPerDomainBaseDN().values())
+                .build();
+        }
+        return tenantDomains.stream()
+            .map(domain -> configuration.getPerDomainBaseDN().getOrDefault(domain, userBase))
+            .collect(ImmutableSet.toImmutableSet());
     }
 
     // "Jоhn", its "о" being cyrillic, displays as "John": it is searched as it is written, or as it displays
