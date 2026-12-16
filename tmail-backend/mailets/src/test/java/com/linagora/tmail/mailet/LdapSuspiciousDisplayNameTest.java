@@ -579,6 +579,24 @@ class LdapSuspiciousDisplayNameTest {
     }
 
     @Test
+    void shouldMatchADisplayNameOfCyrillicLookalikes() throws Exception {
+        LdapSuspiciousDisplayName testee = buildTestee(USER_BASE);
+
+        Collection<MailAddress> matched = testee.match(mailWithFromDisplayName("J\u043Ehn D\u043Ee", SENDER));
+
+        assertThat(matched).containsOnly(RECIPIENT);
+    }
+
+    @Test
+    void shouldMatchAFullwidthDisplayName() throws Exception {
+        LdapSuspiciousDisplayName testee = buildTestee(USER_BASE);
+
+        Collection<MailAddress> matched = testee.match(mailWithFromDisplayName("\uFF2A\uFF4F\uFF48\uFF4E Doe", SENDER));
+
+        assertThat(matched).containsOnly(RECIPIENT);
+    }
+
+    @Test
     void shouldSearchOnlyTheUsersOfTheUsersRepository() throws Exception {
         // The filter of usersrepository.xml leaves John Doe out of the users
         HierarchicalConfiguration<ImmutableNode> configuration = ldapRepositoryConfiguration(ldapContainer);

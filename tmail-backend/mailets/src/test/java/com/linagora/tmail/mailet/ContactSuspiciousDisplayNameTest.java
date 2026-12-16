@@ -235,6 +235,34 @@ class ContactSuspiciousDisplayNameTest {
     }
 
     @Test
+    void shouldMatchADisplayNameOfCyrillicLookalikes() throws Exception {
+        personalContact(BOB, EXTERNAL_JOHN, "John", "Doe");
+
+        Collection<MailAddress> matched = testee.match(mail("J\u043Ehn D\u043Ee", ATTACKER, BOB));
+
+        assertThat(matched).containsOnly(BOB);
+    }
+
+    @Test
+    void shouldMatchAFullwidthDisplayName() throws Exception {
+        personalContact(BOB, EXTERNAL_JOHN, "John", "Doe");
+
+        Collection<MailAddress> matched = testee.match(mail("\uFF2A\uFF4F\uFF48\uFF4E Doe", ATTACKER, BOB));
+
+        assertThat(matched).containsOnly(BOB);
+    }
+
+    @Test
+    void shouldMatchTheNameOfACyrillicContact() throws Exception {
+        // Written as the contact, not folded away from it
+        personalContact(BOB, EXTERNAL_JOHN, "\u0418\u0432\u0430\u043D", "\u041F\u0435\u0442\u0440\u043E\u0432");
+
+        Collection<MailAddress> matched = testee.match(mail("\u0418\u0432\u0430\u043D \u041F\u0435\u0442\u0440\u043E\u0432", ATTACKER, BOB));
+
+        assertThat(matched).containsOnly(BOB);
+    }
+
+    @Test
     void shouldNotMatchWithoutDisplayName() throws Exception {
         personalContact(BOB, EXTERNAL_JOHN, "John", "Doe");
 

@@ -261,6 +261,9 @@ When the matcher sets another header, remove that one instead.
 1. Builds an LDAP AND-substring filter: `(&(displayName=*token1*)(displayName=*token2*)...)`.
    Because the filter applies to a *single* LDAP entry, partial token combinations such as `Alice Doe`
    or `John Martin` do not match a user named `John Doe`.
+   A word holding characters looking like ASCII letters (cyrillic or greek lookalikes such as the `о`
+   of `Jоhn`, fullwidth or mathematical forms) is searched as it is written, or as it displays:
+   `Jоhn Doe` matches `John Doe`, in the same search.
 2. Searches the configured user base for homonyms:
    * *External email*: any homonym flags the email.
    * *Authenticated email*: not flagged when the authenticated user, or the user of the `From`
@@ -340,6 +343,10 @@ name holds every token, accents and case ignored (`Jean Doe` does not match `Jea
   considered, and the `From` address of an external email no longer vouches: a personal contact
   collected from an email of the attacker can not vouch for the name of a colleague, and an external
   email can not take it.
+
+* A display name holding characters looking like ASCII letters (cyrillic or greek lookalikes such as
+  the `о` of `Jоhn`, fullwidth or mathematical forms) is looked for as it is written, and as it
+  displays: a second autocompletion when the searched word differs.
 
 The matcher condition has the following optional syntax:
 
