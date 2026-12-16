@@ -37,6 +37,8 @@ import org.apache.mailet.base.test.FakeMail;
 import org.apache.mailet.base.test.FakeMatcherConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.linagora.tmail.james.jmap.contact.ContactFields;
 import com.linagora.tmail.james.jmap.contact.InMemoryEmailAddressContactSearchEngine;
@@ -201,6 +203,99 @@ class ContactSuspiciousDisplayNameTest {
         assertThat(matched).containsOnly(BOB);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "Jo\uFE0Fhn Doe", // variation selector
+        "Jo\uDB40\uDD00hn Doe", // variation selector supplement
+        "Jo\u034Fhn Doe", // combining grapheme joiner
+        "John\u3164Doe", // hangul filler
+        "John\u115FDoe", // hangul choseong filler
+        "John\uFFA0Doe", // halfwidth hangul filler
+        "John\u2800Doe"}) // braille blank
+    void shouldMatchADisplayNameHoldingCharactersDisplayingAsNothingOrAsASpace(String displayName) throws Exception {
+        personalContact(BOB, EXTERNAL_JOHN, "John", "Doe");
+
+        Collection<MailAddress> matched = testee.match(mail(displayName, ATTACKER, BOB));
+
+        assertThat(matched).containsOnly(BOB);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "\u202EeoD nhoJ", // right to left override
+        "\u202DJohn Doe"}) // left to right override
+    void shouldMatchADisplayNameReorderingItsText(String displayName) throws Exception {
+        // Displayed in another order than written: suspicious without search
+        Collection<MailAddress> matched = testee.match(mail(displayName, ATTACKER, BOB));
+
+        assertThat(matched).containsOnly(BOB);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "\u202B\u0645\u062D\u0645\u062F \u0639\u0644\u064A\u202C", // an arabic name in a right to left embedding
+        "\u2067\u0645\u062D\u0645\u062F \u0639\u0644\u064A\u2069", // an arabic name in a right to left isolate
+        "\u202C"}) // a lone pop directional formatting
+    void shouldNotMatchADisplayNameWithAnEmbeddingOrAnIsolate(String displayName) throws Exception {
+        // The letters are displayed in the order they are written
+        Collection<MailAddress> matched = testee.match(mail(displayName, ATTACKER, BOB));
+
+        assertThat(matched).isEmpty();
+    }
+
+    @Test
+    void shouldMatchAnEmbeddedDisplayNameOfAContact() throws Exception {
+        // Dropped, the embedding does not hide the name
+        personalContact(BOB, EXTERNAL_JOHN, "John", "Doe");
+
+        Collection<MailAddress> matched = testee.match(mail("\u202BJohn Doe\u202C", ATTACKER, BOB));
+
+        assertThat(matched).containsOnly(BOB);
+    }
+
+    @Test
+    void shouldNotMatchADisplayNameWithADirectionMark() throws Exception {
+        // A mark does not reorder the text
+        Collection<MailAddress> matched = testee.match(mail("\u200FJohn Doe", ATTACKER, BOB));
+
+        assertThat(matched).isEmpty();
+    }
+
+    @Test
+    void shouldMatchAFromHeaderWithSeveralAddresses() throws Exception {
+        // A client may display any of them
+        MimeMessage message = MimeMessageBuilder.mimeMessageBuilder()
+            .addHeader("From", "<noreply@partner.org>, \"Nobody Known\" <attacker@evil.com>")
+            .build();
+
+        Collection<MailAddress> matched = testee.match(mail(message, ATTACKER, BOB));
+
+        assertThat(matched).containsOnly(BOB);
+    }
+
+    @Test
+    void shouldMatchSeveralFromHeaders() throws Exception {
+        MimeMessage message = MimeMessageBuilder.mimeMessageBuilder()
+            .addHeader("From", "<noreply@partner.org>")
+            .addHeader("From", "\"Nobody Known\" <attacker@evil.com>")
+            .build();
+
+        Collection<MailAddress> matched = testee.match(mail(message, ATTACKER, BOB));
+
+        assertThat(matched).containsOnly(BOB);
+    }
+
+    @Test
+    void shouldNotMatchAFromHeaderWithoutAddress() throws Exception {
+        MimeMessage message = MimeMessageBuilder.mimeMessageBuilder()
+            .addHeader("From", "undisclosed-senders:;")
+            .build();
+
+        Collection<MailAddress> matched = testee.match(mail(message, ATTACKER, BOB));
+
+        assertThat(matched).isEmpty();
+    }
+
     @Test
     void shouldMatchWhenTheCandidatesAreTruncated() throws Exception {
         // The namesake may be among the contacts left out
@@ -308,9 +403,12 @@ class ContactSuspiciousDisplayNameTest {
     }
 
     private static FakeMail mail(String displayName, MailAddress from, MailAddress... recipients) throws Exception {
-        MimeMessage message = MimeMessageBuilder.mimeMessageBuilder()
+        return mail(MimeMessageBuilder.mimeMessageBuilder()
             .addFrom(new InternetAddress(from.asString(), displayName))
-            .build();
+            .build(), from, recipients);
+    }
+
+    private static FakeMail mail(MimeMessage message, MailAddress from, MailAddress... recipients) throws Exception {
         return FakeMail.builder()
             .name("test")
             .sender(from)

@@ -179,14 +179,22 @@ added for them only.
 
 === Common behaviour
 
-1. Parses the `From` header display name using MIME4J
-2. Strips punctuation (`()[]{}.,<>:;`) from each token, removes tokens shorter than 3 characters
-   and removes configurable stop words (default: `Mr`, `Mme`, `Mrs`, `Ms`, `Dr`, `M`, `Me`, `Prof`)
-3. Reads the origin of the email from the attributes James sets, never from its addresses: authenticated
+1. Parses the `From` header display name using MIME4J. An email with several `From` headers, or
+   several addresses in its `From` header, is suspicious to every recipient: which one a client
+   displays is unknown.
+2. Splits the display name into words. Punctuation (`()[]{}.,<>:;"'`) separates words, as does any
+   character displaying as a space (white spaces, hangul fillers, braille blank). Characters displaying
+   as nothing are dropped (format characters such as the zero width space, variation selectors, the
+   combining grapheme joiner): `Jo\u200Bhn` is `John`.
+3. Removes configurable stop words (default: `Mr`, `Mme`, `Mrs`, `Ms`, `Dr`, `M`, `Me`, `Prof`). The
+   words of 3 characters or more are searched; a name of shorter words only is searched by its words.
+4. Reads the origin of the email from the attributes James sets, never from its addresses: authenticated
    (SMTP AUTH or JMAP user), internal (sent by a mailet, or relayed for an authorized network) or external
-
-4. A display name of more than 128 characters or 16 words is suspicious to every recipient, without
-   search: it is no one's name, and searching it would be costly.
+5. A display name of more than 128 characters or 16 words is suspicious to every recipient, without
+   search: it is no one's name, and searching it would be costly. So is a display name holding a
+   bidirectional override (U+202D, U+202E): it displays its letters in another order than written,
+   `U+202E eoD nhoJ` displays as `John Doe`. Embeddings and isolates, which do not reverse the letters
+   (eg: around an arabic name), are dropped as invisible.
 
 === Trust assumptions
 
