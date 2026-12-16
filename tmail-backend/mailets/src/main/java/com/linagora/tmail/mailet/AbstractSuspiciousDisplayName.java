@@ -1,0 +1,200 @@
+/********************************************************************
+ *  As a subpart of Twake Mail, this file is edited by Linagora.    *
+ *                                                                  *
+ *  https://twake-mail.com/                                         *
+ *  https://linagora.com                                            *
+ *                                                                  *
+ *  This file is subject to The Affero Gnu Public License           *
+ *  version 3.                                                      *
+ *                                                                  *
+ *  https://www.gnu.org/licenses/agpl-3.0.en.html                   *
+ *                                                                  *
+ *  This program is distributed in the hope that it will be         *
+ *  useful, but WITHOUT ANY WARRANTY; without even the implied      *
+ *  warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR         *
+ *  PURPOSE. See the GNU Affero General Public License for          *
+ *  more details.                                                   *
+ ********************************************************************/
+
+package com.linagora.tmail.mailet;
+
+import java.util.Collection;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+import jakarta.mail.MessagingException;
+import jakarta.mail.internet.AddressException;
+
+import org.apache.james.core.MailAddress;
+import org.apache.james.core.Username;
+import org.apache.james.mime4j.dom.address.Mailbox;
+import org.apache.james.mime4j.field.address.LenientAddressParser;
+import org.apache.mailet.AttributeName;
+import org.apache.mailet.AttributeUtils;
+import org.apache.mailet.Mail;
+import org.apache.mailet.base.GenericMatcher;
+
+import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.Splitter;
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
+import com.linagora.tmail.mailet.DisplayNameUsurpationDetector.Origin;
+import com.linagora.tmail.mailet.DisplayNameUsurpationDetector.Sender;
+
+import reactor.core.publisher.Flux;
+
+/**
+ * Matches the recipients to whom the display name of the From header looks like the one of somebody else, as a
+ * {@link DisplayNameUsurpationDetector} tells.
+ *
+ * <p>The display name is tokenized: punctuation stripped, tokens shorter than 3 characters and stop words left out.
+ * The stop words are given by the {@code stopWords} parameter of the condition, a comma separated list
+ * (default: Mr, Mme, Mrs, Ms, Dr, M, Me, Prof).</p>
+ *
+ * <p>A display name of more than {@value #MAX_DISPLAY_NAME_LENGTH} characters or {@value #MAX_DISPLAY_NAME_WORDS} words
+ * is suspicious to every recipient, without search.</p>
+ *
+ * <p>The origin of the mail is read from its trusted attributes, never from its addresses: authenticated (SMTP AUTH,
+ * JMAP), internal (sent by a mailet, relayed for an authorized network) or external.</p>
+ *
+ * <p>Condition: {@code [<base>][?<parameter>=<value>[&...]]}, the base and the other parameters being the ones of the
+ * detector.</p>
+ */
+public abstract class AbstractSuspiciousDisplayName extends GenericMatcher {
+    private static final AttributeName SMTP_IS_AUTH_NETWORK = AttributeName.of("org.apache.james.SMTPIsAuthNetwork");
+    private static final ImmutableSet<String> DEFAULT_STOP_WORDS =
+        ImmutableSet.of("mr", "mme", "mrs", "ms", "dr", "m", "me", "prof");
+    private static final Pattern PUNCTUATION = Pattern.compile("[()\\[\\]{}.,<>:;\"']");
+    // Invisible characters (eg: zero width space) are dropped, any space (eg: non breaking) separates words
+    private static final Pattern INVISIBLE = Pattern.compile("\\p{Cf}");
+    private static final Pattern SPACES = Pattern.compile("[\\s\\p{Z}]+");
+
+    // A display name beyond either is suspicious: it is no one's name, and searching it would be costly
+    @VisibleForTesting
+    static final int MAX_DISPLAY_NAME_LENGTH = 128;
+    @VisibleForTesting
+    static final int MAX_DISPLAY_NAME_WORDS = 16;
+
+    private ImmutableSet<String> stopWords;
+    private DisplayNameUsurpationDetector detector;
+
+    @Override
+    public void init() throws MessagingException {
+        String condition = getCondition() != null ? getCondition().trim() : "";
+        int queryStart = condition.indexOf('?');
+        String base = (queryStart == -1 ? condition : condition.substring(0, queryStart)).trim();
+        String queryString = queryStart == -1 ? "" : condition.substring(queryStart + 1);
+
+        stopWords = parseParameter(queryString, "stopWords")
+            .map(csv -> Splitter.on(',').trimResults().omitEmptyStrings()
+                .splitToStream(csv)
+                .map(word -> word.toLowerCase(Locale.ROOT))
+                .collect(ImmutableSet.toImmutableSet()))
+            .orElse(DEFAULT_STOP_WORDS);
+        detector = createDetector(base, queryString);
+    }
+
+    /**
+     * @param base the condition before its parameters, empty when absent
+     * @param queryString the parameters of the condition, empty when absent
+     */
+    protected abstract DisplayNameUsurpationDetector createDetector(String base, String queryString) throws MessagingException;
+
+    @Override
+    public Collection<MailAddress> match(Mail mail) throws MessagingException {
+        Optional<Mailbox> from = extractFrom(mail);
+        Optional<String> displayName = from
+            .map(Mailbox::getName)
+            .filter(name -> name != null && !name.isBlank());
+        if (displayName.filter(AbstractSuspiciousDisplayName::isOversized).isPresent()) {
+            return mail.getRecipients();
+        }
+        List<String> tokens = displayName
+            .map(this::tokenize)
+            .orElse(ImmutableList.of());
+        if (tokens.isEmpty()) {
+            return ImmutableList.of();
+        }
+        Sender sender = new Sender(tokens, from.flatMap(AbstractSuspiciousDisplayName::asMailAddress), origin(mail));
+        return Flux.from(detector.suspiciousRecipients(sender, mail.getRecipients()))
+            .collect(ImmutableList.toImmutableList())
+            .block();
+    }
+
+    private Optional<Mailbox> extractFrom(Mail mail) throws MessagingException {
+        String[] fromHeaders = mail.getMessage().getHeader("From");
+        if (fromHeaders == null || fromHeaders.length == 0) {
+            return Optional.empty();
+        }
+        return LenientAddressParser.DEFAULT
+            .parseAddressList(fromHeaders[0])
+            .flatten()
+            .stream()
+            .findFirst();
+    }
+
+    private static Optional<MailAddress> asMailAddress(Mailbox mailbox) {
+        try {
+            return Optional.of(new MailAddress(mailbox.getAddress()));
+        } catch (AddressException e) {
+            return Optional.empty();
+        }
+    }
+
+    private static boolean isOversized(String displayName) {
+        return displayName.length() > MAX_DISPLAY_NAME_LENGTH
+            || words(displayName).count() > MAX_DISPLAY_NAME_WORDS;
+    }
+
+    /**
+     * The words of a name, as a mail client displays them: punctuation and invisible characters left out
+     */
+    static Stream<String> words(String name) {
+        String visible = INVISIBLE.matcher(name).replaceAll("");
+        return SPACES.splitAsStream(PUNCTUATION.matcher(visible).replaceAll(" "))
+            .filter(word -> !word.isEmpty());
+    }
+
+    private List<String> tokenize(String displayName) {
+        return words(displayName)
+            .filter(token -> token.length() >= 3)
+            .filter(token -> !stopWords.contains(token.toLowerCase(Locale.ROOT)))
+            .collect(ImmutableList.toImmutableList());
+    }
+
+    private static Origin origin(Mail mail) {
+        Optional<Username> authenticatedUser = Stream.of(Mail.SMTP_AUTH_USER, Mail.JMAP_AUTH_USER)
+            .flatMap(name -> AttributeUtils.getValueAndCastFromMail(mail, name, String.class).stream())
+            .flatMap(value -> parseUsername(value).stream())
+            .findFirst();
+        if (authenticatedUser.isPresent()) {
+            return new Origin.Authenticated(authenticatedUser.get());
+        }
+        if (mail.getAttribute(Mail.SENT_BY_MAILET_ATTRIBUTE.getName()).isPresent()
+            || AttributeUtils.getValueAndCastFromMail(mail, SMTP_IS_AUTH_NETWORK, Boolean.class).orElse(false)) {
+            return new Origin.Internal();
+        }
+        return new Origin.External();
+    }
+
+    private static Optional<Username> parseUsername(String value) {
+        try {
+            return Optional.of(Username.of(value));
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
+    }
+
+    protected static Optional<String> parseParameter(String queryString, String name) {
+        String prefix = name.toLowerCase(Locale.ROOT) + "=";
+        return Splitter.on('&').trimResults().omitEmptyStrings()
+            .splitToStream(queryString)
+            .filter(pair -> pair.toLowerCase(Locale.ROOT).startsWith(prefix))
+            .findFirst()
+            .map(pair -> pair.substring(prefix.length()).trim())
+            .filter(value -> !value.isBlank());
+    }
+}

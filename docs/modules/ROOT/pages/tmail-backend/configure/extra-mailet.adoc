@@ -153,44 +153,126 @@ To gradually increase sending volume when warming up a new IP address:
 </mailet>
 ....
 
-== SuspiciousDisplayName
+== LdapSuspiciousDisplayName and ContactSuspiciousDisplayName
 
 === Purpose
 
-The `SuspiciousDisplayName` matcher detects display name usurpation: an external sender sets a
-`From` display name that matches the LDAP `displayName` of a local user, making the email appear
-to come from a trusted colleague.
+These matchers detect display name usurpation: a sender sets a `From` display name that is the one
+of somebody else, making the email appear to come from a trusted person. Two implementations can be
+switched by changing the matcher name:
+
+* `LdapSuspiciousDisplayName` protects the users of the directory: the display name is searched
+  among their LDAP `displayName`. `SuspiciousDisplayName`, its former name, still works.
+* `ContactSuspiciousDisplayName` protects the contacts of each recipient, as the contact
+  autocompletion of Twake Mail knows them (the contacts of its domain, and its personal ones). It
+  does not rely on LDAP.
 
 Use cases:
 
-* *Phishing detection*: Flag inbound emails where the display name impersonates a known internal
-  user
+* *Phishing detection*: Flag emails where the display name impersonates a colleague or a known
+  correspondent
 * *Security pipeline*: Route suspicious emails to a quarantine processor or add a warning header
   before delivery
 
-=== How it works
+Only the recipients to whom the email is suspicious are matched: a header added by the mailet is
+added for them only.
 
-For each email the matcher:
+=== Common behaviour
 
 1. Parses the `From` header display name using MIME4J
 2. Strips punctuation (`()[]{}.,<>:;`) from each token, removes tokens shorter than 3 characters
    and removes configurable stop words (default: `Mr`, `Mme`, `Mrs`, `Ms`, `Dr`, `M`, `Me`, `Prof`)
-3. Builds an LDAP AND-substring filter: `(&(displayName=*token1*)(displayName=*token2*)...)`
-4. Searches the configured user base — because the filter applies to a *single* LDAP entry,
-   partial token combinations such as `Alice Doe` or `John Martin` do not match a user named
-   `John Doe`
-5. If a match is found, additionally checks whether the LDAP user of that entry can send from the
-   envelope sender, as `CanSendFrom` tells: their own address or one of their aliases. A legitimate
-   user sending with their own display name, from their address or an alias, is not flagged. The
-   user is read from the `usernameAttribute` of `usersrepository.xml`, defaulting to its
-   `userIdAttribute`.
+3. Reads the origin of the email from the attributes James sets, never from its addresses: authenticated
+   (SMTP AUTH or JMAP user), internal (sent by a mailet, or relayed for an authorized network) or external
 
-=== Configuration
+4. A display name of more than 128 characters or 16 words is suspicious to every recipient, without
+   search: it is no one's name, and searching it would be costly.
 
-The matcher condition has the following optional syntax:
+=== Trust assumptions
+
+The matchers trust the `From` header and the attributes James sets. Their protection holds as long as
+the deployment backs them:
+
+[cols="1,2,2", options="header"]
+|===
+|Assumption
+|Else
+|Configuration
+
+|The `From` header of an authenticated user is one they may send from
+|An authenticated user takes the name *and* the address of a colleague, unflagged
+|JMAP checks it. For SMTP, the `SenderAuthIdentifyVerificationHook`, loaded by
+ `CoreCmdHandlerLoader`, checks the `From` header of an authenticated user as `CanSendFrom` tells,
+ when `verifyIdentity` of `smtpserver.xml` is `true` or `relaxed`. The default `smtpserver.xml`
+ sets it on every server: `relaxed` on port 25, `true` on ports 465 and 587. Do not set it to `false`.
+
+|The `From` header of an external email is authentic
+|A spoofed `From` equal to the address of a known contact vouches for the sender
+|DMARC enforced on inbound email (eg: with Rspamd, `reject` or quarantine on DMARC failure)
+
+|Only trusted clients relay from authorized networks
+|External email relayed from an authorized network is considered internal: its `From` vouches
+|`authorizedAddresses` of `smtpserver.xml` restricted to the applications relaying through James,
+ not to a front MTA reinjecting inbound email
+
+|The verdict is not visible to the sender
+|Rejecting or bouncing suspicious email tells the sender whether a name is known: an oracle
+|Only mark (header) or quarantine silently, never reject nor bounce
+
+|The header set by the matcher is not forged by the sender
+|The sender sets the header itself, misleading clients relying on it
+|Remove the header from every incoming email before the matcher (see below)
+|===
+
+=== LdapSuspiciousDisplayName
+
+1. Builds an LDAP AND-substring filter: `(&(displayName=*token1*)(displayName=*token2*)...)`.
+   Because the filter applies to a *single* LDAP entry, partial token combinations such as `Alice Doe`
+   or `John Martin` do not match a user named `John Doe`.
+2. Searches the configured user base for homonyms:
+   * *External email*: any homonym flags the email.
+   * *Authenticated email*: not flagged when the authenticated user, or the user of the `From`
+     address, is a homonym. The authenticated user may change their display name, and send under it
+     from any address they can send from (an alias, a team mailbox), but not take the one of another
+     user, even one sending from the same team mailbox. A delegate sends under the name of the
+     delegator from the delegator's address. SMTP (`verifyIdentity`) and JMAP check the authenticated
+     user can send from the `From` address.
+   * *Internal email* (sent by a mailet, relayed for an authorized network): not flagged when the user
+     of the `From` address is a homonym.
+3. With virtual hosting, homonyms are searched in the domain of each recipient, and only the
+   recipients whose domain has one are flagged: a sender learns nothing about the users of another
+   domain. For an authenticated email, the domain of the authenticated user is searched too.
+4. The domain of a user is read from its mail attribute (the `usernameAttribute` of
+   `usersrepository.xml` by default): it must hold the address of the user, else the user is not
+   protected. A domain alias or a domain mapping is replaced by the domain it maps to.
+5. The cost is bounded: a few searches per recipient domain. At most 16 homonyms are listed; beyond,
+   LDAP is asked whether the (at most two) vouching users are among them.
+
+Users are read as `usersrepository.xml` defines them: by default, the matcher needs no parameter.
+
+[cols="1,3", options="header"]
+|===
+|`usersrepository.xml`
+|Use
+
+|`userBase`
+|DN under which users are searched, unless the condition gives one
+
+|`userObjectClass`, `filter`
+|Only the entries James considers as users are searched
+
+|`usernameAttribute` (default: `userIdAttribute`)
+|Username of an entry, compared with the authenticated user and the user of the `From` address.
+ Single valued, as for James. Also the default mail attribute.
+
+|`supportsVirtualHosting`
+|Whether homonyms are searched by tenant
+|===
+
+The matcher condition has the following optional syntax, overriding some of it:
 
 ....
-SuspiciousDisplayName[=<userBase>][?stopWords=<csv>]
+LdapSuspiciousDisplayName[=<userBase>][?stopWords=<csv>][&mailAttribute=<attribute>]
 ....
 
 [cols="1,1,3", options="header"]
@@ -207,33 +289,57 @@ SuspiciousDisplayName[=<userBase>][?stopWords=<csv>]
 |`Mr,Mme,Mrs,Ms,Dr,M,Me,Prof`
 |Comma-separated list of tokens to ignore during tokenization (case-insensitive).
  Providing this parameter *replaces* the default list entirely.
+
+|`mailAttribute`
+|`usernameAttribute` from `usersrepository.xml`
+|LDAP attribute holding the address of a user, telling its domain with virtual hosting. It must hold
+ the address of the user, else the user is not protected. Several values are allowed.
 |===
+
+=== ContactSuspiciousDisplayName
+
+For each recipient, its contacts bearing the display name are looked for: a contact bears it when its
+name holds every token, accents and case ignored (`Jean Doe` does not match `Jeanne Doe`).
+
+* No such contact: the recipient is not matched. A name unknown to the recipient is not flagged.
+* Otherwise the recipient is matched unless one of them has the address of the `From` header, or of
+  the authenticated user (who may send from an alias or a team mailbox under their own name).
+* When a contact of the domain bears the display name, only the contacts of the domain are
+  considered, and the `From` address of an external email no longer vouches: a personal contact
+  collected from an email of the attacker can not vouch for the name of a colleague, and an external
+  email can not take it.
+
+The matcher condition has the following optional syntax:
+
+....
+ContactSuspiciousDisplayName[=?stopWords=<csv>]
+....
 
 ==== Examples
 
-*Minimal — uses configured userBase and default stop words:*
+*LDAP — uses configured userBase and default stop words:*
 
 ....
-<mailet match="SuspiciousDisplayName" class="SetMimeHeader">
+<mailet match="LdapSuspiciousDisplayName" class="SetMimeHeader">
   <name>X-Suspicious-DisplayName</name>
   <value>true</value>
 </mailet>
 ....
 
-*Explicit userBase:*
+*LDAP — custom stop words (replaces defaults):*
 
 ....
-<mailet match="SuspiciousDisplayName=ou=people,dc=james,dc=org" class="SetMimeHeader">
-  <name>X-Suspicious-DisplayName</name>
-  <value>true</value>
-</mailet>
-....
-
-*Custom stop words (replaces defaults):*
-
-....
-<mailet match="SuspiciousDisplayName=ou=people,dc=james,dc=org?stopWords=Mr,Mme,Mrs,Dr,Prof"
+<mailet match="LdapSuspiciousDisplayName=ou=people,dc=james,dc=org?stopWords=Mr,Mme,Mrs,Dr,Prof"
         class="SetMimeHeader">
+  <name>X-Suspicious-DisplayName</name>
+  <value>true</value>
+</mailet>
+....
+
+*Contacts:*
+
+....
+<mailet match="ContactSuspiciousDisplayName" class="SetMimeHeader">
   <name>X-Suspicious-DisplayName</name>
   <value>true</value>
 </mailet>
