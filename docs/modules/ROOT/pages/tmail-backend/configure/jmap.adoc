@@ -51,6 +51,18 @@ Example: `emailRecoveryAction.restorationHorizon=10d`
 | `support.httpLink`
 | Optional. Configures the support contact HTTP link. Example: `https://my-domain.com/support`. Cannot be configured at the same time as `support.mail.address`.
 
+| `applicative.accounts.enabled`
+| Optional, defaults to `false`. Advertises the `com:linagora:params:applicative:accounts` capability in the JMAP session.
+
+| `applicative.accounts.applyWhen`
+| Optional, defaults to all users. Fully qualified class name of an `ApplyWhenFilter` selecting the users the applicative accounts capability is advertised to. Example: `com.linagora.tmail.saas.filter.SaaSPayingUser`.
+
+| `applicative.accounts.url`
+| Optional. The page creating applicative accounts, advertised in the capability. Example: `https://settings.domain.tld/#/app-accounts/new`.
+
+| `applicative.accounts.use.intent`
+| Optional, defaults to `false`. Tells clients to create applicative accounts through a Twake Workplace intent.
+
 | `unauthenticated.blob.access.token.ttl`
 | Optional. Configures the TTL of unauthenticated blob access tokens, in seconds. Example: `300`. Defaults to 300 seconds.
 

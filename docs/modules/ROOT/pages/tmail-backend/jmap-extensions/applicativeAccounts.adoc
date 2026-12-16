@@ -1,0 +1,44 @@
+= Applicative accounts
+:navtitle: applicative accounts
+
+Applicative accounts are credentials dedicated to a third party mail client (Thunderbird, Outlook, Apple Mail...),
+created in the Twake Workplace settings. Twake Mail clients can point users to the page where they create one.
+
+This extension lets the server tell its clients whether a user can use applicative accounts, and how to reach the
+page creating them. As it can depend on the user (eg only paying SaaS users), it is advertised in the JMAP session.
+
+== Additions to the capabilities object
+
+Servers supporting applicative accounts for a user advertise it through the session capabilities:
+....
+com:linagora:params:applicative:accounts
+....
+
+The capability is absent when applicative accounts are not enabled for this user.
+
+The associated object have the following fields:
+
+- `useIntent`: *Boolean*. Whether the client should create applicative accounts through a Twake Workplace intent
+rather than by linking the settings page.
+- `url`: *String* (optional). The page creating applicative accounts, for deployments not relying on the Twake Workplace
+settings. Absent when not configured: the client then uses the Twake Workplace settings.
+
+Example:
+
+....
+"com:linagora:params:applicative:accounts": {
+  "useIntent": false,
+  "url": "https://settings.domain.tld/#/app-accounts/new"
+}
+....
+
+== Configuration
+
+In `jmap.properties`:
+
+- `applicative.accounts.enabled`: Optional, defaults to `false`. When `false` the capability is never advertised.
+- `applicative.accounts.applyWhen`: Optional, defaults to all users. Fully qualified class name of an `ApplyWhenFilter`
+selecting the users the capability is advertised to. For instance `com.linagora.tmail.saas.filter.SaaSPayingUser`
+restricts it to paying SaaS users.
+- `applicative.accounts.url`: Optional. The page creating applicative accounts, see `url` above.
+- `applicative.accounts.use.intent`: Optional, defaults to `false`. See `useIntent` above.

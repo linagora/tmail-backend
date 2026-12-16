@@ -169,6 +169,7 @@ import com.linagora.tmail.event.TmailEventModule;
 import com.linagora.tmail.healthcheck.TasksHeathCheckModule;
 import com.linagora.tmail.imap.TMailIMAPModule;
 import com.linagora.tmail.james.app.module.UnauthenticatedBlobAccessModuleChooser;
+import com.linagora.tmail.james.jmap.ApplicativeAccountsCapabilitiesModule;
 import com.linagora.tmail.james.jmap.ContactSupportCapabilitiesModule;
 import com.linagora.tmail.james.jmap.TMailJMAPModule;
 import com.linagora.tmail.james.jmap.contact.RabbitMQEmailAddressContactModule;
@@ -349,6 +350,7 @@ public class DistributedServer {
         new LabelMethodModule(),
         new JmapSettingsMethodModule(),
         new ContactSupportCapabilitiesModule(),
+        new ApplicativeAccountsCapabilitiesModule(),
         new DownloadAllRoutesModule(),
         new MailboxClearMethodModule(),
         new FolderFilteringActionMethodModule())

@@ -156,6 +156,7 @@ import com.linagora.tmail.healthcheck.TasksHeathCheckModule;
 import com.linagora.tmail.imap.TMailIMAPModule;
 import com.linagora.tmail.james.app.module.PostgresUnauthenticatedBlobAccessModuleChooser;
 import com.linagora.tmail.james.app.modules.jmap.MemoryTmailEventBusModule;
+import com.linagora.tmail.james.jmap.ApplicativeAccountsCapabilitiesModule;
 import com.linagora.tmail.james.jmap.TMailJMAPModule;
 import com.linagora.tmail.james.jmap.contact.InMemoryEmailAddressContactSearchEngineModule;
 import com.linagora.tmail.james.jmap.contact.RabbitMQEmailAddressContactModule;
@@ -373,6 +374,7 @@ public class PostgresTmailServer {
         new EmailRecoveryActionMethodModule(),
         new LabelMethodModule(),
         new JmapSettingsMethodModule(),
+        new ApplicativeAccountsCapabilitiesModule(),
         new PublicAssetsModule(),
         new MailboxClearMethodModule(),
         new PostgresKeywordEmailQueryViewModule(),

@@ -91,6 +91,7 @@ import com.linagora.tmail.james.app.modules.jmap.MemoryLabelRepositoryModule;
 import com.linagora.tmail.james.app.modules.jmap.MemoryTmailEventBusModule;
 import com.linagora.tmail.james.app.modules.jmap.MemoryUnauthenticatedDownloadTokenRepositoryModule;
 import com.linagora.tmail.james.app.modules.jmap.PublicAssetsMemoryModule;
+import com.linagora.tmail.james.jmap.ApplicativeAccountsCapabilitiesModule;
 import com.linagora.tmail.james.jmap.ContactSupportCapabilitiesModule;
 import com.linagora.tmail.james.jmap.TMailJMAPModule;
 import com.linagora.tmail.james.jmap.blob.UnauthenticatedBlobAccessJmapModule;
@@ -196,6 +197,7 @@ public class MemoryServer {
         new MailboxResourcesLocationRoutesModule(),
         new InboxArchivalTaskModule(),
         new ContactSupportCapabilitiesModule(),
+        new ApplicativeAccountsCapabilitiesModule(),
         new UnauthenticatedBlobAccessJmapModule(),
         new DownloadAllRoutesModule(),
         new MailboxClearMethodModule(),
