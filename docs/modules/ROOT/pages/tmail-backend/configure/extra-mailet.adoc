@@ -219,10 +219,42 @@ the deployment backs them:
 |Rejecting or bouncing suspicious email tells the sender whether a name is known: an oracle
 |Only mark (header) or quarantine silently, never reject nor bounce
 
+|The verdict is not visible to external recipients
+|An email relayed outside with the header tells its recipients whether a name is the one of a user
+|Remove the header in the `relay` processor (see the next section)
+
+|The recipients of the email are the ones it is delivered to
+|Before the `RecipientRewriteTable` mailet, a recipient may be an alias, an address of an alias
+ domain or a group: the contacts of its account are not found, and a redirected email is checked
+ again as sent by a mailet
+|Place the matcher after the `RecipientRewriteTable` mailet of the `transport` processor
+
 |The header set by the matcher is not forged by the sender
 |The sender sets the header itself, misleading clients relying on it
-|Remove the header from every incoming email before the matcher (see below)
+|Remove the header from every incoming email before the matcher (see the next section)
 |===
+
+=== The header set by the matcher
+
+The sender of an email can set the header the matcher is configured to set, to mislead clients
+relying on it. Remove it from every incoming email before the matcher: the default
+`mailetcontainer.xml` removes `X-Suspicious-DisplayName` first thing in the `root` processor. An
+email re-entering the mailet container (a forward, a redirection) has it removed too, and is checked
+again. Place the matcher after the `RecipientRewriteTable` mailet of the `transport` processor: the
+recipients are then the users the email is delivered to.
+
+The verdict is for local recipients: the default `mailetcontainer.xml` removes the header in the
+`relay` processor too, before `RemoteDelivery`, so that external recipients do not learn whether a
+name is the one of a user:
+
+....
+<mailet match="All" class="RemoveMimeHeader">
+    <name>X-Suspicious-DisplayName</name>
+    <onMailetException>ignore</onMailetException>
+</mailet>
+....
+
+When the matcher sets another header, remove that one instead.
 
 === LdapSuspiciousDisplayName
 
@@ -317,9 +349,14 @@ ContactSuspiciousDisplayName[=?stopWords=<csv>]
 
 ==== Examples
 
+In the `transport` processor, after the `RecipientRewriteTable` mailet.
+
 *LDAP — uses configured userBase and default stop words:*
 
 ....
+<mailet match="All" class="RecipientRewriteTable">
+  <errorProcessor>rrt-error</errorProcessor>
+</mailet>
 <mailet match="LdapSuspiciousDisplayName" class="SetMimeHeader">
   <name>X-Suspicious-DisplayName</name>
   <value>true</value>
@@ -425,6 +462,10 @@ server's configured domain list.
   <value>true</value>
 </mailet>
 ....
+
+The sender of an email can set the header this matcher is configured to set, to mislead clients
+relying on it: remove it from every incoming email before the matcher, as the default
+`mailetcontainer.xml` does for `X-Suspicious-Domain`.
 
 == UnwrapTnef
 
