@@ -138,7 +138,7 @@ public class ContactDisplayNameUsurpationDetector implements DisplayNameUsurpati
     }
 
     private static boolean bears(EmailAddressContact contact, ImmutableSet<String> displayName) {
-        return normalizedTokens(AbstractSuspiciousDisplayName.words(contact.fields().fullName()).toList())
+        return normalizedTokens(new AbstractSuspiciousDisplayName.DisplayName(contact.fields().fullName()).words().toList())
             .containsAll(displayName);
     }
 

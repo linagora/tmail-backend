@@ -44,7 +44,7 @@ public class ContactSuspiciousDisplayName extends AbstractSuspiciousDisplayName 
     }
 
     @Override
-    protected DisplayNameUsurpationDetector createDetector(String base, String queryString) {
+    protected DisplayNameUsurpationDetector createDetector(MatcherCondition condition) {
         return new ContactDisplayNameUsurpationDetector(contactSearchEngine);
     }
 }

@@ -87,27 +87,85 @@ public abstract class AbstractSuspiciousDisplayName extends GenericMatcher {
     private ImmutableSet<String> stopWords;
     private DisplayNameUsurpationDetector detector;
 
+    /**
+     * The condition of the matcher: {@code base?name=value&name=value}, each part optional
+     */
+    protected record MatcherCondition(Optional<String> base, String queryString) {
+        static MatcherCondition parse(Optional<String> condition) {
+            String trimmed = condition.map(String::trim).orElse("");
+            int queryStart = trimmed.indexOf('?');
+            boolean hasQuery = queryStart != -1;
+            String base = (hasQuery ? trimmed.substring(0, queryStart) : trimmed).trim();
+            String queryString = hasQuery ? trimmed.substring(queryStart + 1) : "";
+            return new MatcherCondition(Optional.of(base).filter(value -> !value.isEmpty()), queryString);
+        }
+
+        Optional<String> parameter(String name) {
+            String prefix = name.toLowerCase(Locale.ROOT) + "=";
+            return Splitter.on('&').trimResults().omitEmptyStrings()
+                .splitToStream(queryString)
+                .filter(pair -> pair.toLowerCase(Locale.ROOT).startsWith(prefix))
+                .findFirst()
+                .map(pair -> pair.substring(prefix.length()).trim())
+                .filter(value -> !value.isBlank());
+        }
+    }
+
+    /**
+     * A display name, as a mail client displays it
+     */
+    record DisplayName(String value) {
+        // Displayed in another order than written: "\u202EeoD nhoJ" displays as "John Doe"
+        boolean reordersItsText() {
+            return BIDI_OVERRIDES.matcher(value).find();
+        }
+
+        boolean isOversized() {
+            return value.length() > MAX_DISPLAY_NAME_LENGTH
+                || words().count() > MAX_DISPLAY_NAME_WORDS;
+        }
+
+        /**
+         * The words of the name, as a mail client displays them: punctuation and invisible characters left out
+         */
+        Stream<String> words() {
+            return SPACES.splitAsStream(PUNCTUATION.matcher(visible()).replaceAll(" "))
+                .filter(word -> !word.isEmpty());
+        }
+
+        // Characters displaying as nothing are dropped (the default ignorable code points of Unicode and the format
+        // characters: zero width space, variation selectors, combining grapheme joiner, interlinear annotations...),
+        // but the ones displaying as a space
+        private String visible() {
+            StringBuilder visible = new StringBuilder();
+            value.codePoints()
+                .filter(DisplayName::isVisible)
+                .forEach(visible::appendCodePoint);
+            return visible.toString();
+        }
+
+        private static boolean isVisible(int codePoint) {
+            boolean displaysAsASpace = SPACES.matcher(Character.toString(codePoint)).matches();
+            boolean displaysAsNothing = UCharacter.hasBinaryProperty(codePoint, UProperty.DEFAULT_IGNORABLE_CODE_POINT)
+                || Character.getType(codePoint) == Character.FORMAT;
+            return displaysAsASpace || !displaysAsNothing;
+        }
+    }
+
     @Override
     public void init() throws MessagingException {
-        String condition = getCondition() != null ? getCondition().trim() : "";
-        int queryStart = condition.indexOf('?');
-        String base = (queryStart == -1 ? condition : condition.substring(0, queryStart)).trim();
-        String queryString = queryStart == -1 ? "" : condition.substring(queryStart + 1);
+        MatcherCondition condition = MatcherCondition.parse(Optional.ofNullable(getCondition()));
 
-        stopWords = parseParameter(queryString, "stopWords")
+        stopWords = condition.parameter("stopWords")
             .map(csv -> Splitter.on(',').trimResults().omitEmptyStrings()
                 .splitToStream(csv)
                 .map(word -> word.toLowerCase(Locale.ROOT))
                 .collect(ImmutableSet.toImmutableSet()))
             .orElse(DEFAULT_STOP_WORDS);
-        detector = createDetector(base, queryString);
+        detector = createDetector(condition);
     }
 
-    /**
-     * @param base the condition before its parameters, empty when absent
-     * @param queryString the parameters of the condition, empty when absent
-     */
-    protected abstract DisplayNameUsurpationDetector createDetector(String base, String queryString) throws MessagingException;
+    protected abstract DisplayNameUsurpationDetector createDetector(MatcherCondition condition) throws MessagingException;
 
     @Override
     public Collection<MailAddress> match(Mail mail) throws MessagingException {
@@ -124,10 +182,11 @@ public abstract class AbstractSuspiciousDisplayName extends GenericMatcher {
 
     private Collection<MailAddress> match(Mail mail, Mailbox mailbox) {
         Optional<Mailbox> from = Optional.of(mailbox);
-        Optional<String> displayName = from
+        Optional<DisplayName> displayName = from
             .map(Mailbox::getName)
-            .filter(name -> name != null && !name.isBlank());
-        if (displayName.filter(name -> isOversized(name) || reordersItsText(name)).isPresent()) {
+            .filter(name -> name != null && !name.isBlank())
+            .map(DisplayName::new);
+        if (displayName.filter(name -> name.isOversized() || name.reordersItsText()).isPresent()) {
             return mail.getRecipients();
         }
         List<String> significantWords = displayName
@@ -186,39 +245,8 @@ public abstract class AbstractSuspiciousDisplayName extends GenericMatcher {
         }
     }
 
-    // Displayed in another order than written: "\u202EeoD nhoJ" displays as "John Doe"
-    private static boolean reordersItsText(String displayName) {
-        return BIDI_OVERRIDES.matcher(displayName).find();
-    }
-
-    private static boolean isOversized(String displayName) {
-        return displayName.length() > MAX_DISPLAY_NAME_LENGTH
-            || words(displayName).count() > MAX_DISPLAY_NAME_WORDS;
-    }
-
-    /**
-     * The words of a name, as a mail client displays them: punctuation and invisible characters left out
-     */
-    // Characters displaying as nothing are dropped (the default ignorable code points of Unicode and the format
-    // characters: zero width space, variation selectors, combining grapheme joiner, interlinear annotations...), but
-    // the ones displaying as a space
-    private static String visible(String name) {
-        StringBuilder visible = new StringBuilder();
-        name.codePoints()
-            .filter(codePoint -> SPACES.matcher(Character.toString(codePoint)).matches()
-                || !(UCharacter.hasBinaryProperty(codePoint, UProperty.DEFAULT_IGNORABLE_CODE_POINT)
-                    || Character.getType(codePoint) == Character.FORMAT))
-            .forEach(visible::appendCodePoint);
-        return visible.toString();
-    }
-
-    static Stream<String> words(String name) {
-        return SPACES.splitAsStream(PUNCTUATION.matcher(visible(name)).replaceAll(" "))
-            .filter(word -> !word.isEmpty());
-    }
-
-    private List<String> significantWords(String displayName) {
-        return words(displayName)
+    private List<String> significantWords(DisplayName displayName) {
+        return displayName.words()
             .filter(word -> !stopWords.contains(word.toLowerCase(Locale.ROOT)))
             .collect(ImmutableList.toImmutableList());
     }
@@ -244,15 +272,5 @@ public abstract class AbstractSuspiciousDisplayName extends GenericMatcher {
         } catch (IllegalArgumentException e) {
             return Optional.empty();
         }
-    }
-
-    protected static Optional<String> parseParameter(String queryString, String name) {
-        String prefix = name.toLowerCase(Locale.ROOT) + "=";
-        return Splitter.on('&').trimResults().omitEmptyStrings()
-            .splitToStream(queryString)
-            .filter(pair -> pair.toLowerCase(Locale.ROOT).startsWith(prefix))
-            .findFirst()
-            .map(pair -> pair.substring(prefix.length()).trim())
-            .filter(value -> !value.isBlank());
     }
 }
