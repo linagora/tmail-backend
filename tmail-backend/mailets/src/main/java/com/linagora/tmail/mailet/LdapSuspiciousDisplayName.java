@@ -67,6 +67,7 @@ public class LdapSuspiciousDisplayName extends AbstractSuspiciousDisplayName {
     protected DisplayNameUsurpationDetector createDetector(String base, String queryString) {
         return new LdapDisplayNameUsurpationDetector(ldapConnectionPool, configuration, recipientRewriteTable,
             Optional.of(base).filter(value -> !value.isEmpty()),
-            parseParameter(queryString, "mailAttribute"));
+            parseParameter(queryString, "mailAttribute"),
+            getMailetContext()::isLocalServer);
     }
 }

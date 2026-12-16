@@ -21,6 +21,8 @@ package com.linagora.tmail.mailet;
 import static org.apache.james.user.ldap.DockerLdapSingleton.ADMIN;
 import static org.apache.james.user.ldap.DockerLdapSingleton.ADMIN_PASSWORD;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.when;
 
 import java.util.Collection;
 import java.util.Optional;
@@ -50,6 +52,7 @@ import org.apache.mailet.Attribute;
 import org.apache.mailet.AttributeValue;
 import org.apache.mailet.Mail;
 import org.apache.mailet.base.test.FakeMail;
+import org.apache.mailet.base.test.FakeMailContext;
 import org.apache.mailet.base.test.FakeMatcherConfig;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -265,12 +268,78 @@ class LdapSuspiciousDisplayNameTest {
     }
 
     @Test
-    void shouldMatchAnInternalMailFromAnAliasOfTheLdapUser() throws Exception {
-        // Without authenticated user, only the user of the From address vouches
+    void shouldNotMatchAnInternalMailFromAnAliasOfTheLdapUser() throws Exception {
+        // The alias stands for the user, as RRT resolves it
         recipientRewriteTable.addAliasMapping(MappingSource.fromUser("jdoe", DOMAIN), "john-doe@james.org");
         LdapSuspiciousDisplayName testee = buildTestee(USER_BASE);
 
         Collection<MailAddress> matched = testee.match(internal(mailWithFromDisplayName("John Doe", newAddress("jdoe@james.org"))));
+
+        assertThat(matched).isEmpty();
+    }
+
+    @Test
+    void shouldNotMatchAnInternalMailFromADomainAliasOfTheLdapUser() throws Exception {
+        domainList.addDomain(Domain.of("alias.org"));
+        recipientRewriteTable.addDomainAliasMapping(MappingSource.fromDomain(Domain.of("alias.org")), DOMAIN);
+        LdapSuspiciousDisplayName testee = buildTestee(USER_BASE);
+
+        Collection<MailAddress> matched = testee.match(internal(mailWithFromDisplayName("John Doe", newAddress("john-doe@alias.org"))));
+
+        assertThat(matched).isEmpty();
+    }
+
+    @Test
+    void shouldMatchAnInternalMailFromAnAliasOfSeveralUsers() throws Exception {
+        // Shared by several users: it is the address of none of them
+        recipientRewriteTable.addAliasMapping(MappingSource.fromUser("team", DOMAIN), "john-doe@james.org");
+        recipientRewriteTable.addAliasMapping(MappingSource.fromUser("team", DOMAIN), "bob@james.org");
+        LdapSuspiciousDisplayName testee = buildTestee(USER_BASE);
+
+        Collection<MailAddress> matched = testee.match(internal(mailWithFromDisplayName("John Doe", newAddress("team@james.org"))));
+
+        assertThat(matched).containsOnly(RECIPIENT);
+    }
+
+    @Test
+    void shouldMatchAnInternalMailFromAnAliasOfTheLdapUserThatIsAlsoAGroup() throws Exception {
+        // Shared with bob through the group: not the address of John Doe
+        recipientRewriteTable.addAliasMapping(MappingSource.fromUser("team", DOMAIN), "john-doe@james.org");
+        recipientRewriteTable.addGroupMapping(MappingSource.fromUser("team", DOMAIN), "bob@james.org");
+        LdapSuspiciousDisplayName testee = buildTestee(USER_BASE);
+
+        Collection<MailAddress> matched = testee.match(internal(mailWithFromDisplayName("John Doe", newAddress("team@james.org"))));
+
+        assertThat(matched).containsOnly(RECIPIENT);
+    }
+
+    @Test
+    void shouldMatchAnInternalMailFromAGroupOfTheLdapUser() throws Exception {
+        recipientRewriteTable.addGroupMapping(MappingSource.fromUser("team", DOMAIN), "john-doe@james.org");
+        LdapSuspiciousDisplayName testee = buildTestee(USER_BASE);
+
+        Collection<MailAddress> matched = testee.match(internal(mailWithFromDisplayName("John Doe", newAddress("team@james.org"))));
+
+        assertThat(matched).containsOnly(RECIPIENT);
+    }
+
+    @Test
+    void shouldMatchAnInternalMailFromAnAddressForwardedToTheLdapUser() throws Exception {
+        recipientRewriteTable.addForwardMapping(MappingSource.fromUser("someone", DOMAIN), "john-doe@james.org");
+        LdapSuspiciousDisplayName testee = buildTestee(USER_BASE);
+
+        Collection<MailAddress> matched = testee.match(internal(mailWithFromDisplayName("John Doe", newAddress("someone@james.org"))));
+
+        assertThat(matched).containsOnly(RECIPIENT);
+    }
+
+    @Test
+    void shouldMatchAnExternalMailFromAnAliasOfTheLdapUser() throws Exception {
+        // From outside, the addresses prove nothing: they are not resolved
+        recipientRewriteTable.addAliasMapping(MappingSource.fromUser("jdoe", DOMAIN), "john-doe@james.org");
+        LdapSuspiciousDisplayName testee = buildTestee(USER_BASE);
+
+        Collection<MailAddress> matched = testee.match(mailWithFromDisplayName("John Doe", newAddress("jdoe@james.org")));
 
         assertThat(matched).containsOnly(RECIPIENT);
     }
@@ -704,6 +773,41 @@ class LdapSuspiciousDisplayNameTest {
             pool.delete("ou=other,dc=james,dc=org");
             pool.close();
         }
+    }
+
+    @Test
+    void shouldNotMatchAnInternalMailFromTheAddressOfTheLdapUserWithoutVirtualHosting() throws Exception {
+        // Usernames are local parts: the From address john-doe@james.org is the user john-doe
+        LdapSuspiciousDisplayName testee = testeeWithoutVirtualHosting();
+
+        Collection<MailAddress> matched = testee.match(internal(mailWithFromDisplayName("John Doe", newAddress("john-doe@james.org"))));
+
+        assertThat(matched).isEmpty();
+    }
+
+    @Test
+    void shouldMatchAnInternalMailFromARemoteAddressWithTheLocalPartOfTheLdapUserWithoutVirtualHosting() throws Exception {
+        // john-doe@attacker.com is not the user john-doe
+        LdapSuspiciousDisplayName testee = testeeWithoutVirtualHosting();
+
+        Collection<MailAddress> matched = testee.match(internal(mailWithFromDisplayName("John Doe", newAddress("john-doe@attacker.com"))));
+
+        assertThat(matched).containsOnly(RECIPIENT);
+    }
+
+    private LdapSuspiciousDisplayName testeeWithoutVirtualHosting() throws Exception {
+        HierarchicalConfiguration<ImmutableNode> configuration = ldapRepositoryConfiguration(ldapContainer);
+        configuration.setProperty("supportsVirtualHosting", false);
+        configuration.setProperty("[@userIdAttribute]", "uid");
+        LdapSuspiciousDisplayName testee = new LdapSuspiciousDisplayName(
+            LdapRepositoryConfiguration.from(configuration), recipientRewriteTable);
+        FakeMailContext mailetContext = spy(FakeMailContext.defaultContext());
+        when(mailetContext.isLocalServer(DOMAIN)).thenReturn(true);
+        testee.init(FakeMatcherConfig.builder()
+            .matcherName("LdapSuspiciousDisplayName")
+            .mailetContext(mailetContext)
+            .build());
+        return testee;
     }
 
     @Test

@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -40,6 +41,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.Suppliers;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Multimaps;
@@ -96,6 +98,8 @@ import reactor.core.publisher.Flux;
 public class LdapDisplayNameUsurpationDetector implements DisplayNameUsurpationDetector {
     private static final Logger LOGGER = LoggerFactory.getLogger(LdapDisplayNameUsurpationDetector.class);
     private static final String DISPLAY_NAME_ATTRIBUTE = "displayName";
+    private static final EnumSet<Mapping.Type> USER_MAPPING_TYPES = EnumSet.of(Mapping.Type.Alias, Mapping.Type.Address,
+        Mapping.Type.DomainAlias, Mapping.Type.Domain);
     private static final EnumSet<Mapping.Type> DOMAIN_MAPPING_TYPES = EnumSet.of(Mapping.Type.DomainAlias, Mapping.Type.Domain);
     // The matching users compared in memory with the users who can send from the sender
     @VisibleForTesting
@@ -105,6 +109,7 @@ public class LdapDisplayNameUsurpationDetector implements DisplayNameUsurpationD
     private final LdapRepositoryConfiguration configuration;
     private final RecipientRewriteTable recipientRewriteTable;
     private final String usernameAttribute;
+    private final Predicate<Domain> isLocalDomain;
     private final String userBase;
     private final String mailAttribute;
     // The entries James considers as users: of the user object class, matching the extra filter
@@ -112,7 +117,8 @@ public class LdapDisplayNameUsurpationDetector implements DisplayNameUsurpationD
 
     public LdapDisplayNameUsurpationDetector(LDAPConnectionPool ldapConnectionPool, LdapRepositoryConfiguration configuration,
                                              RecipientRewriteTable recipientRewriteTable,
-                                             Optional<String> userBase, Optional<String> mailAttribute) {
+                                             Optional<String> userBase, Optional<String> mailAttribute, Predicate<Domain> isLocalDomain) {
+        this.isLocalDomain = isLocalDomain;
         this.ldapConnectionPool = ldapConnectionPool;
         this.configuration = configuration;
         this.recipientRewriteTable = recipientRewriteTable;
@@ -142,16 +148,17 @@ public class LdapDisplayNameUsurpationDetector implements DisplayNameUsurpationD
 
     private Collection<MailAddress> suspiciousRecipientsBlocking(Sender sender, Collection<MailAddress> recipients) {
         Filter nameFilter = nameFilter(sender);
-        Optional<Username> fromUser = sender.fromUser();
+        // Without virtual hosting, usernames are local parts
+        Optional<Username> fromUser = sender.fromUser().flatMap(this::asLdapUsername);
         Origin origin = sender.origin();
         return switch (origin) {
             case Origin.External external -> matchInTheTenantsOfTheRecipients(recipients, nameFilter);
             case Origin.Authenticated authenticated -> matchAVouchedSender(recipients, nameFilter, authenticated.user().getDomainPart(),
-                vouchingUsers(origin, fromUser));
+                vouchingUsers(origin, fromUser, sender.from()));
             case Origin.Internal internal -> fromUser
                 // The From address of a mail sent by a mailet (eg: a forward) may come from outside: its tenant is not searched,
                 // else the matcher would tell a forwarding recipient whether a name exists in a tenant of its choice
-                .map(user -> matchAVouchedSender(recipients, nameFilter, Optional.empty(), vouchingUsers(origin, fromUser)))
+                .map(user -> matchAVouchedSender(recipients, nameFilter, Optional.empty(), vouchingUsers(origin, fromUser, sender.from())))
                 .orElseGet(() -> matchInTheTenantsOfTheRecipients(recipients, nameFilter));
         };
     }
@@ -174,7 +181,7 @@ public class LdapDisplayNameUsurpationDetector implements DisplayNameUsurpationD
     // The sender is vouched for: the homonyms looked for are the users of its tenant and of the tenant of each recipient,
     // which is flagged separately.
     private Collection<MailAddress> matchAVouchedSender(Collection<MailAddress> recipients, Filter nameFilter, Optional<Domain> senderDomain,
-                                                        ImmutableSet<Username> vouchingUsers) {
+                                                        Supplier<ImmutableSet<Username>> vouchingUsers) {
         if (!configuration.supportsVirtualHosting()) {
             return isSuspicious(createLdapFilter(nameFilter, ImmutableSet.of()), vouchingUsers)
                 ? recipients : ImmutableList.of();
@@ -219,19 +226,64 @@ public class LdapDisplayNameUsurpationDetector implements DisplayNameUsurpationD
     // address, as SMTP and JMAP check the authenticated user can send from it (a delegation). For a mail relayed by an
     // authorized network or sent by a mailet: the user of the From address.
     // A From address that is not a valid username (eg: -alice@domain.tld) cannot be vouched for.
-    private static ImmutableSet<Username> vouchingUsers(Origin origin, Optional<Username> fromUser) {
+    private Supplier<ImmutableSet<Username>> vouchingUsers(Origin origin, Optional<Username> fromUser, Optional<MailAddress> from) {
         return switch (origin) {
-            case Origin.External external -> ImmutableSet.of();
-            case Origin.Authenticated authenticated -> ImmutableSet.<Username>builder()
+            case Origin.External external -> ImmutableSet::of;
+            case Origin.Authenticated authenticated -> () -> ImmutableSet.<Username>builder()
                 .add(authenticated.user())
                 .addAll(fromUser.stream().iterator())
                 .build();
-            case Origin.Internal internal -> fromUser.stream().collect(ImmutableSet.toImmutableSet());
+            // Resolved once, only when a homonym is found
+            case Origin.Internal internal -> Suppliers.memoize(() -> ImmutableSet.<Username>builder()
+                .addAll(fromUser.stream().iterator())
+                .addAll(from.flatMap(this::aliasedUser).stream().iterator())
+                .build());
         };
     }
 
-    private boolean isSuspicious(Search search, ImmutableSet<Username> vouchingUsers) {
-        return switch (searchHomonyms(search, MAX_HOMONYMS)) {
+    // The user an alias of a user, or an address of a domain alias, stands for: an address with aliases only, resolving to
+    // a single address. A group, a forward, an alias of several users is not the address of a user (nor an alias of a
+    // user forwarding elsewhere); a failure resolves nothing.
+    private Optional<Username> aliasedUser(MailAddress address) {
+        try {
+            boolean onlyAliases = recipientRewriteTable.getStoredMappings(MappingSource.fromMailAddress(address))
+                .asStream()
+                .allMatch(mapping -> USER_MAPPING_TYPES.contains(mapping.getType()));
+            if (!onlyAliases) {
+                return Optional.empty();
+            }
+            List<MailAddress> resolved = recipientRewriteTable.getResolvedMappings(address.getLocalPart(), address.getDomain())
+                .asStream()
+                .flatMap(mapping -> mapping.asMailAddress().stream())
+                .distinct()
+                .collect(ImmutableList.toImmutableList());
+            if (resolved.size() != 1) {
+                return Optional.empty();
+            }
+            return asLdapUsername(Username.fromMailAddress(resolved.getFirst()));
+        } catch (Exception e) {
+            LOGGER.warn("Failed resolving the aliases of {}", address.asString(), e);
+            return Optional.empty();
+        }
+    }
+
+    // Without virtual hosting, the username of a user is the local part of its address, in a local domain only
+    private Optional<Username> asLdapUsername(Username user) {
+        if (configuration.supportsVirtualHosting()) {
+            return Optional.of(user);
+        }
+        return user.getDomainPart()
+            .filter(isLocalDomain)
+            .map(domain -> Username.of(user.getLocalPart()));
+    }
+
+    private boolean isSuspicious(Search search, Supplier<ImmutableSet<Username>> vouchingUserSupplier) {
+        Homonyms homonyms = searchHomonyms(search, MAX_HOMONYMS);
+        if (homonyms instanceof Homonyms.None) {
+            return false;
+        }
+        ImmutableSet<Username> vouchingUsers = vouchingUserSupplier.get();
+        return switch (homonyms) {
             case Homonyms.None none -> false;
             case Homonyms.Few few -> vouchingUsers.stream().noneMatch(few::contains);
             // Too many to be listed: LDAP is asked whether one of the vouching users is among them

@@ -278,7 +278,11 @@ When the matcher sets another header, remove that one instead.
      delegator from the delegator's address. SMTP (`verifyIdentity`) and JMAP check the authenticated
      user can send from the `From` address.
    * *Internal email* (sent by a mailet, relayed for an authorized network): not flagged when the user
-     of the `From` address is a homonym.
+     of the `From` address is a homonym, or the user it is an alias of: a `From` address having only
+     aliases in the RecipientRewriteTable, resolving to a single address. A group, a forward, an alias
+     of several users or a team mailbox is the address of no user. Without virtual hosting, only an
+     address of a local domain is the one of a user. A copy of an
+     authenticated email (a forward, a redirection) keeps its authenticated user.
 3. With virtual hosting, homonyms are searched in the domain of each recipient, and only the
    recipients whose domain has one are flagged: a sender learns nothing about the users of another
    domain. For an authenticated email, the domain of the authenticated user is searched too.
