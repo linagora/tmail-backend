@@ -184,8 +184,8 @@ added for them only.
    displays is unknown.
 2. Splits the display name into words. Punctuation (`()[]{}.,<>:;"'`) separates words, as does any
    character displaying as a space (white spaces, hangul fillers, braille blank). Characters displaying
-   as nothing are dropped (format characters such as the zero width space, variation selectors, the
-   combining grapheme joiner): `Jo\u200Bhn` is `John`.
+   as nothing are dropped (the default ignorable code points of Unicode: format characters such as the
+   zero width space, variation selectors, the combining grapheme joiner...): `Jo\u200Bhn` is `John`.
 3. Removes configurable stop words (default: `Mr`, `Mme`, `Mrs`, `Ms`, `Dr`, `M`, `Me`, `Prof`). The
    words of 3 characters or more are searched; a name of shorter words only is searched by its words.
 4. Reads the origin of the email from the attributes James sets, never from its addresses: authenticated
@@ -269,8 +269,8 @@ When the matcher sets another header, remove that one instead.
 1. Builds an LDAP AND-substring filter: `(&(displayName=*token1*)(displayName=*token2*)...)`.
    Because the filter applies to a *single* LDAP entry, partial token combinations such as `Alice Doe`
    or `John Martin` do not match a user named `John Doe`.
-   A word holding characters looking like ASCII letters (cyrillic or greek lookalikes such as the `о`
-   of `Jоhn`, fullwidth or mathematical forms) is searched as it is written, or as it displays:
+   A word holding characters looking like ASCII letters (the letters of other scripts the Unicode
+   confusables data maps to them, such as the cyrillic `о` of `Jоhn`, fullwidth or mathematical forms) is searched as it is written, or as it displays:
    `Jоhn Doe` matches `John Doe`, in the same search.
    A name of short words only, such as `Li Wu`, has no token: each of its words is searched as a whole
    word of the display name (the display name, its first or last word, or a word between spaces), in
@@ -366,8 +366,8 @@ name holds every token, accents and case ignored (`Jean Doe` does not match `Jea
 
 * A name of short words only, such as `Li Wu`, is looked for by its words: they are whole words of
   the contact name.
-* A display name holding characters looking like ASCII letters (cyrillic or greek lookalikes such as
-  the `о` of `Jоhn`, fullwidth or mathematical forms) is looked for as it is written, and as it
+* A display name holding characters looking like ASCII letters (the letters of other scripts the
+  Unicode confusables data maps to them, such as the cyrillic `о` of `Jоhn`, fullwidth or mathematical forms) is looked for as it is written, and as it
   displays: a second autocompletion when the searched word differs.
 
 The matcher condition has the following optional syntax:
