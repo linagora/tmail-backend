@@ -30,6 +30,7 @@ import jakarta.mail.internet.AddressException;
 
 import org.apache.james.core.MailAddress;
 import org.apache.james.core.Username;
+import org.apache.james.mime4j.dom.address.AddressList;
 import org.apache.james.mime4j.dom.address.Mailbox;
 import org.apache.james.mime4j.field.address.LenientAddressParser;
 import org.apache.mailet.AttributeName;
@@ -114,6 +115,9 @@ public abstract class AbstractSuspiciousDisplayName extends GenericMatcher {
             case From.None none -> ImmutableList.of();
             // Several From headers, or several addresses: which one a client displays is unknown
             case From.Ambiguous ambiguous -> mail.getRecipients();
+            // A group, or text that is not an address: a client may display it as the name of the sender, the matcher
+            // sees no display name (eg: "Jean Dupont": x@evil.com; or "Jean Dupont" x@evil.com)
+            case From.NotAMailbox notAMailbox -> mail.getRecipients();
             case From.One one -> match(mail, one.mailbox());
         };
     }
@@ -150,6 +154,9 @@ public abstract class AbstractSuspiciousDisplayName extends GenericMatcher {
 
         record Ambiguous() implements From {
         }
+
+        record NotAMailbox() implements From {
+        }
     }
 
     private From extractFrom(Mail mail) throws MessagingException {
@@ -160,12 +167,13 @@ public abstract class AbstractSuspiciousDisplayName extends GenericMatcher {
         if (fromHeaders.length > 1) {
             return new From.Ambiguous();
         }
-        List<Mailbox> mailboxes = LenientAddressParser.DEFAULT
-            .parseAddressList(fromHeaders[0])
-            .flatten();
-        return switch (mailboxes.size()) {
+        AddressList addresses = LenientAddressParser.DEFAULT.parseAddressList(fromHeaders[0]);
+        return switch (addresses.size()) {
             case 0 -> new From.None();
-            case 1 -> new From.One(mailboxes.getFirst());
+            case 1 -> switch (addresses.getFirst()) {
+                case Mailbox mailbox when asMailAddress(mailbox).isPresent() -> new From.One(mailbox);
+                default -> new From.NotAMailbox();
+            };
             default -> new From.Ambiguous();
         };
     }
