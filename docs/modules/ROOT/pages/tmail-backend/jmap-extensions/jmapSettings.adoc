@@ -307,9 +307,15 @@ Default value (when absent): `open-in-new-tab,toggle-seen,move,remove`.
 
 This setting stores the buttons TMail web clients show on hover of a row of the email list, before "More".
 
+=== Keyboard shortcuts
+Setting key: `shortcuts.enabled`.
+Optional. Boolean as String. Default value to `false`.
+
+When enabled, TMail web clients handle keyboard shortcuts. Stored server side, it follows the user across browsers.
+
 === Keyboard shortcuts on the hovered row
 Setting key: `shortcuts.hover.enabled`.
 Optional. Boolean as String. Default value to `false`.
 
 When enabled, the keyboard shortcuts of the email list act on the row under the mouse pointer before the focused row.
-Clients only apply it when keyboard shortcuts are enabled and the device has a mouse.
+Clients only apply it when keyboard shortcuts are enabled (`shortcuts.enabled`) and the device has a mouse.
