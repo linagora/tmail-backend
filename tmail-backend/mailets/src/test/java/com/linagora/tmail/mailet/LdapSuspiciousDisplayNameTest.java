@@ -823,6 +823,33 @@ class LdapSuspiciousDisplayNameTest {
     }
 
     @Test
+    void shouldNotMatchEveryUserWhenTheWrittenNameIsAStopWord() throws Exception {
+        // The written form "O'Li" is a stop word: only "O" and "Li" are searched, which no user bears
+        LdapSuspiciousDisplayName testee = buildTesteeWithCondition("?stopWords=O'Li");
+
+        Collection<MailAddress> matched = testee.match(mailWithFromDisplayName("O'Li", SENDER));
+
+        assertThat(matched).isEmpty();
+    }
+
+    @Test
+    void shouldSearchOnlyTheUserBaseOfTheConditionWithVirtualHosting() throws Exception {
+        HierarchicalConfiguration<ImmutableNode> configuration = ldapRepositoryConfiguration(ldapContainer);
+        configuration.addProperty("domains.james.org", USER_BASE);
+        LdapSuspiciousDisplayName testee = new LdapSuspiciousDisplayName(
+            LdapRepositoryConfiguration.from(configuration), recipientRewriteTable);
+        testee.init(FakeMatcherConfig.builder()
+            .matcherName("LdapSuspiciousDisplayName")
+            .mailetContext(localContext())
+            .condition("ou=empty,dc=james,dc=org")
+            .build());
+
+        Collection<MailAddress> matched = testee.match(mailWithFromDisplayName("John Doe", SENDER));
+
+        assertThat(matched).isEmpty();
+    }
+
+    @Test
     void shouldSearchOnlyTheUserBaseOfTheConditionWithoutVirtualHosting() throws Exception {
         HierarchicalConfiguration<ImmutableNode> configuration = ldapRepositoryConfiguration(ldapContainer);
         configuration.setProperty("supportsVirtualHosting", false);

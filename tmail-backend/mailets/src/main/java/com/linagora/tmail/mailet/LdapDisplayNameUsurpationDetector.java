@@ -68,8 +68,10 @@ import reactor.core.publisher.Flux;
  *
  * <p>Users are read as {@code usersrepository.xml} defines them; the condition can override some of it:</p>
  * <ul>
- *   <li>{@code userBase}: the DN under which users are searched, the base of the condition when given;</li>
- *   <li>{@code domains}: the DN under which the users of a domain are searched, instead of the {@code userBase};</li>
+ *   <li>{@code userBase}: the DN under which users are searched, the base of the condition when given (then the only
+ *   one searched);</li>
+ *   <li>{@code domains}: the DN under which the users of a domain are searched, instead of the {@code userBase} of
+ *   {@code usersrepository.xml};</li>
  *   <li>{@code userObjectClass} and {@code filter}: the entries searched are the users James knows;</li>
  *   <li>{@code usernameAttribute}, defaulting to {@code userIdAttribute}: the username of a user, compared with the
  *   authenticated user and the users who can send from the sender;</li>
@@ -371,7 +373,9 @@ public class LdapDisplayNameUsurpationDetector implements DisplayNameUsurpationD
     private static Filter nameFilter(Sender sender) {
         if (sender.displayNameTokens().isEmpty()) {
             Filter words = hasWholeWords(sender.displayNameWords());
-            if (sender.displayNameRawWords().equals(sender.displayNameWords())) {
+            // No raw word (stop words only) would make an empty AND filter, matching every user
+            boolean noOtherForm = sender.displayNameRawWords().isEmpty() || sender.displayNameRawWords().equals(sender.displayNameWords());
+            if (noOtherForm) {
                 return words;
             }
             return Filter.createORFilter(words, hasWholeWords(sender.displayNameRawWords()));
@@ -396,10 +400,10 @@ public class LdapDisplayNameUsurpationDetector implements DisplayNameUsurpationD
             bases(tenantDomains));
     }
 
-    // The users of a domain are under its base DN (domains of usersrepository.xml), else under the user base. Without
-    // tenant, all of them are searched. Without virtual hosting, the user base the condition gives is the only one
+    // The user base the condition gives is the only one searched. Else the users of a domain are under its base DN
+    // (domains of usersrepository.xml), else under the user base; without tenant, all of them are searched
     private ImmutableSet<String> bases(ImmutableSet<Domain> tenantDomains) {
-        if (!configuration.supportsVirtualHosting() && userBaseOverridden) {
+        if (userBaseOverridden) {
             return ImmutableSet.of(userBase);
         }
         if (!configuration.supportsVirtualHosting() || tenantDomains.isEmpty()) {
