@@ -154,16 +154,20 @@ public class ScheduledReconnectionHandler implements Startable {
         if (scheduledReconnectionHandlerConfiguration.enabled()) {
             disposable = Flux.interval(scheduledReconnectionHandlerConfiguration.interval())
                 .onBackpressureDrop()
-                .concatMap(any -> Mono.fromCallable(this::restartNeeded)
-                    .filter(Boolean::booleanValue)
-                    .flatMap(restartNeeded -> restart())
-                    .onErrorResume(e -> {
-                        LOGGER.warn("Failed to run scheduled RabbitMQ consumer checks", e);
-                        return Mono.empty();
-                    })
-                    .subscribeOn(Schedulers.boundedElastic()))
+                .concatMap(any -> checkAndRestart())
                 .subscribe();
         }
+    }
+
+    private Mono<Void> checkAndRestart() {
+        return Mono.fromCallable(this::restartNeeded)
+            .filter(Boolean::booleanValue)
+            .flatMap(any -> restart())
+            .onErrorResume(e -> {
+                LOGGER.warn("Failed to run scheduled RabbitMQ consumer checks", e);
+                return Mono.empty();
+            })
+            .subscribeOn(Schedulers.boundedElastic());
     }
 
     @PreDestroy
