@@ -427,6 +427,31 @@ class ContactSuspiciousDisplayNameTest {
     }
 
     @Test
+    void shouldLetTheContactOfTheAuthenticatedUserVouchWhenSendingFromAnAlias() throws Exception {
+        for (int i = 0; i < ContactDisplayNameUsurpationDetector.MAX_CANDIDATES; i++) {
+            personalContact(BOB, address("a" + i + "@partner.org"), "John", "Smith" + i);
+        }
+        MailAddress johnDoe = address("zjohn@james.org");
+        domainContact(johnDoe, "John", "Doe");
+
+        Collection<MailAddress> matched = testee.match(authenticated(mail("John Doe", address("marketing@james.org"), BOB), johnDoe));
+
+        assertThat(matched).isEmpty();
+    }
+
+    @Test
+    void shouldMatchAnAuthenticatedUserWithoutDomainTakingTheNameOfAContact() throws Exception {
+        // Without virtual hosting, the authenticated user is bob: no address to look its contacts for
+        personalContact(BOB, EXTERNAL_JOHN, "John", "Doe");
+        FakeMail mail = mail("John Doe", address("marketing@james.org"), BOB);
+        mail.setAttribute(new Attribute(Mail.SMTP_AUTH_USER, AttributeValue.of("bob")));
+
+        Collection<MailAddress> matched = testee.match(mail);
+
+        assertThat(matched).containsOnly(BOB);
+    }
+
+    @Test
     void shouldLetAContactOfAnAddressBookVouch() throws Exception {
         for (int i = 0; i < ContactDisplayNameUsurpationDetector.MAX_CANDIDATES; i++) {
             personalContact(BOB, address("a" + i + "@partner.org"), "John", "Smith" + i);

@@ -27,6 +27,8 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import jakarta.mail.internet.AddressException;
+
 import org.apache.commons.lang3.StringUtils;
 import org.apache.james.core.MailAddress;
 import org.apache.james.core.Username;
@@ -143,7 +145,9 @@ public class ContactDisplayNameUsurpationDetector implements DisplayNameUsurpati
             return truncated;
         }
         List<EmailAddressContact> domainNamesakes = domainContacts(recipient, namesakes);
-        if (truncated && domainNamesakes.isEmpty() && sender.origin() instanceof Origin.External) {
+        boolean domainNamesakeMayBeLeftOut = truncated && domainNamesakes.isEmpty();
+        boolean external = sender.origin() instanceof Origin.External;
+        if (domainNamesakeMayBeLeftOut && external) {
             // A contact of the domain may have been left out: the From address of an external mail can not vouch through
             // a personal contact, the domain coming first
             return true;
@@ -151,18 +155,40 @@ public class ContactDisplayNameUsurpationDetector implements DisplayNameUsurpati
         return !vouchedFor(sender, namesakes, domainNamesakes);
     }
 
-    // The contacts of the recipient, personal (in any address book) and of its domain, having the From address, case
-    // ignored: read by their address, and autocompleted by their address and by its local part (a contact of an address
-    // book is not read by its address, nor is a long address autocompleted whole)
+    // The contacts of the recipient, personal (in any address book) and of its domain, having the From address or the
+    // one of the authenticated user (sending from an alias), case ignored: read by their address, and autocompleted by
+    // their address and by its local part (a contact of an address book is not read by its address, nor is a long
+    // address autocompleted whole)
     private Mono<List<EmailAddressContact>> fromContacts(Username user, MailAddress recipient, Sender sender) {
-        return Mono.justOrEmpty(sender.from())
-            .flatMapMany(from -> Flux.merge(
+        return Flux.fromIterable(vouchingIdentities(sender))
+            .flatMap(from -> Flux.merge(
                     getContact(contactSearchEngine.get(AccountId.fromUsername(user), from)),
                     getContact(contactSearchEngine.get(recipient.getDomain(), from)),
                     getContact(contactSearchEngine.autoComplete(AccountId.fromUsername(user), from.asString(), MAX_CANDIDATES)),
                     getContact(contactSearchEngine.autoComplete(AccountId.fromUsername(user), from.getLocalPart(), MAX_CANDIDATES)))
                 .filter(contact -> normalizeAddress(contact.fields().address()).equals(normalizeAddress(from))))
             .collectList();
+    }
+
+    private static ImmutableSet<MailAddress> vouchingIdentities(Sender sender) {
+        Stream<MailAddress> authenticatedUser = switch (sender.origin()) {
+            case Origin.Authenticated authenticated -> asMailAddress(authenticated.user()).stream();
+            default -> Stream.empty();
+        };
+        return Stream.concat(sender.from().stream(), authenticatedUser)
+            .collect(ImmutableSet.toImmutableSet());
+    }
+
+    // Without virtual hosting, a username has no domain: no address
+    private static Optional<MailAddress> asMailAddress(Username user) {
+        if (!user.hasDomainPart()) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(user.asMailAddress());
+        } catch (AddressException e) {
+            return Optional.empty();
+        }
     }
 
     // A missing contact is an error of the search engine. A failure finds no contact: the verdict of the search stands

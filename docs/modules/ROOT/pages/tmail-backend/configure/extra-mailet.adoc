@@ -349,8 +349,8 @@ LdapSuspiciousDisplayName[=<userBase>][?stopWords=<csv>][&mailAttribute=<attribu
 
 |`<userBase>`
 |`userBase` from `usersrepository.xml`
-|LDAP DN under which to search for users, e.g. `ou=people,dc=james,dc=org`. Without virtual hosting,
- the only one searched; by default, the `domains` DNs are searched too
+|LDAP DN under which to search for users, e.g. `ou=people,dc=james,dc=org`. When given, the only one
+ searched; by default, the `domains` DNs of `usersrepository.xml` are searched too
 
 |`stopWords`
 |`Mr,Mme,Mrs,Ms,Dr,M,Me,Prof`
@@ -474,8 +474,8 @@ name holds every token, accents and case ignored (`Jean Doe` does not match `Jea
   the contact name.
 * The longest word of letters joined by an apostrophe or a period, such as `O'Brien`, is also looked
   for as it is written: the contact index stores it as one word.
-* Before flagging, the contacts of the `From` address (personal, in any address book, and of the
-  domain) are looked for by address: one bearing the display name vouches as above, even when the
+* Before flagging, the contacts of the `From` address and of the authenticated user (personal, in any
+  address book, and of the domain) are looked for by address: one bearing the display name vouches as above, even when the
   search left it out.
 * A display name holding characters looking like ASCII letters (the letters of other scripts the
   Unicode confusables data maps to them, such as the cyrillic `о` of `Jоhn`, fullwidth or mathematical forms) is looked for as it is written, and as it
