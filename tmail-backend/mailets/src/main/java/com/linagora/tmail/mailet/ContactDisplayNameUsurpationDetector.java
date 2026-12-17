@@ -24,6 +24,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.james.core.MailAddress;
@@ -48,7 +49,13 @@ import reactor.core.publisher.Mono;
  *
  * <p>A contact bears the display name when its name holds every token of it, accents and case ignored.</p>
  *
- * <p>One autocompletion per recipient. The addresses that vouch for the sender are its From address, and the
+ * <p>One autocompletion per recipient, and one per word holding punctuation (eg: "O'Brien", which the index stores as
+ * one word). Before flagging, the contacts of the From address are read by address: a contact bearing the name that
+ * the search left out (beyond {@value #MAX_CANDIDATES} candidates, or not found by its name) still vouches. When the
+ * candidates are truncated and no contact of the domain bears the name, a personal contact does not vouch: a contact of
+ * the domain may have been left out.</p>
+ *
+ * <p>The addresses that vouch for the sender are its From address, and the
  * authenticated user. When a contact of the domain of the recipient (an address of that domain) bears the display name, only the contacts of the domain are considered, and the From
  * address of an external mail no longer vouches: a personal contact, collected from a mail of the attacker, can not
  * vouch for it, and an external mail can not take the name of a user of the domain.</p>
@@ -77,9 +84,12 @@ public class ContactDisplayNameUsurpationDetector implements DisplayNameUsurpati
         // "Jоhn Doe", its "о" being cyrillic, displays as "John Doe": it is looked for as it is written, and as it displays
         ImmutableSet<ImmutableSet<String>> displayNames = ImmutableSet.of(normalizedTokens(tokens), normalizedTokens(lookalikes));
         String searched = tokens.stream()
-            .max(Comparator.comparingInt(String::length))
+            .max(Comparator.comparingInt(token -> token.codePointCount(0, token.length())))
             .orElseThrow();
-        ImmutableSet<String> searches = ImmutableSet.of(searched, Homoglyphs.asciiLookalike(searched));
+        // A word holding punctuation is indexed as one word: "O'Brien" is found, "Brien" is not
+        ImmutableSet<String> searches = Stream.concat(Stream.of(searched), sender.displayNameRawWords().stream())
+            .flatMap(word -> Stream.of(word, Homoglyphs.asciiLookalike(word)))
+            .collect(ImmutableSet.toImmutableSet());
         return Flux.fromIterable(recipients)
             .filterWhen(recipient -> isSuspiciousTo(recipient, sender, displayNames, searches));
     }
@@ -87,28 +97,75 @@ public class ContactDisplayNameUsurpationDetector implements DisplayNameUsurpati
     private Mono<Boolean> isSuspiciousTo(MailAddress recipient, Sender sender, ImmutableSet<ImmutableSet<String>> displayNames,
                                          ImmutableSet<String> searches) {
         return Mono.justOrEmpty(asUsername(recipient))
-            .flatMapMany(user -> Flux.fromIterable(searches)
+            .flatMap(user -> Flux.fromIterable(searches)
                 .concatMap(searched -> Flux.from(contactSearchEngine.autoComplete(AccountId.fromUsername(user), searched, MAX_CANDIDATES))
-                    .collect(ImmutableList.toImmutableList())))
-            .collect(ImmutableList.toImmutableList())
-            .flatMap(searchResults -> {
-                List<EmailAddressContact> namesakes = searchResults.stream()
-                    .flatMap(List::stream)
-                    .filter(contact -> displayNames.stream().anyMatch(displayName -> bears(contact, displayName)))
-                    .distinct()
-                    .collect(ImmutableList.toImmutableList());
-                if (namesakes.isEmpty()) {
-                    // Candidates may have been left out: a namesake is not proven absent
-                    return Mono.just(searchResults.stream().anyMatch(candidates -> candidates.size() >= MAX_CANDIDATES));
-                }
-                return Mono.just(!vouchedFor(sender, namesakes, domainContacts(recipient, namesakes)));
-            })
+                    .collect(ImmutableList.toImmutableList()))
+                .collect(ImmutableList.toImmutableList())
+                .flatMap(searchResults -> {
+                    // Candidates may have been left out: a namesake is not proven absent, nor a contact of the domain
+                    boolean truncated = searchResults.stream().anyMatch(candidates -> candidates.size() >= MAX_CANDIDATES);
+                    List<EmailAddressContact> namesakes = bearing(searchResults.stream().flatMap(List::stream), displayNames);
+                    if (!isSuspicious(recipient, sender, namesakes, truncated)) {
+                        return Mono.just(false);
+                    }
+                    // The contacts of the From address are looked for by their address: the search may have left them
+                    // out, or not found their name (eg: a name the index can not search)
+                    return fromContacts(user, recipient, sender)
+                        .map(fromContacts -> bearing(Stream.concat(namesakes.stream(), fromContacts.stream()), displayNames))
+                        .map(allNamesakes -> isSuspicious(recipient, sender, allNamesakes, truncated));
+                }))
             .defaultIfEmpty(false)
             .onErrorResume(e -> {
                 // The contacts of the recipient are unknown: nothing tells the display name is the one of a contact
                 LOGGER.warn("Failed searching the contacts of {} for suspicious display name", recipient.asString(), e);
                 return Mono.just(false);
             });
+    }
+
+    private static List<EmailAddressContact> bearing(Stream<EmailAddressContact> contacts, ImmutableSet<ImmutableSet<String>> displayNames) {
+        return contacts
+            .filter(contact -> displayNames.stream().anyMatch(displayName -> bears(contact, displayName)))
+            .distinct()
+            .collect(ImmutableList.toImmutableList());
+    }
+
+    private static boolean isSuspicious(MailAddress recipient, Sender sender, List<EmailAddressContact> namesakes, boolean truncated) {
+        if (namesakes.isEmpty()) {
+            return truncated;
+        }
+        List<EmailAddressContact> domainNamesakes = domainContacts(recipient, namesakes);
+        if (truncated && domainNamesakes.isEmpty()) {
+            // A contact of the domain may have been left out: a personal contact can not vouch, the domain coming first
+            return true;
+        }
+        return !vouchedFor(sender, namesakes, domainNamesakes);
+    }
+
+    // The contacts of the recipient, personal and of its domain, having the From address. Looked for as written, and in
+    // lower case
+    private Mono<List<EmailAddressContact>> fromContacts(Username user, MailAddress recipient, Sender sender) {
+        return Flux.fromStream(sender.from().stream()
+                .flatMap(from -> Stream.of(from.asString(), from.asString().toLowerCase(Locale.ROOT)))
+                .distinct()
+                .flatMap(address -> asMailAddress(address).stream()))
+            .flatMap(address -> Flux.merge(
+                getContact(contactSearchEngine.get(AccountId.fromUsername(user), address)),
+                getContact(contactSearchEngine.get(recipient.getDomain(), address))))
+            .collectList();
+    }
+
+    // A missing contact is an error of the search engine. A failure finds no contact: the verdict of the search stands
+    private static Flux<EmailAddressContact> getContact(Publisher<EmailAddressContact> contact) {
+        return Flux.from(contact)
+            .onErrorResume(e -> Mono.empty());
+    }
+
+    private static Optional<MailAddress> asMailAddress(String address) {
+        try {
+            return Optional.of(new MailAddress(address));
+        } catch (Exception e) {
+            return Optional.empty();
+        }
     }
 
     // The contacts of the domain are its users: their address is in the domain of the recipient

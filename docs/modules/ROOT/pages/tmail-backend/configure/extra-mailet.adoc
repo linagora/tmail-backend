@@ -445,6 +445,8 @@ contact books before relying on it. Its known limits:
   single character, so a name written in Chinese, Japanese or Korean ideographs (`王小明`) is found by
   no search, and its usurpation is not flagged.
 * The contacts are searched by a single word of the display name, at most 256 contacts by search.
+  When the search is truncated, the display name is flagged unless a contact of the domain bearing it
+  vouches: a personal contact does not, a contact of the domain may have been left out.
 
 For each recipient, its contacts bearing the display name are looked for: a contact bears it when its
 name holds every token, accents and case ignored (`Jean Doe` does not match `Jeanne Doe`).
@@ -459,6 +461,10 @@ name holds every token, accents and case ignored (`Jean Doe` does not match `Jea
 
 * A name of short words only, such as `Li Wu`, is looked for by its words: they are whole words of
   the contact name.
+* A word holding punctuation, such as `O'Brien`, is also looked for as it is written: the contact
+  index stores it as one word.
+* Before flagging, the contacts of the `From` address (personal and of the domain) are read by
+  address: one bearing the display name vouches as above, even when the search left it out.
 * A display name holding characters looking like ASCII letters (the letters of other scripts the
   Unicode confusables data maps to them, such as the cyrillic `о` of `Jоhn`, fullwidth or mathematical forms) is looked for as it is written, and as it
   displays: a second autocompletion when the searched word differs.
