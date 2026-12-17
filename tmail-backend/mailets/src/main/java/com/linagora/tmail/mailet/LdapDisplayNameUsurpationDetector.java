@@ -111,6 +111,7 @@ public class LdapDisplayNameUsurpationDetector implements DisplayNameUsurpationD
     private final String usernameAttribute;
     private final Predicate<Domain> isLocalDomain;
     private final String userBase;
+    private final boolean userBaseOverridden;
     private final String mailAttribute;
     // The entries James considers as users: of the user object class, matching the extra filter
     private final Filter userFilter;
@@ -129,6 +130,7 @@ public class LdapDisplayNameUsurpationDetector implements DisplayNameUsurpationD
         this.usernameAttribute = configuration.getUsernameAttribute()
             .orElse(configuration.getUserIdAttribute());
         this.userBase = overrides.userBase().orElse(configuration.getUserBase());
+        this.userBaseOverridden = overrides.userBase().isPresent();
         this.mailAttribute = overrides.mailAttribute().orElse(usernameAttribute);
         Filter objectClassFilter = Filter.createEqualityFilter("objectClass", configuration.getUserObjectClass());
         this.userFilter = Optional.ofNullable(configuration.getFilter())
@@ -278,7 +280,8 @@ public class LdapDisplayNameUsurpationDetector implements DisplayNameUsurpationD
         }
         return user.getDomainPart()
             .filter(isLocalDomain)
-            .map(domain -> Username.of(user.getLocalPart()));
+            // A local part may be no valid username (eg: owner, refused by James without virtual hosting)
+            .flatMap(domain -> parseUsername(() -> Username.of(user.getLocalPart())));
     }
 
     private boolean isSuspicious(Search search, Supplier<ImmutableSet<Username>> vouchingUserSupplier) {
@@ -363,15 +366,24 @@ public class LdapDisplayNameUsurpationDetector implements DisplayNameUsurpationD
     }
 
     // Each token is a substring of the display name. A name of short words only (eg: "Li Wu") has no token: each of its
-    // words is a whole word of the display name ("Eli Wuster" does not match), in any order
+    // words is a whole word of the display name ("Eli Wuster" does not match), in any order. Its words holding
+    // punctuation are also whole words as they are written: "O'Li" is no "O" and "Li" separated by spaces
     private static Filter nameFilter(Sender sender) {
         if (sender.displayNameTokens().isEmpty()) {
-            return Filter.createANDFilter(sender.displayNameWords().stream()
-                .map(word -> lookalikeAware(word, LdapDisplayNameUsurpationDetector::displayNameHasWord))
-                .collect(ImmutableList.toImmutableList()));
+            Filter words = hasWholeWords(sender.displayNameWords());
+            if (sender.displayNameRawWords().equals(sender.displayNameWords())) {
+                return words;
+            }
+            return Filter.createORFilter(words, hasWholeWords(sender.displayNameRawWords()));
         }
         return Filter.createANDFilter(sender.displayNameTokens().stream()
             .map(token -> lookalikeAware(token, LdapDisplayNameUsurpationDetector::displayNameContains))
+            .collect(ImmutableList.toImmutableList()));
+    }
+
+    private static Filter hasWholeWords(List<String> words) {
+        return Filter.createANDFilter(words.stream()
+            .map(word -> lookalikeAware(word, LdapDisplayNameUsurpationDetector::displayNameHasWord))
             .collect(ImmutableList.toImmutableList()));
     }
 
@@ -385,8 +397,11 @@ public class LdapDisplayNameUsurpationDetector implements DisplayNameUsurpationD
     }
 
     // The users of a domain are under its base DN (domains of usersrepository.xml), else under the user base. Without
-    // tenant, all of them are searched
+    // tenant, all of them are searched. Without virtual hosting, the user base the condition gives is the only one
     private ImmutableSet<String> bases(ImmutableSet<Domain> tenantDomains) {
+        if (!configuration.supportsVirtualHosting() && userBaseOverridden) {
+            return ImmutableSet.of(userBase);
+        }
         if (!configuration.supportsVirtualHosting() || tenantDomains.isEmpty()) {
             return ImmutableSet.<String>builder()
                 .add(userBase)

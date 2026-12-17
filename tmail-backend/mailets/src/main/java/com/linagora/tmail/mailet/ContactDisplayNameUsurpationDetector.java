@@ -87,7 +87,9 @@ public class ContactDisplayNameUsurpationDetector implements DisplayNameUsurpati
             .max(Comparator.comparingInt(token -> token.codePointCount(0, token.length())))
             .orElseThrow();
         // A word holding punctuation is indexed as one word: "O'Brien" is found, "Brien" is not
-        ImmutableSet<String> searches = Stream.concat(Stream.of(searched), sender.displayNameRawWords().stream())
+        Stream<String> wordsHoldingPunctuation = sender.displayNameRawWords().stream()
+            .filter(word -> !sender.displayNameWords().contains(word));
+        ImmutableSet<String> searches = Stream.concat(Stream.of(searched), wordsHoldingPunctuation)
             .flatMap(word -> Stream.of(word, Homoglyphs.asciiLookalike(word)))
             .collect(ImmutableSet.toImmutableSet());
         return Flux.fromIterable(recipients)

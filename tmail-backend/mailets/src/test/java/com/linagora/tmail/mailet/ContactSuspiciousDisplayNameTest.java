@@ -24,6 +24,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
@@ -44,6 +45,7 @@ import org.apache.mailet.Attribute;
 import org.apache.mailet.AttributeValue;
 import org.apache.mailet.Mail;
 import org.apache.mailet.base.test.FakeMail;
+import org.apache.mailet.base.test.FakeMailContext;
 import org.apache.mailet.base.test.FakeMatcherConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -72,6 +74,7 @@ class ContactSuspiciousDisplayNameTest {
         testee = new ContactSuspiciousDisplayName(contacts);
         testee.init(FakeMatcherConfig.builder()
             .matcherName("ContactSuspiciousDisplayName")
+            .mailetContext(localContext())
             .build());
     }
 
@@ -333,7 +336,9 @@ class ContactSuspiciousDisplayNameTest {
         "undisclosed-senders:;",
         "Jean Dupont", // not an address: may be displayed as is
         "\"Jean Dupont\" attacker@evil.com",
-        "Jean Dupont <>"})
+        "Jean Dupont <>",
+        "", // a From header holding no address
+        " "})
     void shouldMatchAFromHeaderThatIsNotAMailbox(String from) throws Exception {
         MimeMessage message = MimeMessageBuilder.mimeMessageBuilder()
             .addHeader("From", from)
@@ -414,6 +419,7 @@ class ContactSuspiciousDisplayNameTest {
         ContactSuspiciousDisplayName matcher = new ContactSuspiciousDisplayName(searchEngine);
         matcher.init(FakeMatcherConfig.builder()
             .matcherName("ContactSuspiciousDisplayName")
+            .mailetContext(localContext())
             .build());
         personalContact(BOB, EXTERNAL_JOHN, "John", "O'Brien");
 
@@ -497,6 +503,13 @@ class ContactSuspiciousDisplayNameTest {
         Collection<MailAddress> matched = testee.match(mail("", ATTACKER, BOB));
 
         assertThat(matched).isEmpty();
+    }
+
+    // james.org is a local domain
+    private static FakeMailContext localContext() {
+        FakeMailContext mailetContext = spy(FakeMailContext.defaultContext());
+        when(mailetContext.isLocalServer(DOMAIN)).thenReturn(true);
+        return mailetContext;
     }
 
     private void personalContact(MailAddress owner, MailAddress address, String firstname, String surname) {

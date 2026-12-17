@@ -182,16 +182,22 @@ added for them only.
 1. Parses the `From` header display name using MIME4J. An email with several `From` headers, or
    several addresses in its `From` header, is suspicious to every recipient: which one a client
    displays is unknown. So is a `From` header that is not a mailbox: a group
-   (`"Jean Dupont": x@evil.com;`), whose name a client may display, or text that is not an address
-   (`"Jean Dupont" x@evil.com`), which a client may display as is.
+   (`"Jean Dupont": x@evil.com;`), whose name a client may display, text that is not an address
+   (`"Jean Dupont" x@evil.com`), which a client may display as is, or a `From` header holding no
+   address.
 2. Splits the display name into words. Punctuation (`()[]{}.,<>:;"'`) separates words, as does any
    character displaying as a space (white spaces, hangul fillers, braille blank). Characters displaying
    as nothing are dropped (the default ignorable code points of Unicode: format characters such as the
    zero width space, variation selectors, the combining grapheme joiner...): `Jo\u200Bhn` is `John`.
 3. Removes configurable stop words (default: `Mr`, `Mme`, `Mrs`, `Ms`, `Dr`, `M`, `Me`, `Prof`). The
    words of 3 characters or more are searched; a name of shorter words only is searched by its words.
+   Characters are counted as displayed: `𝐋𝐢` (mathematical bold) is two characters. A word holding
+   punctuation (`O'Brien`) is also searched as it is written, as a directory or an index may store it
+   as one word.
 4. Reads the origin of the email from the attributes James sets, never from its addresses: authenticated
-   (SMTP AUTH or JMAP user), internal (sent by a mailet, or relayed for an authorized network) or external
+   (SMTP AUTH or JMAP user), internal (sent by a mailet from an address of a local domain, or relayed
+   for an authorized network) or external. An email sent by a mailet from a remote address (an email
+   from outside, forwarded or redirected) is external: its `From` address was never checked.
 5. A display name of more than 128 characters or 16 words is suspicious to every recipient, without
    search: it is no one's name, and searching it would be costly. So is a display name holding a
    bidirectional override (U+202D, U+202E): it displays its letters in another order than written,
@@ -290,7 +296,10 @@ When the matcher sets another header, remove that one instead.
    * *Internal email* (sent by a mailet, relayed for an authorized network): not flagged when the user
      of the `From` address is a homonym, or the user it is an alias of: a `From` address having only
      aliases in the RecipientRewriteTable, resolving to a single address. A group, a forward, an alias
-     of several users or a team mailbox is the address of no user. Without virtual hosting, only an
+     of several users or a team mailbox is the address of no user. Only the mappings of the `From`
+     address itself are checked, not the ones of the addresses they resolve to: an alias of an address
+     forwarding to a single user vouches for that user. This known limit needs an administrator to set
+     such a chain up. Without virtual hosting, only an
      address of a local domain is the one of a user. A copy of an
      authenticated email (a forward, a redirection) keeps its authenticated user.
 3. With virtual hosting, homonyms are searched in the domain of each recipient, and only the
@@ -340,7 +349,8 @@ LdapSuspiciousDisplayName[=<userBase>][?stopWords=<csv>][&mailAttribute=<attribu
 
 |`<userBase>`
 |`userBase` from `usersrepository.xml`
-|LDAP DN under which to search for users, e.g. `ou=people,dc=james,dc=org`
+|LDAP DN under which to search for users, e.g. `ou=people,dc=james,dc=org`. Without virtual hosting,
+ the only one searched; by default, the `domains` DNs are searched too
 
 |`stopWords`
 |`Mr,Mme,Mrs,Ms,Dr,M,Me,Prof`
