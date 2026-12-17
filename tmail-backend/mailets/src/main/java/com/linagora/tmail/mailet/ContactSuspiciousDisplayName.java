@@ -20,11 +20,16 @@ package com.linagora.tmail.mailet;
 
 import jakarta.inject.Inject;
 
+import org.apache.mailet.Experimental;
+
 import com.linagora.tmail.james.jmap.contact.EmailAddressContactSearchEngine;
 
 /**
  * Flags, for each recipient, the display names of its contacts: see {@link ContactDisplayNameUsurpationDetector}.
  * A drop-in replacement of {@link LdapSuspiciousDisplayName}, not relying on LDAP.
+ *
+ * <p>Experimental: a new implementation, to be proven on real contact books. A name the contact index can not search
+ * (eg: Chinese ideographs, which the autocompletion drops as single characters) is not protected.</p>
  *
  * <pre><code>
  * &lt;mailet match="ContactSuspiciousDisplayName" class="SetMimeHeader"&gt;
@@ -35,6 +40,7 @@ import com.linagora.tmail.james.jmap.contact.EmailAddressContactSearchEngine;
  * &lt;mailet match="ContactSuspiciousDisplayName=?stopWords=Mr,Mme,Mrs,Dr" class="SetMimeHeader"&gt; ... &lt;/mailet&gt;
  * </code></pre>
  */
+@Experimental
 public class ContactSuspiciousDisplayName extends AbstractSuspiciousDisplayName {
     private final EmailAddressContactSearchEngine contactSearchEngine;
 

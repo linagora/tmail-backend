@@ -438,6 +438,14 @@ searched), median / 99th percentile in milliseconds:
 
 === ContactSuspiciousDisplayName
 
+WARNING: `ContactSuspiciousDisplayName` is experimental: a new implementation, to be proven on real
+contact books before relying on it. Its known limits:
+
+* A name the contact index can not search is not protected: the autocompletion drops words of a
+  single character, so a name written in Chinese, Japanese or Korean ideographs (`王小明`) is found by
+  no search, and its usurpation is not flagged.
+* The contacts are searched by a single word of the display name, at most 256 contacts by search.
+
 For each recipient, its contacts bearing the display name are looked for: a contact bears it when its
 name holds every token, accents and case ignored (`Jean Doe` does not match `Jeanne Doe`).
 
