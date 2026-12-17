@@ -45,6 +45,10 @@ import scala.jdk.CollectionConverters._
  *  - A command on a mail reception entry, from any other session than the owner's, is refused.
  *  - A whole ACL set by any other session than the owner's is checked as a whole, as StoreRightManager does, then written
  *    entry by entry, leaving the mail reception entries in place.
+ *
+ * The folders every team mailbox has, INBOX among them, are not deleted nor renamed but by the owner: the DeleteMailbox
+ * right is never granted on them to the members. Any other session than the owner's cannot grant it there either: a
+ * manager granting it to themselves could move the INBOX away, then create a new one without the mail reception entries.
  */
 object TMailStoreRightManager {
   // As StoreRightManager reads it
@@ -58,11 +62,21 @@ class TMailStoreRightManager @Inject()(mailboxSessionMapperFactory: MailboxSessi
   override def applyRightsCommandReactive(mailboxPath: MailboxPath, command: ACLCommand, session: MailboxSession): Mono[Void] =
     if (isReceptionPolicyChangeByAnotherUser(mailboxPath, command.getEntryKey, session)) {
       Mono.error(mailReceptionPolicyChangeRefused(mailboxPath))
+    } else if (isDefaultFolderWrittenByAnotherUser(mailboxPath, session) && mayGrantDeleteMailbox(command)) {
+      SMono(mailboxSessionMapperFactory.getMailboxMapper(session).findMailboxByPath(mailboxPath))
+        .flatMap(mailbox => if (grantsDeleteMailbox(command, mailbox.getACL)) {
+          SMono.error(deleteMailboxGrantRefused(mailboxPath))
+        } else {
+          SMono.empty
+        })
+        .`then`(SMono(super.applyRightsCommandReactive(mailboxPath, command, session)))
+        .asJava()
     } else {
       super.applyRightsCommandReactive(mailboxPath, command, session)
     }
 
   override def restoreRights(mailboxId: MailboxId, command: ACLCommand, session: MailboxSession): Unit = {
+    // The DeleteMailbox right is not checked: the restored rights are the ones the entry held before, granted by the owner
     val mailboxPath: Option[MailboxPath] = SMono(mailboxSessionMapperFactory.getMailboxMapper(session).findMailboxById(mailboxId))
       .blockOption()
       .map(_.generateAssociatedPath())
@@ -73,10 +87,20 @@ class TMailStoreRightManager @Inject()(mailboxSessionMapperFactory: MailboxSessi
     }
   }
 
-  override def setRights(mailboxPath: MailboxPath, mailboxACL: MailboxACL, session: MailboxSession): Unit =
+  override def setRights(mailboxPath: MailboxPath, mailboxACL: MailboxACL, session: MailboxSession): Unit = {
+    assertNoDeleteMailboxGrantOnDefaultFolder(mailboxPath, mailboxACL, session)
     protectedReceptionKeys(mailboxPath, session) match {
       case Some(receptionKeys) => setRightsKeepingReceptionEntries(mailboxPath, mailboxACL, receptionKeys, session)
       case None => super.setRights(mailboxPath, mailboxACL, session)
+    }
+  }
+
+  // Checked against the stored ACL: an entry already holding DeleteMailbox, granted by the owner, may be written back.
+  private def assertNoDeleteMailboxGrantOnDefaultFolder(mailboxPath: MailboxPath, requestedACL: MailboxACL, session: MailboxSession): Unit =
+    if (isDefaultFolderWrittenByAnotherUser(mailboxPath, session)) {
+      SMono(mailboxSessionMapperFactory.getMailboxMapper(session).findMailboxByPath(mailboxPath)).blockOption()
+        .filter(mailbox => requestedACL.getEntries.asScala.exists { case (key, rights) => grantsDeleteMailbox(key, rights, mailbox.getACL) })
+        .foreach(_ => throw deleteMailboxGrantRefused(mailboxPath))
     }
 
   // Writing back the whole ACL would also write back the mail reception entries as read beforehand, undoing a concurrent
@@ -151,6 +175,23 @@ class TMailStoreRightManager @Inject()(mailboxSessionMapperFactory: MailboxSessi
       .filter(teamMailbox => teamMailbox.inboxPath.equals(mailboxPath))
       .filter(_ => !mailboxPath.belongsTo(session))
       .map(TeamMailboxMailReception.receptionKeys)
+
+  private def isDefaultFolderWrittenByAnotherUser(mailboxPath: MailboxPath, session: MailboxSession): Boolean =
+    !mailboxPath.belongsTo(session) && TeamMailbox.from(mailboxPath).exists(_.defaultMailboxPaths.contains(mailboxPath))
+
+  private def mayGrantDeleteMailbox(command: ACLCommand): Boolean =
+    command.getEditMode != MailboxACL.EditMode.REMOVE && command.getRights.contains(Right.DeleteMailbox)
+
+  private def grantsDeleteMailbox(command: ACLCommand, storedACL: MailboxACL): Boolean =
+    mayGrantDeleteMailbox(command) && grantsDeleteMailbox(command.getEntryKey, command.getRights, storedACL)
+
+  // A negative entry denies the right rather than granting it
+  private def grantsDeleteMailbox(key: EntryKey, rights: Rfc4314Rights, storedACL: MailboxACL): Boolean =
+    !key.isNegative && rights.contains(Right.DeleteMailbox) &&
+      !Option(storedACL.getEntries.get(key)).exists(_.contains(Right.DeleteMailbox))
+
+  private def deleteMailboxGrantRefused(mailboxPath: MailboxPath): InsufficientRightsException =
+    new InsufficientRightsException(s"Only the administrator can grant the right to delete or rename ${mailboxPath.asString()}")
 
   private def mailReceptionPolicyChangeRefused(mailboxPath: MailboxPath): InsufficientRightsException =
     new InsufficientRightsException(s"Only the administrator can change the mail reception policy of ${mailboxPath.asString()}")
