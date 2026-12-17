@@ -48,8 +48,9 @@ public interface DisplayNameUsurpationDetector {
      * @param displayNameTokens the display name of the From header, tokenized: punctuation, short tokens and stop words
      *                          left out. Empty when all its words are short (eg: "Li Wu").
      * @param displayNameWords the words of the display name, stop words left out. Never empty.
-     * @param displayNameRawWords the words of the display name holding punctuation (eg: "O'Brien"), as they are written:
-     *                            the punctuation splits the words, but a name may be stored, and indexed, as one word.
+     * @param displayNameRawWords the words of the display name as they are written (eg: "O'Brien"), stop words left out:
+     *                            the punctuation splits the display name words, but a name may be stored, and indexed,
+     *                            as one word.
      * @param from the address of the From header, if valid
      */
     record Sender(List<String> displayNameTokens, List<String> displayNameWords, List<String> displayNameRawWords,

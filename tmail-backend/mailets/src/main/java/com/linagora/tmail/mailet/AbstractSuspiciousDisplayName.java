@@ -60,8 +60,9 @@ import reactor.core.publisher.Flux;
  * <p>A display name of more than {@value #MAX_DISPLAY_NAME_LENGTH} characters or {@value #MAX_DISPLAY_NAME_WORDS} words
  * is suspicious to every recipient, without search.</p>
  *
- * <p>The origin of the mail is read from its trusted attributes, never from its addresses: authenticated (SMTP AUTH,
- * JMAP), internal (sent by a mailet, relayed for an authorized network) or external.</p>
+ * <p>The origin of the mail is read from its trusted attributes: authenticated (SMTP AUTH, JMAP), internal (sent by a
+ * mailet from an address of a local domain, relayed for an authorized network) or external. A mail sent by a mailet from
+ * a remote address (eg: a mail from outside, forwarded) is external.</p>
  *
  * <p>Condition: {@code [<base>][?<parameter>=<value>[&...]]}, the base and the other parameters being the ones of the
  * detector.</p>
@@ -135,13 +136,13 @@ public abstract class AbstractSuspiciousDisplayName extends GenericMatcher {
         }
 
         /**
-         * The words of the name holding punctuation, as they are written but for their leading and trailing punctuation
-         * (eg: "O'Brien" from "(O'Brien)")
+         * The words of the name as they are written, but for their leading and trailing punctuation (eg: "O'Brien" from
+         * "(O'Brien)")
          */
         Stream<String> rawWords() {
             return SPACES.splitAsStream(visible())
                 .map(word -> EDGE_PUNCTUATION.matcher(word).replaceAll(""))
-                .filter(word -> PUNCTUATION.matcher(word).find());
+                .filter(word -> !word.isEmpty());
         }
 
         // Characters displaying as nothing are dropped (the default ignorable code points of Unicode and the format
@@ -207,13 +208,14 @@ public abstract class AbstractSuspiciousDisplayName extends GenericMatcher {
             return ImmutableList.of();
         }
         List<String> tokens = significantWords.stream()
-            .filter(word -> word.length() >= 3)
+            .filter(word -> word.codePointCount(0, word.length()) >= 3)
             .collect(ImmutableList.toImmutableList());
         List<String> rawWords = displayName.stream()
             .flatMap(DisplayName::rawWords)
             .filter(this::isSignificant)
             .collect(ImmutableList.toImmutableList());
-        Sender sender = new Sender(tokens, significantWords, rawWords, from.flatMap(AbstractSuspiciousDisplayName::asMailAddress), origin(mail));
+        Optional<MailAddress> fromAddress = from.flatMap(AbstractSuspiciousDisplayName::asMailAddress);
+        Sender sender = new Sender(tokens, significantWords, rawWords, fromAddress, origin(mail, fromAddress));
         return Flux.from(detector.suspiciousRecipients(sender, mail.getRecipients()))
             .collect(ImmutableList.toImmutableList())
             .block();
@@ -243,7 +245,8 @@ public abstract class AbstractSuspiciousDisplayName extends GenericMatcher {
         }
         AddressList addresses = LenientAddressParser.DEFAULT.parseAddressList(fromHeaders[0]);
         return switch (addresses.size()) {
-            case 0 -> new From.None();
+            // A From header holding no address: no mailbox
+            case 0 -> new From.NotAMailbox();
             case 1 -> switch (addresses.getFirst()) {
                 case Mailbox mailbox when asMailAddress(mailbox).isPresent() -> new From.One(mailbox);
                 default -> new From.NotAMailbox();
@@ -270,7 +273,7 @@ public abstract class AbstractSuspiciousDisplayName extends GenericMatcher {
         return !stopWords.contains(word.toLowerCase(Locale.ROOT));
     }
 
-    private static Origin origin(Mail mail) {
+    private Origin origin(Mail mail, Optional<MailAddress> from) {
         Optional<Username> authenticatedUser = Stream.of(Mail.SMTP_AUTH_USER, Mail.JMAP_AUTH_USER)
             .flatMap(name -> AttributeUtils.getValueAndCastFromMail(mail, name, String.class).stream())
             .flatMap(value -> parseUsername(value).stream())
@@ -278,11 +281,21 @@ public abstract class AbstractSuspiciousDisplayName extends GenericMatcher {
         if (authenticatedUser.isPresent()) {
             return new Origin.Authenticated(authenticatedUser.get());
         }
-        if (mail.getAttribute(Mail.SENT_BY_MAILET_ATTRIBUTE.getName()).isPresent()
-            || AttributeUtils.getValueAndCastFromMail(mail, SMTP_IS_AUTH_NETWORK, Boolean.class).orElse(false)) {
+        boolean authorizedNetwork = AttributeUtils.getValueAndCastFromMail(mail, SMTP_IS_AUTH_NETWORK, Boolean.class).orElse(false);
+        if (authorizedNetwork || isSentByMailetFromALocalAddress(mail, from)) {
             return new Origin.Internal();
         }
         return new Origin.External();
+    }
+
+    // A mail sent by a mailet from a remote address is a mail from outside, forwarded or redirected: its From address
+    // was never checked
+    private boolean isSentByMailetFromALocalAddress(Mail mail, Optional<MailAddress> from) {
+        boolean sentByMailet = mail.getAttribute(Mail.SENT_BY_MAILET_ATTRIBUTE.getName()).isPresent();
+        boolean localFrom = from.map(MailAddress::getDomain)
+            .filter(getMailetContext()::isLocalServer)
+            .isPresent();
+        return sentByMailet && localFrom;
     }
 
     private static Optional<Username> parseUsername(String value) {

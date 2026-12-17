@@ -21,8 +21,9 @@ package com.linagora.tmail.mailet;
 import static org.apache.james.user.ldap.DockerLdapSingleton.ADMIN;
 import static org.apache.james.user.ldap.DockerLdapSingleton.ADMIN_PASSWORD;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.when;
 
 import java.util.Collection;
 import java.util.Optional;
@@ -763,6 +764,7 @@ class LdapSuspiciousDisplayNameTest {
                 LdapRepositoryConfiguration.from(configuration), recipientRewriteTable);
             testee.init(FakeMatcherConfig.builder()
                 .matcherName("LdapSuspiciousDisplayName")
+                .mailetContext(localContext())
                 .build());
 
             Collection<MailAddress> matched = testee.match(mailWithFromDisplayName("Alice Other", SENDER, newAddress("bob@other.org"), RECIPIENT));
@@ -801,13 +803,65 @@ class LdapSuspiciousDisplayNameTest {
         configuration.setProperty("[@userIdAttribute]", "uid");
         LdapSuspiciousDisplayName testee = new LdapSuspiciousDisplayName(
             LdapRepositoryConfiguration.from(configuration), recipientRewriteTable);
-        FakeMailContext mailetContext = spy(FakeMailContext.defaultContext());
-        when(mailetContext.isLocalServer(DOMAIN)).thenReturn(true);
         testee.init(FakeMatcherConfig.builder()
             .matcherName("LdapSuspiciousDisplayName")
-            .mailetContext(mailetContext)
+            .mailetContext(localContext())
             .build());
         return testee;
+    }
+
+    @Test
+    void shouldMatchAShortNameHoldingPunctuationAsItIsStored() throws Exception {
+        // "O'Li" is no "O" and "Li" separated by spaces: it is also searched as it is written
+        withUser("o-li", "O'Li", () -> {
+            LdapSuspiciousDisplayName testee = buildTestee(USER_BASE);
+
+            Collection<MailAddress> matched = testee.match(mailWithFromDisplayName("O'Li", SENDER));
+
+            assertThat(matched).containsOnly(RECIPIENT);
+        });
+    }
+
+    @Test
+    void shouldSearchOnlyTheUserBaseOfTheConditionWithoutVirtualHosting() throws Exception {
+        HierarchicalConfiguration<ImmutableNode> configuration = ldapRepositoryConfiguration(ldapContainer);
+        configuration.setProperty("supportsVirtualHosting", false);
+        configuration.setProperty("[@userIdAttribute]", "uid");
+        configuration.addProperty("domains.james.org", USER_BASE);
+        LdapSuspiciousDisplayName testee = new LdapSuspiciousDisplayName(
+            LdapRepositoryConfiguration.from(configuration), recipientRewriteTable);
+        testee.init(FakeMatcherConfig.builder()
+            .matcherName("LdapSuspiciousDisplayName")
+            .mailetContext(localContext())
+            .condition("ou=empty,dc=james,dc=org")
+            .build());
+
+        Collection<MailAddress> matched = testee.match(mailWithFromDisplayName("John Doe", SENDER));
+
+        assertThat(matched).isEmpty();
+    }
+
+    @Test
+    void shouldMatchAnInternalMailFromALocalPartThatIsNoUsernameWithoutVirtualHosting() throws Exception {
+        // owner@james.org is a valid address, owner no valid username (an ACL name): it vouches for nobody
+        LdapSuspiciousDisplayName testee = testeeWithoutVirtualHosting();
+
+        Collection<MailAddress> matched = testee.match(internal(mailWithFromDisplayName("John Doe", newAddress("owner@james.org"))));
+
+        assertThat(matched).containsOnly(RECIPIENT);
+    }
+
+    @Test
+    void shouldCountTheCharactersOfAWordAsDisplayed() throws Exception {
+        // "𝐋𝐢" (mathematical bold) is two characters, as "Li": a short word, whole in the display name ("Eli Wuster" is
+        // no "Li Wu"), not a token searched in it
+        withUser("eli-wuster", "Eli Wuster", () -> {
+            LdapSuspiciousDisplayName testee = buildTestee(USER_BASE);
+
+            Collection<MailAddress> matched = testee.match(mailWithFromDisplayName("𝐋𝐢 Wu", SENDER));
+
+            assertThat(matched).isEmpty();
+        });
     }
 
     @Test
@@ -819,6 +873,7 @@ class LdapSuspiciousDisplayNameTest {
             LdapRepositoryConfiguration.from(configuration), recipientRewriteTable);
         testee.init(FakeMatcherConfig.builder()
             .matcherName("LdapSuspiciousDisplayName")
+            .mailetContext(localContext())
             .build());
 
         Collection<MailAddress> matched = testee.match(mailWithFromDisplayName("John Doe", SENDER));
@@ -837,6 +892,7 @@ class LdapSuspiciousDisplayNameTest {
             LdapRepositoryConfiguration.from(ldapRepositoryConfiguration(ldapContainer)), recipientRewriteTable);
         testee.init(FakeMatcherConfig.builder()
             .matcherName("LdapSuspiciousDisplayName")
+            .mailetContext(localContext())
             .condition(condition)
             .build());
         return testee;
@@ -956,6 +1012,13 @@ class LdapSuspiciousDisplayNameTest {
             pool.delete("uid=" + uid + ",ou=people,dc=james,dc=org");
             pool.close();
         }
+    }
+
+    // The local domains are the ones of the domain list
+    private FakeMailContext localContext() {
+        FakeMailContext mailetContext = spy(FakeMailContext.defaultContext());
+        doAnswer(invocation -> domainList.containsDomain(invocation.getArgument(0))).when(mailetContext).isLocalServer(any());
+        return mailetContext;
     }
 
     private static MailAddress newAddress(String address) {
