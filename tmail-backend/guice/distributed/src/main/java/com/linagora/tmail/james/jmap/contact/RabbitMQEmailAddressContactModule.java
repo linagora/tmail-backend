@@ -26,6 +26,7 @@ import org.apache.james.backends.rabbitmq.RabbitMQConfiguration;
 import org.apache.james.backends.rabbitmq.RabbitMQConnectionFactory;
 import org.apache.james.backends.rabbitmq.ReactorRabbitMQChannelPool;
 import org.apache.james.backends.rabbitmq.ReceiverProvider;
+import org.apache.james.backends.rabbitmq.RecoveryAwareReceiver;
 import org.apache.james.backends.rabbitmq.SimpleConnectionPool;
 import org.apache.james.metrics.api.GaugeRegistry;
 import org.apache.james.metrics.api.MetricFactory;
@@ -44,8 +45,6 @@ import com.linagora.tmail.james.jmap.EmailAddressContactInjectKeys;
 import com.linagora.tmail.james.jmap.RabbitMQEmailAddressContactConfiguration;
 import com.linagora.tmail.james.jmap.RabbitMQEmailAddressContactSubscriber;
 
-import reactor.rabbitmq.RabbitFlux;
-import reactor.rabbitmq.ReceiverOptions;
 import reactor.rabbitmq.Sender;
 
 public class RabbitMQEmailAddressContactModule extends AbstractModule {
@@ -117,7 +116,7 @@ public class RabbitMQEmailAddressContactModule extends AbstractModule {
     @Provides
     @Singleton
     public ReceiverProvider provideRabbitMQReceiver(@Named(EmailAddressContactInjectKeys.AUTOCOMPLETE) SimpleConnectionPool simpleConnectionPool) {
-        return () -> RabbitFlux.createReceiver(new ReceiverOptions().connectionMono(simpleConnectionPool.getResilientConnection()));
+        return () -> new RecoveryAwareReceiver(simpleConnectionPool.getResilientConnection());
     }
 
     @Named(EmailAddressContactInjectKeys.AUTOCOMPLETE)

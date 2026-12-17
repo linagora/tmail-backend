@@ -27,6 +27,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.apache.james.backends.rabbitmq.ReceiverProvider;
+import org.apache.james.backends.rabbitmq.RecoveryAwareReceiver;
 import org.apache.james.backends.rabbitmq.SimpleConnectionPool;
 import org.apache.james.mailbox.model.MailboxId;
 import org.apache.james.mailbox.model.MessageId;
@@ -42,8 +43,6 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import reactor.rabbitmq.ExchangeSpecification;
 import reactor.rabbitmq.OutboundMessage;
-import reactor.rabbitmq.RabbitFlux;
-import reactor.rabbitmq.ReceiverOptions;
 import reactor.rabbitmq.Sender;
 
 /**
@@ -139,7 +138,7 @@ public class SpacePublisher {
     }
 
     public ReceiverProvider receiverProvider() {
-        return () -> RabbitFlux.createReceiver(new ReceiverOptions().connectionMono(connectionPool.getResilientConnection()));
+        return () -> new RecoveryAwareReceiver(connectionPool.getResilientConnection());
     }
 
     public Mono<Void> publishProvisioned(SpaceRef space, MailboxId rootId) {
