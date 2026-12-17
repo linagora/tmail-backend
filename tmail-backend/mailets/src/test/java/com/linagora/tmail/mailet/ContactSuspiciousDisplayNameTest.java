@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -410,6 +411,47 @@ class ContactSuspiciousDisplayNameTest {
         Collection<MailAddress> matched = testee.match(authenticated(mail("John Doe", address("ZJohn@james.org"), BOB), johnDoe));
 
         assertThat(matched).isEmpty();
+    }
+
+    @Test
+    void shouldLetAnAuthenticatedSenderVouchWhenTheCandidatesAreTruncated() throws Exception {
+        for (int i = 0; i < ContactDisplayNameUsurpationDetector.MAX_CANDIDATES; i++) {
+            personalContact(BOB, address("a" + i + "@partner.org"), "John", "Smith" + i);
+        }
+        MailAddress johnDoe = address("zjohn@other.org");
+        personalContact(BOB, johnDoe, "John", "Doe");
+
+        Collection<MailAddress> matched = testee.match(authenticated(mail("John Doe", johnDoe, BOB), johnDoe));
+
+        assertThat(matched).isEmpty();
+    }
+
+    @Test
+    void shouldLetAContactOfAnAddressBookVouch() throws Exception {
+        for (int i = 0; i < ContactDisplayNameUsurpationDetector.MAX_CANDIDATES; i++) {
+            personalContact(BOB, address("a" + i + "@partner.org"), "John", "Smith" + i);
+        }
+        MailAddress johnDoe = address("zjohn@other.org");
+        Mono.from(contacts.index(AccountId.fromUsername(Username.fromMailAddress(BOB)), new ContactFields(johnDoe, "John", "Doe"), "book")).block();
+
+        Collection<MailAddress> matched = testee.match(authenticated(mail("John Doe", johnDoe, BOB), johnDoe));
+
+        assertThat(matched).isEmpty();
+    }
+
+    @Test
+    void shouldNotSearchAWordSplitByPunctuationAsItIsWritten() throws Exception {
+        // "Dupont,Jean" is searched as "dupont" or "jean" by the index: a search of every contact named Jean
+        InMemoryEmailAddressContactSearchEngine searchEngine = spy(contacts);
+        ContactSuspiciousDisplayName matcher = new ContactSuspiciousDisplayName(searchEngine);
+        matcher.init(FakeMatcherConfig.builder()
+            .matcherName("ContactSuspiciousDisplayName")
+            .mailetContext(localContext())
+            .build());
+
+        matcher.match(mail("Dupont,Jean", ATTACKER, BOB));
+
+        verify(searchEngine, never()).autoComplete(any(), eq("Dupont,Jean"), anyInt());
     }
 
     @Test

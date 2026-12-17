@@ -24,6 +24,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.apache.commons.lang3.StringUtils;
@@ -49,11 +50,12 @@ import reactor.core.publisher.Mono;
  *
  * <p>A contact bears the display name when its name holds every token of it, accents and case ignored.</p>
  *
- * <p>One autocompletion per recipient, and one per word holding punctuation (eg: "O'Brien", which the index stores as
- * one word). Before flagging, the contacts of the From address are read by address: a contact bearing the name that
+ * <p>One autocompletion per recipient, and one for the longest word of letters joined by an apostrophe or a period
+ * (eg: "O'Brien", which the index stores as one word). Before flagging, the contacts of the From address are read by
+ * address: a contact bearing the name that
  * the search left out (beyond {@value #MAX_CANDIDATES} candidates, or not found by its name) still vouches. When the
- * candidates are truncated and no contact of the domain bears the name, a personal contact does not vouch: a contact of
- * the domain may have been left out.</p>
+ * candidates are truncated and no contact of the domain bears the name, an external mail is flagged: a contact of the
+ * domain may have been left out, its From address can not vouch through a personal contact.</p>
  *
  * <p>The addresses that vouch for the sender are its From address, and the
  * authenticated user. When a contact of the domain of the recipient (an address of that domain) bears the display name, only the contacts of the domain are considered, and the From
@@ -67,6 +69,7 @@ public class ContactDisplayNameUsurpationDetector implements DisplayNameUsurpati
     // The contacts autocompleted for the longest token, before keeping the ones bearing the display name
     @VisibleForTesting
     static final int MAX_CANDIDATES = 256;
+    private static final Pattern JOINED_LETTERS = Pattern.compile("\\p{L}+(?:['’.]\\p{L}+)+");
 
     private final EmailAddressContactSearchEngine contactSearchEngine;
 
@@ -86,10 +89,14 @@ public class ContactDisplayNameUsurpationDetector implements DisplayNameUsurpati
         String searched = tokens.stream()
             .max(Comparator.comparingInt(token -> token.codePointCount(0, token.length())))
             .orElseThrow();
-        // A word holding punctuation is indexed as one word: "O'Brien" is found, "Brien" is not
-        Stream<String> wordsHoldingPunctuation = sender.displayNameRawWords().stream()
-            .filter(word -> !sender.displayNameWords().contains(word));
-        ImmutableSet<String> searches = Stream.concat(Stream.of(searched), wordsHoldingPunctuation)
+        // Letters joined by an apostrophe or a period are indexed as one word: "O'Brien" is found, "Brien" is not. The
+        // longest such word is searched. Other punctuation ("Dupont,Jean") splits the indexed words: searching it would
+        // search each of its words
+        Stream<String> joinedWord = sender.displayNameRawWords().stream()
+            .filter(word -> JOINED_LETTERS.matcher(word).matches())
+            .max(Comparator.comparingInt(word -> word.codePointCount(0, word.length())))
+            .stream();
+        ImmutableSet<String> searches = Stream.concat(Stream.of(searched), joinedWord)
             .flatMap(word -> Stream.of(word, Homoglyphs.asciiLookalike(word)))
             .collect(ImmutableSet.toImmutableSet());
         return Flux.fromIterable(recipients)
@@ -136,23 +143,25 @@ public class ContactDisplayNameUsurpationDetector implements DisplayNameUsurpati
             return truncated;
         }
         List<EmailAddressContact> domainNamesakes = domainContacts(recipient, namesakes);
-        if (truncated && domainNamesakes.isEmpty()) {
-            // A contact of the domain may have been left out: a personal contact can not vouch, the domain coming first
+        if (truncated && domainNamesakes.isEmpty() && sender.origin() instanceof Origin.External) {
+            // A contact of the domain may have been left out: the From address of an external mail can not vouch through
+            // a personal contact, the domain coming first
             return true;
         }
         return !vouchedFor(sender, namesakes, domainNamesakes);
     }
 
-    // The contacts of the recipient, personal and of its domain, having the From address. Looked for as written, and in
-    // lower case
+    // The contacts of the recipient, personal (in any address book) and of its domain, having the From address, case
+    // ignored: read by their address, and autocompleted by their address and by its local part (a contact of an address
+    // book is not read by its address, nor is a long address autocompleted whole)
     private Mono<List<EmailAddressContact>> fromContacts(Username user, MailAddress recipient, Sender sender) {
-        return Flux.fromStream(sender.from().stream()
-                .flatMap(from -> Stream.of(from.asString(), from.asString().toLowerCase(Locale.ROOT)))
-                .distinct()
-                .flatMap(address -> asMailAddress(address).stream()))
-            .flatMap(address -> Flux.merge(
-                getContact(contactSearchEngine.get(AccountId.fromUsername(user), address)),
-                getContact(contactSearchEngine.get(recipient.getDomain(), address))))
+        return Mono.justOrEmpty(sender.from())
+            .flatMapMany(from -> Flux.merge(
+                    getContact(contactSearchEngine.get(AccountId.fromUsername(user), from)),
+                    getContact(contactSearchEngine.get(recipient.getDomain(), from)),
+                    getContact(contactSearchEngine.autoComplete(AccountId.fromUsername(user), from.asString(), MAX_CANDIDATES)),
+                    getContact(contactSearchEngine.autoComplete(AccountId.fromUsername(user), from.getLocalPart(), MAX_CANDIDATES)))
+                .filter(contact -> normalizeAddress(contact.fields().address()).equals(normalizeAddress(from))))
             .collectList();
     }
 
@@ -160,14 +169,6 @@ public class ContactDisplayNameUsurpationDetector implements DisplayNameUsurpati
     private static Flux<EmailAddressContact> getContact(Publisher<EmailAddressContact> contact) {
         return Flux.from(contact)
             .onErrorResume(e -> Mono.empty());
-    }
-
-    private static Optional<MailAddress> asMailAddress(String address) {
-        try {
-            return Optional.of(new MailAddress(address));
-        } catch (Exception e) {
-            return Optional.empty();
-        }
     }
 
     // The contacts of the domain are its users: their address is in the domain of the recipient
