@@ -19,6 +19,11 @@
 package com.linagora.tmail.mailet;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
@@ -360,6 +365,62 @@ class ContactSuspiciousDisplayNameTest {
         Collection<MailAddress> matched = testee.match(mail("John Doe", ATTACKER, BOB));
 
         assertThat(matched).containsOnly(BOB);
+    }
+
+    @Test
+    void shouldNotLetAPersonalNamesakeVouchWhenTheCandidatesAreTruncated() throws Exception {
+        // The contact of the domain is left out of the candidates: the collected contact of the attacker can not vouch
+        for (int i = 0; i < ContactDisplayNameUsurpationDetector.MAX_CANDIDATES - 1; i++) {
+            personalContact(BOB, address("a" + i + "@partner.org"), "John", "Smith" + i);
+        }
+        personalContact(BOB, ATTACKER, "John", "Doe");
+        domainContact(address("zjohn@james.org"), "John", "Doe");
+
+        Collection<MailAddress> matched = testee.match(mail("John Doe", ATTACKER, BOB));
+
+        assertThat(matched).containsOnly(BOB);
+    }
+
+    @Test
+    void shouldNotMatchWhenTheContactOfTheFromAddressIsLeftOutOfTheTruncatedCandidates() throws Exception {
+        for (int i = 0; i < ContactDisplayNameUsurpationDetector.MAX_CANDIDATES; i++) {
+            personalContact(BOB, address("a" + i + "@partner.org"), "John", "Smith" + i);
+        }
+        MailAddress johnDoe = address("zjohn@james.org");
+        domainContact(johnDoe, "John", "Doe");
+
+        Collection<MailAddress> matched = testee.match(authenticated(mail("John Doe", johnDoe, BOB), johnDoe));
+
+        assertThat(matched).isEmpty();
+    }
+
+    @Test
+    void shouldNotMatchWhenTheContactOfTheFromAddressIsWrittenInAnotherCase() throws Exception {
+        for (int i = 0; i < ContactDisplayNameUsurpationDetector.MAX_CANDIDATES; i++) {
+            personalContact(BOB, address("a" + i + "@partner.org"), "John", "Smith" + i);
+        }
+        MailAddress johnDoe = address("zjohn@james.org");
+        domainContact(johnDoe, "John", "Doe");
+
+        Collection<MailAddress> matched = testee.match(authenticated(mail("John Doe", address("ZJohn@james.org"), BOB), johnDoe));
+
+        assertThat(matched).isEmpty();
+    }
+
+    @Test
+    void shouldSearchAWordHoldingPunctuationAsItIsWritten() throws Exception {
+        // The contact index stores "O'Brien" as one word: "Brien" does not find it
+        InMemoryEmailAddressContactSearchEngine searchEngine = spy(contacts);
+        ContactSuspiciousDisplayName matcher = new ContactSuspiciousDisplayName(searchEngine);
+        matcher.init(FakeMatcherConfig.builder()
+            .matcherName("ContactSuspiciousDisplayName")
+            .build());
+        personalContact(BOB, EXTERNAL_JOHN, "John", "O'Brien");
+
+        Collection<MailAddress> matched = matcher.match(mail("John O'Brien", ATTACKER, BOB));
+
+        assertThat(matched).containsOnly(BOB);
+        verify(searchEngine).autoComplete(any(), eq("O'Brien"), anyInt());
     }
 
     @Test

@@ -71,6 +71,7 @@ public abstract class AbstractSuspiciousDisplayName extends GenericMatcher {
     private static final ImmutableSet<String> DEFAULT_STOP_WORDS =
         ImmutableSet.of("mr", "mme", "mrs", "ms", "dr", "m", "me", "prof");
     private static final Pattern PUNCTUATION = Pattern.compile("[()\\[\\]{}.,<>:;\"']");
+    private static final Pattern EDGE_PUNCTUATION = Pattern.compile("^[()\\[\\]{}.,<>:;\"']+|[()\\[\\]{}.,<>:;\"']+$");
     // The bidirectional overrides display the letters in another order than written. Embeddings and isolates (eg:
     // around an arabic or hebrew name) do not reverse the letters: they are dropped as format characters
     private static final Pattern BIDI_OVERRIDES = Pattern.compile("[\\x{202D}\\x{202E}]");
@@ -131,6 +132,16 @@ public abstract class AbstractSuspiciousDisplayName extends GenericMatcher {
         Stream<String> words() {
             return SPACES.splitAsStream(PUNCTUATION.matcher(visible()).replaceAll(" "))
                 .filter(word -> !word.isEmpty());
+        }
+
+        /**
+         * The words of the name holding punctuation, as they are written but for their leading and trailing punctuation
+         * (eg: "O'Brien" from "(O'Brien)")
+         */
+        Stream<String> rawWords() {
+            return SPACES.splitAsStream(visible())
+                .map(word -> EDGE_PUNCTUATION.matcher(word).replaceAll(""))
+                .filter(word -> PUNCTUATION.matcher(word).find());
         }
 
         // Characters displaying as nothing are dropped (the default ignorable code points of Unicode and the format
@@ -198,7 +209,11 @@ public abstract class AbstractSuspiciousDisplayName extends GenericMatcher {
         List<String> tokens = significantWords.stream()
             .filter(word -> word.length() >= 3)
             .collect(ImmutableList.toImmutableList());
-        Sender sender = new Sender(tokens, significantWords, from.flatMap(AbstractSuspiciousDisplayName::asMailAddress), origin(mail));
+        List<String> rawWords = displayName.stream()
+            .flatMap(DisplayName::rawWords)
+            .filter(this::isSignificant)
+            .collect(ImmutableList.toImmutableList());
+        Sender sender = new Sender(tokens, significantWords, rawWords, from.flatMap(AbstractSuspiciousDisplayName::asMailAddress), origin(mail));
         return Flux.from(detector.suspiciousRecipients(sender, mail.getRecipients()))
             .collect(ImmutableList.toImmutableList())
             .block();
@@ -247,8 +262,12 @@ public abstract class AbstractSuspiciousDisplayName extends GenericMatcher {
 
     private List<String> significantWords(DisplayName displayName) {
         return displayName.words()
-            .filter(word -> !stopWords.contains(word.toLowerCase(Locale.ROOT)))
+            .filter(this::isSignificant)
             .collect(ImmutableList.toImmutableList());
+    }
+
+    private boolean isSignificant(String word) {
+        return !stopWords.contains(word.toLowerCase(Locale.ROOT));
     }
 
     private static Origin origin(Mail mail) {
