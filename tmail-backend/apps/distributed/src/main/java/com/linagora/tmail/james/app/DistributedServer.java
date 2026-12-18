@@ -224,6 +224,7 @@ import com.linagora.tmail.modules.data.CassandraUserDataTieringModule;
 import com.linagora.tmail.modules.data.TMailCassandraDelegationStoreModule;
 import com.linagora.tmail.modules.data.TMailCassandraDeletedMessageVaultModule;
 import com.linagora.tmail.modules.data.TMailCassandraDomainListModule;
+import com.linagora.tmail.organisation.OrganisationFoldersModule;
 import com.linagora.tmail.rate.limiter.api.cassandra.module.CassandraRateLimitingModule;
 import com.linagora.tmail.rspamd.RspamdModule;
 import com.linagora.tmail.saas.rabbitmq.TWPRabbitMQModule;
@@ -430,6 +431,7 @@ public class DistributedServer {
             new ScheduledReconnectionHandler.Module(),
             new TasksHeathCheckModule(),
             new TeamMailboxModule(),
+            new OrganisationFoldersModule(),
             new TMailMailboxSortOrderProviderModule(),
             new TMailIMAPModule(),
             new TMailSMTPModule(),

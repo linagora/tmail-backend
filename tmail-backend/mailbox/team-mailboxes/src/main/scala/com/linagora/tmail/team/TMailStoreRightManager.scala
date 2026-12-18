@@ -30,7 +30,7 @@ import org.apache.james.mailbox.exception.{DifferentDomainException, Insufficien
 import org.apache.james.mailbox.model.MailboxACL.{ACLCommand, EntryKey, NameType, Rfc4314Rights, Right}
 import org.apache.james.mailbox.model.{Mailbox, MailboxACL, MailboxId, MailboxPath}
 import org.apache.james.mailbox.store.event.EventFactory
-import org.apache.james.mailbox.store.{MailboxSessionMapperFactory, StoreRightManager}
+import org.apache.james.mailbox.store.{ImplicitRightsProviderAggregate, MailboxSessionMapperFactory, StoreRightManager}
 import reactor.core.publisher.Mono
 import reactor.core.scala.publisher.SMono
 
@@ -59,7 +59,12 @@ object TMailStoreRightManager {
 
 class TMailStoreRightManager @Inject()(mailboxSessionMapperFactory: MailboxSessionMapperFactory,
                                        aclResolver: MailboxACLResolver,
-                                       eventBus: EventBus) extends StoreRightManager(mailboxSessionMapperFactory, aclResolver, eventBus) {
+                                       eventBus: EventBus,
+                                       rightsProviders: ImplicitRightsProviderAggregate)
+  extends StoreRightManager(mailboxSessionMapperFactory, aclResolver, eventBus, rightsProviders) {
+
+  def this(mailboxSessionMapperFactory: MailboxSessionMapperFactory, aclResolver: MailboxACLResolver, eventBus: EventBus) =
+    this(mailboxSessionMapperFactory, aclResolver, eventBus, ImplicitRightsProviderAggregate.withDefaults(aclResolver))
 
   override def applyRightsCommandReactive(mailboxPath: MailboxPath, command: ACLCommand, session: MailboxSession): Mono[Void] =
     if (isReceptionPolicyChangeByAnotherUser(mailboxPath, command.getEntryKey, session)) {

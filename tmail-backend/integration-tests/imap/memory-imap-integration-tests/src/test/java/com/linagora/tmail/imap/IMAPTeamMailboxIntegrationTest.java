@@ -145,7 +145,7 @@ class IMAPTeamMailboxIntegrationTest {
         assertThat(testIMAPClient.connect(IMAP_HOST, imapPort)
             .login(MINISTER, MINISTER_PASSWORD)
             .sendCommand("NAMESPACE"))
-            .contains("NAMESPACE ((\"\" \".\")) ((\"#user.\" \".\")) ((\"#TeamMailbox.\" \".\"))");
+            .contains("NAMESPACE ((\"\" \".\")) ((\"#user.\" \".\")) ((\"#TeamMailbox.\" \".\") (\"#OrganisationFolders.\" \".\"))");
     }
 
     @Test
