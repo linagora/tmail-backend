@@ -24,12 +24,12 @@ import java.util
 import java.util.function.Predicate
 
 import com.google.common.base.Preconditions
-import com.linagora.tmail.james.jmap.calendar.CalendarValidation
+import com.linagora.tmail.james.jmap.calendar.{CalendarEventModifier, CalendarValidation}
 import net.fortuna.ical4j.model.component.{VEvent, VTimeZone}
 import net.fortuna.ical4j.model.parameter.{Cn, CuType, PartStat, Role}
 import net.fortuna.ical4j.model.property.immutable.ImmutableMethod
 import net.fortuna.ical4j.model.property.{Attendee, DateProperty, DtStamp, LastModified, Method}
-import net.fortuna.ical4j.model.{Calendar, Component, Property, PropertyList}
+import net.fortuna.ical4j.model.{Calendar, Component, Parameter, ParameterBuilder, Property, PropertyList}
 import org.apache.james.core.MailAddress
 
 import scala.jdk.CollectionConverters._
@@ -58,9 +58,10 @@ object CalendarEventReplyGenerator {
           .stream()
           .filter(notProperties(Property.ATTENDEE, Property.DTSTAMP, Property.LAST_MODIFIED))
           .filter(isOptionalDatePropertyWithoutValue.negate())
+          .map(withRoundTrippableParameters)
           .forEach(e => propertyList.add(e))
 
-        propertyList.add(buildReplyAttendee(attendeeReply))
+        propertyList.add(withRoundTrippableParameters(buildReplyAttendee(attendeeReply)))
         val replyTime: Instant = Instant.now
         propertyList.add(new DtStamp(replyTime))
         propertyList.add(new LastModified(replyTime))
@@ -90,6 +91,33 @@ object CalendarEventReplyGenerator {
     case dateProperty: DateProperty[_] if dateProperty.getName != Property.DTSTART =>
       Try(dateProperty.getDate).toOption.forall(_ == null)
     case _ => false
+  }
+
+  // ical4j decodes the RFC 6868 caret escape (^') before unquoting a parameter value: a value starting and ending with
+  // a double quote, written back as ^'...^', is stripped of its quotes when parsed again, and a lone double quote can
+  // not be parsed back at all. Such values are normalised so that the REPLY can be read by ical4j based receivers.
+  private val DOUBLE_QUOTE: String = "\""
+  private val SURROUNDING_DOUBLE_QUOTES: String = "^\"+|\"+$"
+
+  private def isNotRoundTrippable(parameter: Parameter): Boolean =
+    Option(parameter.getValue).exists(value => value.startsWith(DOUBLE_QUOTE) && value.endsWith(DOUBLE_QUOTE))
+
+  // The request property is copied, so that the request calendar is left untouched
+  private def withRoundTrippableParameters(property: Property): Property = {
+    val notRoundTrippableParameters: Seq[Parameter] = property.getParameterList.getAll.asScala.toSeq.filter(isNotRoundTrippable)
+    if (notRoundTrippableParameters.isEmpty) {
+      property
+    } else {
+      notRoundTrippableParameters.foldLeft(CalendarEventModifier.copyProperty(property))(normalise)
+    }
+  }
+
+  private def normalise(property: Property, parameter: Parameter): Property = {
+    val withoutParameter: Property = property.remove[Property](parameter)
+    Some(parameter.getValue.replaceAll(SURROUNDING_DOUBLE_QUOTES, ""))
+      .filter(_.nonEmpty)
+      .map(value => withoutParameter.add[Property](new ParameterBuilder().name(parameter.getName).value(value).build()))
+      .getOrElse(withoutParameter)
   }
 
   private def buildReplyAttendee(attendeeReply: AttendeeReply): Attendee =
