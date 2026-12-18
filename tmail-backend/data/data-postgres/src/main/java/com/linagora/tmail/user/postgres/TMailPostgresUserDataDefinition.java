@@ -108,6 +108,7 @@ public interface TMailPostgresUserDataDefinition {
         return PostgresDataDefinition.builder()
             .addTable(userTable(createUserTableFunction))
             .addIndex(PostgresUserTable.RATE_LIMITING_PLAN_ID_INDEX)
+            .addIndex(PostgresUserDataDefinition.PostgresUserTable.AUTHORIZED_USERS_INDEX)
             .build();
     }
 

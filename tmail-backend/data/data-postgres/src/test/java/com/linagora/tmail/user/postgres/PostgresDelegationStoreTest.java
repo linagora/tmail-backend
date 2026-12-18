@@ -51,7 +51,7 @@ public class PostgresDelegationStoreTest implements DelegationStoreContract {
     @BeforeEach
     void beforeEach() {
         postgresUsersDAO = new PostgresUsersDAO(postgresExtension.getDefaultPostgresExecutor(), PostgresUsersRepositoryConfiguration.DEFAULT);
-        postgresDelegationStore = new PostgresDelegationStore(postgresUsersDAO, any -> Mono.just(true));
+        postgresDelegationStore = new PostgresDelegationStore(postgresUsersDAO);
     }
 
     @Override
@@ -66,12 +66,21 @@ public class PostgresDelegationStoreTest implements DelegationStoreContract {
 
     @Test
     void virtualUsersShouldNotBeListed() {
-        postgresDelegationStore = new PostgresDelegationStore(postgresUsersDAO, any -> Mono.just(false));
         addUser(BOB);
 
         Mono.from(testee().addAuthorizedUser(ALICE).forUser(BOB)).block();
 
         assertThat(postgresUsersDAO.listReactive().collectList().block())
             .containsOnly(BOB);
+    }
+
+    @Test
+    void delegatedUsersShouldBeReadWithAGinIndex() {
+        assertThat(postgresExtension.getDefaultPostgresExecutor()
+                .executeRow(dslContext -> Mono.from(dslContext.resultQuery(
+                    "SELECT indexdef FROM pg_indexes WHERE tablename = 'users' AND indexname = 'users_authorized_users_index'")))
+                .map(record -> record.get(0, String.class))
+                .block())
+            .containsIgnoringCase("USING gin");
     }
 }
