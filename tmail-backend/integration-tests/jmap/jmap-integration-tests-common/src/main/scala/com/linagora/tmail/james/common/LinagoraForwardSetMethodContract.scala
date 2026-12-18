@@ -763,6 +763,23 @@ trait LinagoraForwardSetMethodContract {
       expectedPatchFailureResponse("'/forwards' property is not valid: the account owner address can not be part of forwards when localCopy is false"))
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = Array(true, false))
+  def updateShouldRejectForwardToAddressStartingWithAclNegativeMarker(localCopy: Boolean): Unit = {
+    val response: String = patchAfterInitialForward(s"""{ "localCopy": $localCopy, "forwards": [ "-x@other.tld" ] }""")
+
+    assertThatJson(response).isEqualTo(
+      expectedPatchFailureResponse("'/forwards' property is not valid: -x@other.tld is not a supported forward destination"))
+  }
+
+  @Test
+  def updateShouldRejectForwardToAddressStartingWithAclGroupMarker(): Unit = {
+    val response: String = patchAfterInitialForward("""{ "localCopy": true, "forwards": [ "$x@other.tld" ] }""")
+
+    assertThatJson(response).isEqualTo(
+      expectedPatchFailureResponse("'/forwards' property is not valid: $x@other.tld is not a supported forward destination"))
+  }
+
   private def patchAfterInitialForward(patch: String): String = {
     val request: String =
       s"""{
