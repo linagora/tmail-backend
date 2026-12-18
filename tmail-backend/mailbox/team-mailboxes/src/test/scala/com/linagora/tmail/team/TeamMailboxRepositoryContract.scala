@@ -32,7 +32,7 @@ import org.apache.james.mailbox.model.MailboxACL.EntryKey
 import org.apache.james.mailbox.model.search.MailboxQuery
 import org.apache.james.mailbox.model.{MailboxACL, MailboxPath}
 import org.apache.james.mailbox.store.StoreSubscriptionManager
-import org.apache.james.mailbox.{MailboxManager, MailboxSession, SubscriptionManager}
+import org.apache.james.mailbox.{DefaultMailboxes, MailboxManager, MailboxSession, SubscriptionManager}
 import org.assertj.core.api.Assertions.{assertThat, assertThatCode, assertThatThrownBy}
 import org.assertj.core.api.SoftAssertions
 import org.junit.jupiter.api.{BeforeEach, Test}
@@ -981,6 +981,137 @@ trait TeamMailboxRepositoryContract {
 
     assertThat(SFlux.fromPublisher(testee.listMembers(marketing2)).collectSeq().block().asJava)
       .isEmpty()
+  }
+
+  private val TEAM_MAILBOX_RENAMED: TeamMailbox = TeamMailbox(DOMAIN_1, TeamMailboxName("communication"))
+
+  @Test
+  def renameTeamMailboxShouldMoveTheFolders(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    val ownerSession = mailboxManager.createSystemSession(TEAM_MAILBOX_MARKETING.owner)
+    mailboxManager.createMailbox(TEAM_MAILBOX_MARKETING.mailboxPath("custom"), ownerSession)
+
+    SMono.fromPublisher(testee.renameTeamMailbox(TEAM_MAILBOX_MARKETING, TEAM_MAILBOX_RENAMED)).block()
+
+    assertThat(mailboxManager.list(ownerSession))
+      .containsExactlyInAnyOrderElementsOf((TEAM_MAILBOX_RENAMED.defaultMailboxPaths :+ TEAM_MAILBOX_RENAMED.mailboxPath("custom")).asJava)
+  }
+
+  @Test
+  def renameTeamMailboxShouldKeepTheMailboxIds(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    val ownerSession = mailboxManager.createSystemSession(TEAM_MAILBOX_MARKETING.owner)
+    val inboxId = mailboxManager.getMailbox(TEAM_MAILBOX_MARKETING.inboxPath, ownerSession).getId
+
+    SMono.fromPublisher(testee.renameTeamMailbox(TEAM_MAILBOX_MARKETING, TEAM_MAILBOX_RENAMED)).block()
+
+    assertThat(mailboxManager.getMailbox(TEAM_MAILBOX_RENAMED.inboxPath, ownerSession).getId)
+      .isEqualTo(inboxId)
+  }
+
+  @Test
+  def renameTeamMailboxShouldKeepTheMembers(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    SMono.fromPublisher(testee.addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asManager(BOB))).block()
+    SMono.fromPublisher(testee.addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asReader(ANDRE))).block()
+
+    SMono.fromPublisher(testee.renameTeamMailbox(TEAM_MAILBOX_MARKETING, TEAM_MAILBOX_RENAMED)).block()
+
+    assertThat(SFlux.fromPublisher(testee.listMembers(TEAM_MAILBOX_RENAMED)).collectSeq().block().asJava)
+      .containsExactlyInAnyOrder(TeamMailboxMember.asManager(BOB), TeamMailboxMember.asReader(ANDRE))
+  }
+
+  @Test
+  def renameTeamMailboxShouldUpdateTheTeamMailboxesOfTheMembers(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    SMono.fromPublisher(testee.addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asMember(BOB))).block()
+
+    SMono.fromPublisher(testee.renameTeamMailbox(TEAM_MAILBOX_MARKETING, TEAM_MAILBOX_RENAMED)).block()
+
+    assertThat(SFlux.fromPublisher(testee.listTeamMailboxes(BOB)).collectSeq().block().asJava)
+      .containsOnly(TEAM_MAILBOX_RENAMED)
+  }
+
+  @Test
+  def renameTeamMailboxShouldRemoveTheOldTeamMailbox(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+
+    SMono.fromPublisher(testee.renameTeamMailbox(TEAM_MAILBOX_MARKETING, TEAM_MAILBOX_RENAMED)).block()
+
+    SoftAssertions.assertSoftly(softly => {
+      softly.assertThat(SMono.fromPublisher(testee.exists(TEAM_MAILBOX_MARKETING)).block()).isFalse
+      softly.assertThat(SMono.fromPublisher(testee.exists(TEAM_MAILBOX_RENAMED)).block()).isTrue
+      softly.assertThat(SFlux.fromPublisher(testee.listTeamMailboxes(DOMAIN_1)).collectSeq().block().asJava)
+        .containsOnly(TEAM_MAILBOX_RENAMED)
+    })
+  }
+
+  @Test
+  def renameTeamMailboxShouldReplaceTheRightsOfTheTeamAddress(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    val ownerSession = mailboxManager.createSystemSession(TEAM_MAILBOX_MARKETING.owner)
+
+    SMono.fromPublisher(testee.renameTeamMailbox(TEAM_MAILBOX_MARKETING, TEAM_MAILBOX_RENAMED)).block()
+
+    SoftAssertions.assertSoftly(softly => TEAM_MAILBOX_RENAMED.defaultMailboxPaths.foreach(path => {
+      val entries = mailboxManager.listRights(path, ownerSession).getEntries
+      softly.assertThat(entries.get(EntryKey.createUserEntryKey(TEAM_MAILBOX_RENAMED.self))).as(path.asString()).isEqualTo(MailboxACL.FULL_RIGHTS)
+      softly.assertThat(entries.containsKey(EntryKey.createUserEntryKey(TEAM_MAILBOX_MARKETING.self))).as(path.asString()).isFalse
+    }))
+  }
+
+  @Test
+  def renameTeamMailboxShouldKeepTheExtraSenders(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    val ownerSession = mailboxManager.createSystemSession(TEAM_MAILBOX_MARKETING.owner)
+    mailboxManager.applyRightsCommand(TEAM_MAILBOX_MARKETING.mailboxPath,
+      MailboxACL.command().forUser(ANDRE).rights(MailboxACL.Right.Post).asAddition(), ownerSession)
+
+    SMono.fromPublisher(testee.renameTeamMailbox(TEAM_MAILBOX_MARKETING, TEAM_MAILBOX_RENAMED)).block()
+
+    assertThat(mailboxManager.listRights(TEAM_MAILBOX_RENAMED.mailboxPath, ownerSession).getEntries.get(EntryKey.createUserEntryKey(ANDRE)))
+      .isEqualTo(new MailboxACL.Rfc4314Rights(MailboxACL.Right.Post))
+  }
+
+  @Test
+  def renameTeamMailboxShouldMoveTheSubscriptionsOfTheMembers(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    SMono.fromPublisher(testee.addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asMember(BOB))).block()
+    val bobSession = mailboxManager.createSystemSession(BOB)
+    subscriptionManager.unsubscribe(bobSession, TEAM_MAILBOX_MARKETING.mailboxPath(DefaultMailboxes.TRASH))
+
+    SMono.fromPublisher(testee.renameTeamMailbox(TEAM_MAILBOX_MARKETING, TEAM_MAILBOX_RENAMED)).block()
+
+    assertThat(SFlux(subscriptionManager.subscriptionsReactive(bobSession)).collectSeq().block().asJava)
+      .containsExactlyInAnyOrderElementsOf(TEAM_MAILBOX_RENAMED.defaultMailboxPaths
+        .filter(path => !path.equals(TEAM_MAILBOX_RENAMED.mailboxPath(DefaultMailboxes.TRASH))).asJava)
+  }
+
+  @Test
+  def renameTeamMailboxShouldNotImpactOtherTeamMailboxWhenPrefixes(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    val marketing2 = TeamMailbox(DOMAIN_1, TeamMailboxName("marketing2"))
+    SMono.fromPublisher(testee.createTeamMailbox(marketing2)).block()
+
+    SMono.fromPublisher(testee.renameTeamMailbox(TEAM_MAILBOX_MARKETING, TEAM_MAILBOX_RENAMED)).block()
+
+    assertThat(SFlux.fromPublisher(testee.listTeamMailboxes(DOMAIN_1)).collectSeq().block().asJava)
+      .containsExactlyInAnyOrder(TEAM_MAILBOX_RENAMED, marketing2)
+  }
+
+  @Test
+  def renameTeamMailboxShouldFailWhenNotFound(): Unit =
+    assertThatThrownBy(() => SMono.fromPublisher(testee.renameTeamMailbox(TEAM_MAILBOX_MARKETING, TEAM_MAILBOX_RENAMED)).block())
+      .isInstanceOf(classOf[TeamMailboxNotFoundException])
+
+  @Test
+  def renameTeamMailboxShouldFailWhenTheNewNameIsAlreadyUsed(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_SALES)).block()
+
+    assertThatThrownBy(() => SMono.fromPublisher(testee.renameTeamMailbox(TEAM_MAILBOX_MARKETING, TEAM_MAILBOX_SALES)).block())
+      .isInstanceOf(classOf[TeamMailboxNameConflictException])
+    assertThat(SMono.fromPublisher(testee.exists(TEAM_MAILBOX_MARKETING)).block()).isTrue
   }
 }
 

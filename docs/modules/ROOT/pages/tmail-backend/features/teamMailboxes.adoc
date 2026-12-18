@@ -22,6 +22,8 @@ xref:tmail-backend/configure/team-mailboxes.adoc[This page] explains how to conf
 An administrator can manage team mailboxes using xref:tmail-backend/webadmin.adoc#_team_mailboxes[Team mailboxes webAdmin routes]:
 
 - Creating/removing a team mailbox
+- Renaming a team mailbox: its folders, members, quota and the JMAP identities of its users follow. The old address is not
+kept, mails sent to it are rejected, and the deleted messages vault content is not moved.
 - Listing team mailboxes of a domain
 - Adding/removing/listing members of a team mailbox
 

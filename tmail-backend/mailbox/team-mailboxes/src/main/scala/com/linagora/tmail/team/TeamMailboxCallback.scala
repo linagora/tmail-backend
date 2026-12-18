@@ -19,9 +19,14 @@
 package com.linagora.tmail.team
 
 import org.reactivestreams.Publisher
+import reactor.core.scala.publisher.SMono
 
 trait TeamMailboxCallback {
   def teamMailboxAdded(teamMailbox: TeamMailbox): Publisher[Void]
 
   def teamMailboxRemoved(teamMailbox: TeamMailbox): Publisher[Void]
+
+  def teamMailboxRenamed(from: TeamMailbox, to: TeamMailbox): Publisher[Void] =
+    SMono(teamMailboxRemoved(from))
+      .`then`(SMono(teamMailboxAdded(to)))
 }
