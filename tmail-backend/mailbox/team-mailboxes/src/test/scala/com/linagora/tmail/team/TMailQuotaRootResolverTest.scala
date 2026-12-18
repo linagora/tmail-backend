@@ -124,6 +124,31 @@ class TMailQuotaRootResolverTest {
   }
 
   @Test
+  def retrieveAssociatedMailboxesShouldListCustomTeamMailboxFolders(): Unit = {
+    SMono(teamMailboxRepository.createTeamMailbox(teamMailbox)).block()
+    mailboxManager.createMailbox(teamMailbox.mailboxPath("custom"), mailboxManager.createSystemSession(teamMailbox.owner))
+
+    assertThat(testee.retrieveAssociatedMailboxes(teamMailbox.quotaRoot, mailboxManager.createSystemSession(Username.of("any")))
+        .map(_.generateAssociatedPath())
+        .collectList()
+        .block())
+      .contains(teamMailbox.mailboxPath("custom"))
+  }
+
+  @Test
+  def retrieveAssociatedMailboxesShouldNotListFoldersOfTeamMailboxesSharingTheNamePrefix(): Unit = {
+    val otherTeamMailbox = TeamMailbox(Domain.of("linagora.com"), TeamMailboxName("salesforce"))
+    SMono(teamMailboxRepository.createTeamMailbox(teamMailbox)).block()
+    SMono(teamMailboxRepository.createTeamMailbox(otherTeamMailbox)).block()
+
+    assertThat(testee.retrieveAssociatedMailboxes(teamMailbox.quotaRoot, mailboxManager.createSystemSession(Username.of("any")))
+        .map(_.generateAssociatedPath())
+        .collectList()
+        .block())
+      .doesNotContain(otherTeamMailbox.mailboxPath, otherTeamMailbox.inboxPath)
+  }
+
+  @Test
   def retrieveAssociatedMailboxesShouldReturnEmptyWhenTeamMailboxDoesNotExists(): Unit = {
     assertThat(testee.retrieveAssociatedMailboxes(teamMailbox.quotaRoot, mailboxManager.createSystemSession(Username.of("any")))
         .map(_.generateAssociatedPath())

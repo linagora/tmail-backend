@@ -105,8 +105,9 @@ Return codes:
  - `400` invalid name or new name
  - `404` the team mailbox does not exist
  - `409` the new name is used by another entity (team mailbox, user, group, or an alias)
- - `500` the folders were renamed, but some related data could not be: see the logs. The current quota usage can be
- recomputed with the dedicated task.
+ - `500` the renaming failed and may have been partially applied: see the logs. Check the state of both the old and the
+ new team mailbox before recovering. Once the folders are renamed, the current quota usage can be recomputed with the
+ dedicated task.
 
 === Listing members of a Team Mailbox
 
