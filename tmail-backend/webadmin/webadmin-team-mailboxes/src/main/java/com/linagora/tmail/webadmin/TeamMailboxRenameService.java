@@ -33,6 +33,8 @@ import org.apache.james.mailbox.quota.CurrentQuotaManager;
 import org.apache.james.mailbox.quota.MaxQuotaManager;
 import org.apache.james.task.Task;
 import org.apache.james.util.ReactorUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.linagora.tmail.james.jmap.team.mailboxes.TeamMailboxIdentityRenamer;
 import com.linagora.tmail.team.TeamMailbox;
@@ -41,13 +43,9 @@ import com.linagora.tmail.webadmin.quota.recompute.RecomputeQuotaTeamMailboxesSe
 
 import reactor.core.publisher.Mono;
 
-// Renames the team mailbox, then what is named after it and not handled by the repository: the quota and the JMAP identities.
+// Renames the team mailbox, then what is named after it and not handled by the repository: the JMAP identities and the quota.
 public class TeamMailboxRenameService {
-    public static class QuotaRecomputationFailedException extends RuntimeException {
-        QuotaRecomputationFailedException(TeamMailbox teamMailbox) {
-            super("Failed to recompute the current quotas of " + teamMailbox.asString());
-        }
-    }
+    private static final Logger LOGGER = LoggerFactory.getLogger(TeamMailboxRenameService.class);
 
     private final TeamMailboxRepository teamMailboxRepository;
     private final MaxQuotaManager maxQuotaManager;
@@ -70,10 +68,21 @@ public class TeamMailboxRenameService {
 
     public Mono<Void> rename(TeamMailbox from, TeamMailbox to) {
         return Mono.from(teamMailboxRepository.renameTeamMailbox(from, to))
+            .then(Mono.defer(() -> Mono.from(identityRenamer.rename(from, to))))
             .then(moveMaxQuotas(from.quotaRoot(), to.quotaRoot()))
-            .then(Mono.defer(() -> recomputeCurrentQuotas(to)))
+            .then(Mono.defer(() -> fixCurrentQuotas(from, to)));
+    }
+
+    // The folder renaming already moves the usage between the quota roots: this is a safety net, the quota recomputation
+    // task can repair the usage, so that a failure there does not fail the renaming.
+    private Mono<Void> fixCurrentQuotas(TeamMailbox from, TeamMailbox to) {
+        return recomputeCurrentQuotas(to)
             .then(Mono.defer(() -> resetCurrentQuotas(from.quotaRoot())))
-            .then(Mono.defer(() -> Mono.from(identityRenamer.rename(from, to))));
+            .onErrorResume(e -> {
+                LOGGER.warn("Failed to fix the current quotas after renaming {} into {}: run the team mailbox quota recomputation task",
+                    from.asString(), to.asString(), e);
+                return Mono.empty();
+            });
     }
 
     private Mono<Void> moveMaxQuotas(QuotaRoot from, QuotaRoot to) {
@@ -118,7 +127,7 @@ public class TeamMailboxRenameService {
     private Mono<Void> recomputeCurrentQuotas(TeamMailbox teamMailbox) {
         return recomputeQuotaService.recompute(teamMailbox, new RecomputeQuotaTeamMailboxesService.Context())
             .filter(Task.Result.COMPLETED::equals)
-            .switchIfEmpty(Mono.error(() -> new QuotaRecomputationFailedException(teamMailbox)))
+            .switchIfEmpty(Mono.error(() -> new RuntimeException("Failed to recompute the current quotas of " + teamMailbox.asString())))
             .then();
     }
 }

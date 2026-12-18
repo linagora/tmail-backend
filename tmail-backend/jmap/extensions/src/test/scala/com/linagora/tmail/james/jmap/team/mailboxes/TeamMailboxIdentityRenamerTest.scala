@@ -18,6 +18,9 @@
 
 package com.linagora.tmail.james.jmap.team.mailboxes
 
+import java.nio.charset.StandardCharsets
+import java.util.UUID
+
 import com.linagora.tmail.team.{TMailCanSendFrom, TeamMailbox, TeamMailboxMember, TeamMailboxRepositoryImpl}
 import org.apache.james.core.{Domain, MailAddress, Username}
 import org.apache.james.dnsservice.api.DNSService
@@ -25,8 +28,8 @@ import org.apache.james.domainlist.lib.DomainListConfiguration
 import org.apache.james.domainlist.memory.MemoryDomainList
 import org.apache.james.events.delivery.InVmEventDelivery
 import org.apache.james.events.{InVMEventBus, MemoryEventDeadLetters, RetryBackoffConfiguration}
-import org.apache.james.jmap.api.identity.{DefaultIdentitySupplier, IdentityCreationRequest, IdentityRepository}
-import org.apache.james.jmap.api.model.{Identity, IdentityName, TextSignature}
+import org.apache.james.jmap.api.identity.{DefaultIdentitySupplier, IdentityCreationRequest, IdentityRepository, IdentityTextSignatureUpdate, IdentityUpdateRequest}
+import org.apache.james.jmap.api.model.{Identity, IdentityId, IdentityName, MayDeleteIdentity, TextSignature}
 import org.apache.james.jmap.memory.identity.MemoryCustomIdentityDAO
 import org.apache.james.mailbox.inmemory.manager.InMemoryIntegrationResources
 import org.apache.james.mailbox.store.StoreSubscriptionManager
@@ -118,12 +121,33 @@ class TeamMailboxIdentityRenamerTest {
       .containsOnly(BOB.asMailAddress())
   }
 
+  @Test
+  def renameShouldKeepTheIdentityIds(): Unit = {
+    val identity = saveIdentity(MARKETING.asMailAddress, "Marketing team")
+
+    rename()
+
+    assertThat(customIdentities().map(_.id).asJava)
+      .containsOnly(identity.id)
+  }
+
+  @Test
+  def renameShouldMoveAnEditedServerSetIdentityToTheServerSetIdentityOfTheNewAddress(): Unit = {
+    SMono(identityRepository.update(BOB, serverSetIdentityId(MARKETING.asMailAddress),
+      IdentityUpdateRequest(textSignature = Some(IdentityTextSignatureUpdate(TextSignature("edited")))))).block()
+
+    rename()
+
+    assertThat(teamIdentities(COMMUNICATION).map(identity => (identity.id, identity.textSignature, identity.mayDelete)).asJava)
+      .containsOnly((serverSetIdentityId(COMMUNICATION.asMailAddress), TextSignature("edited"), MayDeleteIdentity(false)))
+  }
+
   private def rename(): Unit = {
     SMono(teamMailboxRepository.renameTeamMailbox(MARKETING, COMMUNICATION)).block()
     SMono(testee.rename(MARKETING, COMMUNICATION)).block()
   }
 
-  private def saveIdentity(email: MailAddress, name: String): Unit =
+  private def saveIdentity(email: MailAddress, name: String): Identity =
     SMono(identityRepository.save(BOB, IdentityCreationRequest(
       name = Some(IdentityName(name)),
       email = email,
@@ -131,6 +155,15 @@ class TeamMailboxIdentityRenamerTest {
       bcc = None,
       textSignature = Some(TextSignature("signature")),
       htmlSignature = None))).block()
+
+  private def teamIdentities(teamMailbox: TeamMailbox): Seq[Identity] =
+    SFlux(identityRepository.list(BOB))
+      .filter(_.email.equals(teamMailbox.asMailAddress))
+      .collectSeq()
+      .block()
+
+  private def serverSetIdentityId(address: MailAddress): IdentityId =
+    IdentityId(UUID.nameUUIDFromBytes(address.asString().getBytes(StandardCharsets.UTF_8)))
 
   private def customIdentities(): Seq[Identity] =
     SFlux(identityRepository.list(BOB))
