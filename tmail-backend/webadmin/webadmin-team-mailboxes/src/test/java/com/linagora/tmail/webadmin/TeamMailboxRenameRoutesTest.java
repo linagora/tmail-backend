@@ -29,7 +29,9 @@ import static org.eclipse.jetty.http.HttpStatus.CONFLICT_409;
 import static org.eclipse.jetty.http.HttpStatus.NOT_FOUND_404;
 import static org.eclipse.jetty.http.HttpStatus.NO_CONTENT_204;
 import static org.hamcrest.Matchers.is;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Optional;
@@ -43,6 +45,8 @@ import org.apache.james.core.quota.QuotaSizeLimit;
 import org.apache.james.dnsservice.api.DNSService;
 import org.apache.james.domainlist.lib.DomainListConfiguration;
 import org.apache.james.domainlist.memory.MemoryDomainList;
+import org.apache.james.jmap.api.identity.IdentityCreationRequest;
+import org.apache.james.jmap.api.model.Identity;
 import org.apache.james.jmap.memory.identity.MemoryCustomIdentityDAO;
 import org.apache.james.mailbox.MailboxSession;
 import org.apache.james.mailbox.MessageManager;
@@ -55,6 +59,7 @@ import org.apache.james.mailbox.quota.CurrentQuotaManager;
 import org.apache.james.mailbox.quota.MaxQuotaManager;
 import org.apache.james.mailbox.store.StoreSubscriptionManager;
 import org.apache.james.mime4j.dom.Message;
+import org.apache.james.task.Task;
 import org.apache.james.user.memory.MemoryUsersRepository;
 import org.apache.james.webadmin.WebAdminServer;
 import org.apache.james.webadmin.WebAdminUtils;
@@ -87,6 +92,7 @@ class TeamMailboxRenameRoutesTest {
     private CurrentQuotaManager currentQuotaManager;
     private MemoryUsersRepository usersRepository;
     private RecomputeQuotaTeamMailboxesService recomputeQuotaService;
+    private MemoryCustomIdentityDAO customIdentityDAO;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -110,9 +116,8 @@ class TeamMailboxRenameRoutesTest {
         recomputeQuotaService = new RecomputeQuotaTeamMailboxesService(mailboxManager.getSessionProvider(),
             new TMailQuotaRootResolver(mailboxManager.getSessionProvider(), mailboxManager.getMapperFactory(), teamMailboxRepository),
             mailboxManager.getMapperFactory(), currentQuotaManager, teamMailboxRepository);
-        TeamMailboxIdentityRenamer identityRenamer = new TeamMailboxIdentityRenamer(new MemoryCustomIdentityDAO(mailboxManager.getEventBus()), mailboxManager);
-        TeamMailboxRenameService renameService = new TeamMailboxRenameService(teamMailboxRepository, maxQuotaManager, currentQuotaManager,
-            recomputeQuotaService, identityRenamer);
+        customIdentityDAO = new MemoryCustomIdentityDAO(mailboxManager.getEventBus());
+        TeamMailboxRenameService renameService = renameService(recomputeQuotaService);
 
         webAdminServer = WebAdminUtils.createWebAdminServer(new TeamMailboxRenameRoutes(renameService, new JsonTransformer())).start();
         RestAssured.requestSpecification = WebAdminUtils.buildRequestSpecification(webAdminServer)
@@ -226,6 +231,22 @@ class TeamMailboxRenameRoutesTest {
     }
 
     @Test
+    void renameShouldMoveTheIdentitiesWhenTheQuotaRecomputationFails() {
+        Mono.from(teamMailboxRepository.addMember(TEAM_MAILBOX, TeamMailboxMember.asMember(BOB))).block();
+        Identity identity = Mono.from(customIdentityDAO.save(BOB, IdentityCreationRequest.fromJava(TEAM_MAILBOX.asMailAddress(),
+            Optional.of("Marketing team"), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty()))).block();
+        RecomputeQuotaTeamMailboxesService failingRecomputeQuotaService = mock(RecomputeQuotaTeamMailboxesService.class);
+        when(failingRecomputeQuotaService.recompute(any(TeamMailbox.class), any())).thenReturn(Mono.just(Task.Result.PARTIAL));
+
+        renameService(failingRecomputeQuotaService).rename(TEAM_MAILBOX, RENAMED).block();
+
+        assertThat(Flux.from(customIdentityDAO.list(BOB)).map(Identity::email).collectList().block())
+            .containsOnly(RENAMED.asMailAddress());
+        assertThat(Flux.from(customIdentityDAO.list(BOB)).map(Identity::id).collectList().block())
+            .containsOnly(identity.id());
+    }
+
+    @Test
     void renameShouldReturnNotFoundWhenTheTeamMailboxDoesNotExist() {
         given()
             .post("/notfound/rename/communication")
@@ -271,6 +292,11 @@ class TeamMailboxRenameRoutesTest {
             .post("/marketing/rename/team-mailbox")
         .then()
             .statusCode(BAD_REQUEST_400);
+    }
+
+    private TeamMailboxRenameService renameService(RecomputeQuotaTeamMailboxesService recomputeQuotaService) {
+        return new TeamMailboxRenameService(teamMailboxRepository, maxQuotaManager, currentQuotaManager, recomputeQuotaService,
+            new TeamMailboxIdentityRenamer(customIdentityDAO, mailboxManager));
     }
 
     private void appendMessageTo(TeamMailbox teamMailbox) throws Exception {

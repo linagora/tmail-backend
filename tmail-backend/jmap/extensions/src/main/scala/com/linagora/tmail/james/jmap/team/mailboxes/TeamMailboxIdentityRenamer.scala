@@ -18,11 +18,14 @@
 
 package com.linagora.tmail.james.jmap.team.mailboxes
 
+import java.nio.charset.StandardCharsets
+import java.util.UUID
+
 import com.linagora.tmail.team.TeamMailbox
 import jakarta.inject.Inject
-import org.apache.james.core.Username
-import org.apache.james.jmap.api.identity.{CustomIdentityDAO, IdentityCreationRequest}
-import org.apache.james.jmap.api.model.{Identity, IdentityName}
+import org.apache.james.core.{MailAddress, Username}
+import org.apache.james.jmap.api.identity.CustomIdentityDAO
+import org.apache.james.jmap.api.model.{Identity, IdentityId, IdentityName}
 import org.apache.james.mailbox.MailboxManager
 import org.apache.james.mailbox.model.MailboxACL.NameType
 import org.apache.james.util.ReactorUtils
@@ -56,19 +59,27 @@ class TeamMailboxIdentityRenamer @Inject()(customIdentityDAO: CustomIdentityDAO,
   private def renameIdentities(user: Username, from: TeamMailbox, to: TeamMailbox): SMono[Unit] =
     SFlux(customIdentityDAO.list(user))
       .filter(identity => identity.email.equals(from.asMailAddress))
-      .concatMap(identity => SMono(customIdentityDAO.save(user, renamed(identity, from, to)))
-        .`then`(SMono(customIdentityDAO.delete(user, Set(identity.id)))))
+      .concatMap(identity => renameIdentity(user, identity, from, to))
       .`then`()
 
-  private def renamed(identity: Identity, from: TeamMailbox, to: TeamMailbox): IdentityCreationRequest =
-    IdentityCreationRequest(
-      name = Some(renamedName(identity.name, from, to)),
-      email = to.asMailAddress,
-      replyTo = identity.replyTo,
-      bcc = identity.bcc,
-      sortOrder = Some(identity.sortOrder),
-      textSignature = Some(identity.textSignature),
-      htmlSignature = Some(identity.htmlSignature))
+  // The ids are kept, so that drafts and signature assets still reference the identity. The server-set ids are derived
+  // from the address: an edited server-set identity is moved to the server-set id of the new address, not to show twice.
+  private def renameIdentity(user: Username, identity: Identity, from: TeamMailbox, to: TeamMailbox): SMono[Unit] =
+    if (identity.id.equals(serverSetIdentityId(from.asMailAddress))) {
+      customIdentityDAO.upsert(user, renamed(identity, from, to).copy(id = serverSetIdentityId(to.asMailAddress)))
+        .`then`(SMono(customIdentityDAO.delete(user, Set(identity.id))))
+    } else {
+      customIdentityDAO.upsert(user, renamed(identity, from, to))
+    }
+
+  private def renamed(identity: Identity, from: TeamMailbox, to: TeamMailbox): Identity =
+    identity.copy(
+      name = renamedName(identity.name, from, to),
+      email = to.asMailAddress)
+
+  // Same derivation as the DefaultIdentitySupplier
+  private def serverSetIdentityId(address: MailAddress): IdentityId =
+    IdentityId(UUID.nameUUIDFromBytes(address.asString().getBytes(StandardCharsets.UTF_8)))
 
   // The provisioned identities are named after the team mailbox
   private def renamedName(name: IdentityName, from: TeamMailbox, to: TeamMailbox): IdentityName =

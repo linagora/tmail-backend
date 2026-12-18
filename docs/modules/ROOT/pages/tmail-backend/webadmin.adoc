@@ -97,7 +97,11 @@ Not handled:
  - the messages of the deleted messages vault are not moved: they stay stored under the old address, and the team mailbox
  vault routes of the new name do not see them.
 
-The renaming is not atomic. The folders are renamed first, then the related data.
+The renaming is not atomic. The folders are renamed first, then the related data. The JMAP identities keep their ids,
+except the edited server-set identities of the team mailbox address, which get the server-set id of the new address.
+
+The current quota usage is moved along with the folders, then recomputed: a failure of this recomputation is logged and
+does not fail the renaming. Run the team mailbox quota recomputation task to repair the usage.
 
 Return codes:
 
@@ -106,8 +110,7 @@ Return codes:
  - `404` the team mailbox does not exist
  - `409` the new name is used by another entity (team mailbox, user, group, or an alias)
  - `500` the renaming failed and may have been partially applied: see the logs. Check the state of both the old and the
- new team mailbox before recovering. Once the folders are renamed, the current quota usage can be recomputed with the
- dedicated task.
+ new team mailbox before recovering.
 
 === Listing members of a Team Mailbox
 
