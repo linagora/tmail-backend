@@ -184,6 +184,24 @@ public class TMailCleverMessageParserTest {
             .isEqualTo("text/plain");
     }
 
+    @Test
+    void attachmentContentShouldMatchJamesJmapParsingWhenTransferEncodingIsDuplicated() throws Exception {
+        String eml = "From: alice@domain.tld\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n"
+            + "--b\r\nContent-Type: text/plain\r\n\r\nbody\r\n"
+            + "--b\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=a.bin\r\n"
+            + "Content-Transfer-Encoding:\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+            + "aGVsbG8gd29ybGQ=\r\n--b--\r\n";
+
+        // James JMAP parsing keeps the first (empty) Content-Transfer-Encoding: the part is served undecoded
+        MessageParser.ParsingResult result = testee.retrieveAttachments(new ByteArrayInputStream(eml.getBytes(StandardCharsets.US_ASCII)));
+        try {
+            assertThat(result.getAttachments().get(0).getContent().read())
+                .isEqualTo("aGVsbG8gd29ybGQ=".getBytes(StandardCharsets.US_ASCII));
+        } finally {
+            result.dispose();
+        }
+    }
+
     private ContentType attachmentContentType(String charset) throws Exception {
         String eml = "Content-Type: multipart/mixed; boundary=b\r\n\r\n"
             + "--b\r\nContent-Type: text/plain; charset=\"" + charset + "\"\r\n"
