@@ -25,11 +25,12 @@ import java.util.function.Predicate
 
 import com.google.common.base.Preconditions
 import com.linagora.tmail.james.jmap.calendar.{CalendarEventModifier, CalendarValidation}
+import net.fortuna.ical4j.data.DefaultParameterFactorySupplier
 import net.fortuna.ical4j.model.component.{VEvent, VTimeZone}
-import net.fortuna.ical4j.model.parameter.{Cn, CuType, PartStat, Role}
+import net.fortuna.ical4j.model.parameter.{Cn, CuType, PartStat, Role, XParameter}
 import net.fortuna.ical4j.model.property.immutable.ImmutableMethod
 import net.fortuna.ical4j.model.property.{Attendee, DateProperty, DtStamp, LastModified, Method}
-import net.fortuna.ical4j.model.{Calendar, Component, Parameter, ParameterBuilder, Property, PropertyList}
+import net.fortuna.ical4j.model.{Calendar, Component, Parameter, ParameterFactory, Property, PropertyList}
 import org.apache.james.core.MailAddress
 
 import scala.jdk.CollectionConverters._
@@ -116,9 +117,18 @@ object CalendarEventReplyGenerator {
     val withoutParameter: Property = property.remove[Property](parameter)
     Some(parameter.getValue.replaceAll(SURROUNDING_DOUBLE_QUOTES, ""))
       .filter(_.nonEmpty)
-      .map(value => withoutParameter.add[Property](new ParameterBuilder().name(parameter.getName).value(value).build()))
+      .map(value => withoutParameter.add[Property](buildParameter(parameter.getName, value)))
       .getOrElse(withoutParameter)
   }
+
+  private val PARAMETER_FACTORIES: Seq[ParameterFactory[_ <: Parameter]] = new DefaultParameterFactorySupplier().get().asScala.toSeq
+
+  // ParameterBuilder decodes the RFC 6868 caret escapes: the value, already decoded when parsing the request, is
+  // handed to the parameter factories directly so that it is not decoded a second time (eg. ^^ turned into ^)
+  private def buildParameter(name: String, value: String): Parameter =
+    PARAMETER_FACTORIES.find(_.supports(name))
+      .map(_.createParameter(value).asInstanceOf[Parameter])
+      .getOrElse(new XParameter(name, value))
 
   private def buildReplyAttendee(attendeeReply: AttendeeReply): Attendee =
     Some(new Attendee(new URI("mailto", attendeeReply.attendee.asString(), null))

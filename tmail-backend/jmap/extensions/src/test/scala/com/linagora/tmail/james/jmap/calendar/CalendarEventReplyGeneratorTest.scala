@@ -506,6 +506,14 @@ class CalendarEventReplyGeneratorTest {
   }
 
   @Test
+  def replyShouldNotDecodeCaretEscapesOfOrganizerCnTwice(): Unit = {
+    val reply: Calendar = testee.generate(requestWithOrganizer("ORGANIZER;CN=\"^'Alice^^^^Bob^'\":mailto:alice@example.com"),
+      AttendeeReply(new MailAddress("bob@james.org"), PartStat.ACCEPTED))
+
+    assertThat(organizerParameter(reply, Parameter.CN).toJava).contains("Alice^^Bob")
+  }
+
+  @Test
   def replyShouldNotModifyTheRequestOrganizer(): Unit = {
     val request: Calendar = requestWithOrganizer("ORGANIZER;CN=\"^'Alice^'\":mailto:alice@example.com")
 
