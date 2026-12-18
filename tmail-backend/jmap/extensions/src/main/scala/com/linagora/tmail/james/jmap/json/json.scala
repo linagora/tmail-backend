@@ -39,6 +39,9 @@ import play.api.libs.json._
 import scala.util.{Failure, Success, Try}
 
 package object json {
+  // Preferred over the play-json collection Reads by the serializers of this package, as defined in their lexical scope
+  export org.apache.james.jmap.json.{accumulatingImmutableSeqReads, accumulatingListReads, accumulatingSetReads}
+
   implicit def writeRefined[T, P, F[_, _]](
                                             implicit writesT: Writes[T],
                                             reftype: RefType[F]

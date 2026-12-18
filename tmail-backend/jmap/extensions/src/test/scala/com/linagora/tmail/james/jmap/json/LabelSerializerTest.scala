@@ -20,9 +20,11 @@ package com.linagora.tmail.james.jmap.json
 
 import com.linagora.tmail.james.jmap.label.LabelRepositoryContract.RED
 import com.linagora.tmail.james.jmap.model.{DisplayName, LabelCreationRequest, LabelDescription, LabelPatchObject, LabelPatchUpdateValidationException}
-import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.{assertThat, fail}
 import org.junit.jupiter.api.Test
 import play.api.libs.json.{JsError, JsResult, JsString, Json}
+
+import scala.jdk.CollectionConverters._
 
 class LabelSerializerTest {
 
@@ -118,6 +120,20 @@ class LabelSerializerTest {
     val jsInput = Json.obj("displayName" -> "x".repeat(DisplayName.MAX_LENGTH), "description" -> "y".repeat(LabelDescription.MAX_LENGTH))
 
     assertThat(LabelSerializer.deserializeLabelCreationRequest(jsInput).isSuccess).isTrue
+  }
+
+  @Test
+  def deserializeGetRequestShouldReportEveryInvalidId(): Unit = {
+    val request = Json.parse(
+      """{
+        |  "accountId": "29883977c13473ae7cb7678ef767cbfbaffc8a44a6e463d971d23a65c1dc4af6",
+        |  "ids": [1, "valid", 2]
+        |}""".stripMargin)
+
+    LabelSerializer.deserializeGetRequest(request) match {
+      case JsError(errors) => assertThat(errors.map(_._1.toString()).asJava).containsExactly("/ids(0)", "/ids(2)")
+      case _ => fail("Expecting an error")
+    }
   }
 
   @Test
