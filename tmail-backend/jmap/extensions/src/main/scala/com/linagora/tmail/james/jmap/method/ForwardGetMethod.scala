@@ -42,6 +42,7 @@ import org.apache.james.util.ReactorUtils
 import play.api.libs.json.{JsObject, Json}
 import reactor.core.scala.publisher.{SFlux, SMono}
 
+import scala.collection.immutable.TreeSet
 import scala.jdk.StreamConverters._
 
 case object ForwardCapabilityProperties extends CapabilityProperties {
@@ -74,7 +75,7 @@ class ForwardGetMethodModule extends AbstractModule {
 }
 
 object ForwardGetResult {
-  def empty: ForwardGetResult = ForwardGetResult(Set.empty, ForwardNotFound(Set.empty))
+  def empty: ForwardGetResult = ForwardGetResult(Set.empty, ForwardNotFound(new TreeSet[UnparsedForwardId]()(Ordering.by(_.id.value))))
   def merge(result1: ForwardGetResult, result2: ForwardGetResult): ForwardGetResult = result1.merge(result2)
   def found(forwards: Forwards): ForwardGetResult =
     ForwardGetResult(Set(forwards), ForwardNotFound(Set.empty))

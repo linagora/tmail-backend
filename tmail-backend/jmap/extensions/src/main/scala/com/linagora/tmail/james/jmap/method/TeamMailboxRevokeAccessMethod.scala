@@ -38,6 +38,8 @@ import org.apache.james.metrics.api.MetricFactory
 import org.reactivestreams.Publisher
 import reactor.core.scala.publisher.{SFlux, SMono}
 
+import scala.collection.immutable.TreeMap
+
 object TeamMailboxRevokeAccessMethod {
   sealed trait TeamMailboxRevokeAccessResult
   case class TeamMailboxRevokeAccessSuccess(teamMailbox: TeamMailbox) extends TeamMailboxRevokeAccessResult
@@ -56,11 +58,10 @@ object TeamMailboxRevokeAccessMethod {
       }).map(_.teamMailbox)
 
     def retrieveErrors: Map[UnparsedTeamMailbox, SetError] =
-      results.flatMap(result => result match {
+      TreeMap.from(results.flatMap(result => result match {
         case failure: TeamMailboxRevokeAccessFailure => Some(failure.unparsedTeamMailbox, failure.asSetError)
         case _ => None
-      })
-        .toMap
+      }))(Ordering.by(_.value))
   }
 }
 

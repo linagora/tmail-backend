@@ -41,6 +41,7 @@ import org.reactivestreams.Publisher
 import play.api.libs.json.{JsObject, Json}
 import reactor.core.scala.publisher.{SFlux, SMono}
 
+import scala.collection.immutable.TreeSet
 import scala.jdk.CollectionConverters._
 
 case object LabelCapabilityFactory extends CapabilityFactory {
@@ -131,9 +132,8 @@ class LabelGetMethod @Inject()(val labelRepository: LabelRepository,
     ids match {
       case None => SFlux(labelRepository.listLabels(username))
       case Some(value) =>
-        SFlux(labelRepository.getLabels(username, value.list
-          .map(unparsedLabelId => LabelId(unparsedLabelId.id))
-          .toSet.asJava))
+        SFlux(labelRepository.getLabels(username, TreeSet.from(value.list
+          .map(unparsedLabelId => LabelId(unparsedLabelId.id)))(Ordering.by(_.id.value)).asJava))
     }
 
   private def retrieveState(mailboxSession: MailboxSession): SMono[UuidState] =

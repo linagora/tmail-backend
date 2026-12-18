@@ -24,9 +24,10 @@ import com.google.common.collect.ImmutableMap
 import com.google.inject.AbstractModule
 import com.google.inject.multibindings.Multibinder
 import com.linagora.tmail.james.jmap.CheckedRefined.given
+import com.linagora.tmail.james.jmap.MailAddressOrder
 import com.linagora.tmail.james.jmap.json.ForwardSerializer
 import com.linagora.tmail.james.jmap.method.CapabilityIdentifier.LINAGORA_FORWARD
-import com.linagora.tmail.james.jmap.method.ForwardSetMethod.{ForwardAddition, ForwardChange, ForwardRemoval, LOGGER}
+import com.linagora.tmail.james.jmap.method.ForwardSetMethod.{ADDRESS_ORDERING, ForwardAddition, ForwardChange, ForwardRemoval, LOGGER}
 import com.linagora.tmail.james.jmap.model.{ForwardId, ForwardSetError, Forwards, ForwardSetRequest, ForwardSetResponse, ForwardSetUpdateFailure, ForwardSetUpdateResult, ForwardSetUpdateResults, ForwardSetUpdateSuccess, ForwardUpdateRequest}
 import eu.timepit.refined.auto._
 import jakarta.inject.Inject
@@ -48,6 +49,8 @@ import org.slf4j.{Logger, LoggerFactory}
 import play.api.libs.json.JsObject
 import reactor.core.scala.publisher.{SFlux, SMono}
 
+import scala.collection.immutable.TreeSet
+import scala.collection.mutable
 import scala.jdk.CollectionConverters._
 import scala.jdk.OptionConverters._
 import scala.jdk.StreamConverters.StreamHasToScala
@@ -63,6 +66,7 @@ class ForwardSetMethodModule extends AbstractModule {
 
 object ForwardSetMethod {
   private val LOGGER: Logger = LoggerFactory.getLogger(classOf[ForwardSetMethod])
+  private val ADDRESS_ORDERING: Ordering[MailAddress] = Ordering.comparatorToOrdering(MailAddressOrder.CASE_INSENSITIVE)
 
   private sealed trait ForwardChange {
     def destination: MailAddress
@@ -156,12 +160,14 @@ class ForwardSetMethod @Inject()(recipientRewriteTable: RecipientRewriteTable,
   // The recipient rewrite table can not resolve a forward to an address that is not a valid username (eg a local part
   // starting with '-' or '$'): storing it would break mail delivery to the account. Already stored forwards are tolerated
   // so that the user can still remove them.
-  private def validateAddedDestinationsAreResolvable(forwards: Forwards, currentForwards: Seq[MailAddress]): Either[IllegalArgumentException, Forwards] =
+  private def validateAddedDestinationsAreResolvable(forwards: Forwards, currentForwards: Seq[MailAddress]): Either[IllegalArgumentException, Forwards] = {
+    val storedDestinations: Set[MailAddress] = TreeSet.from(currentForwards)(ADDRESS_ORDERING)
     forwards.forwards.map(_.value)
-      .filterNot(currentForwards.contains)
+      .filterNot(storedDestinations.contains)
       .find(destination => !isValidUsername(destination))
       .map(destination => new IllegalArgumentException(s"'/forwards' property is not valid: ${destination.asString()} is not a supported forward destination"))
       .toLeft(forwards)
+  }
 
   // Enabling the local copy stores a forward to the account itself: the recipient rewrite table loop detection then
   // resolves the account, which fails on any already stored unsupported destination. It needs to be removed first.
@@ -179,15 +185,19 @@ class ForwardSetMethod @Inject()(recipientRewriteTable: RecipientRewriteTable,
   private def isValidUsername(address: MailAddress): Boolean =
     Try(Username.fromMailAddress(address)).isSuccess
 
-  // MailAddress equality ignores case: distinct prevents storing the same destination twice (eg ALICE@domain.tld, alice@domain.tld)
+  // MailAddress equality ignores case: keeping distinct addresses prevents storing the same destination twice (eg ALICE@domain.tld, alice@domain.tld)
   private def getForwardDestinations(forwards: Forwards, currentUser: Username): Seq[MailAddress] = {
     val self: MailAddress = currentUser.asMailAddress()
     val destinations: Seq[MailAddress] = forwards.forwards.map(_.value)
       .filterNot(_.equals(self))
-      .distinct
+      .filter(new mutable.TreeSet[MailAddress]()(ADDRESS_ORDERING).add)
     val localCopy: Option[MailAddress] = Option.when(forwards.localCopy.value && destinations.nonEmpty)(self)
     destinations ++ localCopy
   }
+
+  // Same as Seq::diff, for a side that holds no duplicate
+  private def diff(addresses: Seq[MailAddress], others: Seq[MailAddress]): Seq[MailAddress] =
+    addresses.filterNot(mutable.TreeSet.from(others)(ADDRESS_ORDERING).remove)
 
   private def createResponse(invocation: Invocation,
                              forwardSetRequest: ForwardSetRequest,
@@ -206,8 +216,8 @@ class ForwardSetMethod @Inject()(recipientRewriteTable: RecipientRewriteTable,
   }
 
   private def update(mappingSource: MappingSource, currentForwards: Seq[MailAddress], forwardDestinations: Seq[MailAddress]): SMono[ForwardSetUpdateResult] = {
-    val changes: Seq[ForwardChange] = currentForwards.diff(forwardDestinations).map(ForwardRemoval(_)) ++
-      forwardDestinations.diff(currentForwards).map(ForwardAddition(_))
+    val changes: Seq[ForwardChange] = diff(currentForwards, forwardDestinations).map(ForwardRemoval(_)) ++
+      diff(forwardDestinations, currentForwards).map(ForwardAddition(_))
     val attemptedChanges: ConcurrentLinkedDeque[ForwardChange] = new ConcurrentLinkedDeque()
 
     SFlux.fromIterable(changes)

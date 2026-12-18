@@ -40,6 +40,7 @@ import org.reactivestreams.Publisher
 import play.api.libs.json.JsObject
 import reactor.core.scala.publisher.{SFlux, SMono}
 
+import scala.collection.immutable.TreeSet
 import scala.jdk.CollectionConverters._
 
 class FirebaseSubscriptionGetMethod @Inject()()(val serializer: FirebaseSubscriptionSerializer,
@@ -72,10 +73,7 @@ class FirebaseSubscriptionGetMethod @Inject()()(val serializer: FirebaseSubscrip
       case None => SFlux(repository.list(username))
       case Some(value) =>
         SFlux(repository.get(username,
-          value.list.map(id => FirebaseSubscriptionId.liftOrThrow(id.id.value).toOption)
-            .filter(_.isDefined)
-            .map(_.get)
-            .toSet.asJava))
+          TreeSet.from(value.list.flatMap(id => FirebaseSubscriptionId.liftOrThrow(id.id.value).toOption))(Ordering.by(_.value)).asJava))
     })
       .flatMap(subscription => {
         if (isInThePast(subscription.expires, clock)) {

@@ -32,6 +32,7 @@ import org.apache.james.jmap.method.WithAccountId
 import org.apache.james.jmap.routes.BlobNotFoundException
 import play.api.libs.json.{JsError, JsObject, JsSuccess}
 
+import scala.collection.immutable.TreeSet
 import scala.util.Try
 
 case class PublicAssetSetRequest(accountId: AccountId,
@@ -174,7 +175,7 @@ case class ValidatedPublicAssetPatchObject(resetIdentityIds: Option[Seq[Identity
       }
       case None => (identityIdsToAdd, identityIdsToRemove) match {
         case (Seq(), Seq()) => Left(PublicAssetPatchUpdateValidationException("Cannot update identityIds with empty request"))
-        case _ => if (identityIdsToAdd.intersect(identityIdsToRemove).nonEmpty)
+        case _ => if (identityIdsToRemove.exists(TreeSet.from(identityIdsToAdd)(Ordering.by(_.id)).contains))
           Left(PublicAssetPatchUpdateValidationException("Cannot add and remove the same identityId at the same time"))
         else
           Right(this)

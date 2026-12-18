@@ -32,6 +32,7 @@ import org.apache.james.task.TaskId
 import org.apache.james.task.TaskManager.Status
 import play.api.libs.json.{JsObject, Json}
 
+import scala.collection.immutable.TreeSet
 import scala.util.Try
 
 case class UnparsedFolderFilteringActionId(id: Id) {
@@ -84,7 +85,7 @@ object FolderFilteringActionGetResponse {
   def from(list: Seq[FolderFilteringAction], requestIds: FolderFilteringActionIds): FolderFilteringActionGetResponse =
     FolderFilteringActionGetResponse(
       list = list.filter(action => requestIds.list.contains(FolderFilteringTaskIdUtil.asUnparsedFolderFilteringActionId(action.id))),
-      notFound = requestIds.list.diff(list.map(action => FolderFilteringTaskIdUtil.asUnparsedFolderFilteringActionId(action.id))).toSet)
+      notFound = TreeSet.from(requestIds.list.diff(list.map(action => FolderFilteringTaskIdUtil.asUnparsedFolderFilteringActionId(action.id))))(Ordering.by(_.id.value)))
 }
 
 case class FolderFilteringActionGetResponse(list: Seq[FolderFilteringAction],

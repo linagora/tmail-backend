@@ -49,6 +49,7 @@ import org.reactivestreams.Publisher
 import play.api.libs.json.JsObject
 import reactor.core.scala.publisher.{SFlux, SMono}
 
+import scala.collection.immutable.{TreeMap, TreeSet}
 import scala.jdk.CollectionConverters._
 import scala.jdk.OptionConverters._
 import scala.util.Try
@@ -194,8 +195,8 @@ class FilterSetMethod @Inject()(@Named(InjectionKeys.JMAP) eventBus: EventBus,
         }
       })
 
-  private def forwardRules(rules: List[Rule]): Set[Rule] =
-    rules.filter(_.getAction.getForward.isPresent).toSet
+  private def forwardRules(rules: List[Rule]): Map[String, Rule] =
+    TreeMap.from(rules.filter(_.getAction.getForward.isPresent).map(rule => rule.getId.asString() -> rule))
 
   private def defineRules(username: Username, validatedRules: List[Rule], ifInState: Optional[Version]): SMono[FilterSetUpdateResult] =
     SMono(filteringManagement.defineRulesForUser(username, validatedRules.asJava, ifInState))
@@ -218,7 +219,7 @@ class FilterSetMethod @Inject()(@Named(InjectionKeys.JMAP) eventBus: EventBus,
         .toMap)
 
   def validateRules(update: Update, mailboxSession: MailboxSession): Either[IllegalArgumentException, Update] = {
-    if (!update.rules.distinctBy(_.id).length.equals(update.rules.length)) {
+    if (!TreeSet.from(update.rules.map(_.id.value)).size.equals(update.rules.length)) {
       return Left(new DuplicatedRuleException("There are some duplicated rules"))
     }
 
