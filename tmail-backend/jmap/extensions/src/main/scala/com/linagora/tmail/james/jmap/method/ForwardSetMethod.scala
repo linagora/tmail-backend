@@ -150,17 +150,31 @@ class ForwardSetMethod @Inject()(recipientRewriteTable: RecipientRewriteTable,
       Left(new IllegalArgumentException("'/forwards' property is not valid: the account owner address can not be part of forwards when localCopy is false"))
     } else {
       validateAddedDestinationsAreResolvable(forwards, currentForwards)
+        .flatMap(validateLocalCopyCanBeEnabled(_, currentForwards, currentUser))
     }
 
   // The recipient rewrite table can not resolve a forward to an address that is not a valid username (eg a local part
   // starting with '-' or '$'): storing it would break mail delivery to the account. Already stored forwards are tolerated
-  // so that the user can still patch localCopy or remove them.
+  // so that the user can still remove them.
   private def validateAddedDestinationsAreResolvable(forwards: Forwards, currentForwards: Seq[MailAddress]): Either[IllegalArgumentException, Forwards] =
     forwards.forwards.map(_.value)
       .filterNot(currentForwards.contains)
       .find(destination => !isValidUsername(destination))
       .map(destination => new IllegalArgumentException(s"'/forwards' property is not valid: ${destination.asString()} is not a supported forward destination"))
       .toLeft(forwards)
+
+  // Enabling the local copy stores a forward to the account itself: the recipient rewrite table loop detection then
+  // resolves the account, which fails on any already stored unsupported destination. It needs to be removed first.
+  private def validateLocalCopyCanBeEnabled(forwards: Forwards, currentForwards: Seq[MailAddress], currentUser: Username): Either[IllegalArgumentException, Forwards] =
+    Option.when(enablesLocalCopy(forwards, currentForwards, currentUser))(forwards.forwards.map(_.value))
+      .flatMap(_.find(destination => !isValidUsername(destination)))
+      .map(destination => new IllegalArgumentException(s"'/forwards' property is not valid: localCopy can not be enabled while forwarding to the unsupported destination ${destination.asString()}, remove it first"))
+      .toLeft(forwards)
+
+  private def enablesLocalCopy(forwards: Forwards, currentForwards: Seq[MailAddress], currentUser: Username): Boolean = {
+    val self: MailAddress = currentUser.asMailAddress()
+    getForwardDestinations(forwards, currentUser).contains(self) && !currentForwards.contains(self)
+  }
 
   private def isValidUsername(address: MailAddress): Boolean =
     Try(Username.fromMailAddress(address)).isSuccess
