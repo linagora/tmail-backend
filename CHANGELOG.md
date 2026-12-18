@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 - [ENHANCEMENT] JMAP `EmailSubmission/set`: the new `MaxRcptEmailSubmissionSetValidation` rejects mails with more recipients than `send.max.rcpt` (1000 by default, `0` means no limit) with the `tooManyRecipients` error. The shipped `jmap.properties` list it in `send.extra.validations`; existing configurations have no limit.
 - [ENHANCEMENT] JMAP `Identity/set`: the `replyTo` and `bcc` of an identity are limited to 256 addresses by default (`identity.max.addresses` in `jmap.properties`, `0` means unlimited); creations and updates above it are rejected with `tooLarge`, while an identity already stored with more addresses can still be read, destroyed and updated.
 - [ENHANCEMENT] Mailboxes: the ACL entries users can set are limited to 1000 by default (IMAP `SETACL` answers `NO [LIMIT]`, JMAP `Mailbox/set` rejects the creation or update). An ACL already above the limit can still be read, and its entries changed or removed.
+- [ENHANCEMENT] `ImplicitRightsProvider` extension point: other ways to share mailboxes than their ACL, bound in a Guice `Multibinder` set, empty by default. A provider grants rights, which add to the ones of the ACL, and lists its mailboxes. It may also subscribe users to them by default: a stored subscription then means the user hid the mailbox. `DomainImplicitRightsProvider` shares mailboxes with every user of a domain.
 
 #### Changes
 
@@ -85,6 +86,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 - [ENHANCEMENT] JMAP: applicative accounts are advertised in the session, configured in `jmap.properties` with `applicative.accounts.enabled` (default `false`), `applicative.accounts.applyWhen`, `applicative.accounts.url` and `applicative.accounts.use.intent`.
 - [ENHANCEMENT] SuspiciousDisplayName: ASCII lookalikes ("Jоhn Doe" with a cyrillic "о"), characters displaying as nothing, text reordering and short names are detected, and `ContactSuspiciousDisplayName` (experimental) detects usurpation from the contacts instead of LDAP.
 - [ENHANCEMENT] `X-Suspicious-DisplayName` and `X-Suspicious-Domain` headers of incoming and relayed emails are removed, so that senders cannot set them and external recipients do not learn whether a name is the one of a user.
+- ISSUE-3191 Organisation folders: every user of a domain reads, without being able to change them, the folders of `organisation-folders@<domain>` in the `#OrganisationFolders` namespace, such as the shared email templates of the domain. They are subscribed by default and each user can hide them (IMAP `UNSUBSCRIBE`, JMAP `isSubscribed`). JMAP shows them in the `OrganisationFolders[<domain>]` namespace, IMAP `NAMESPACE` lists `#OrganisationFolders`, and the `organisation-folders` user name is reserved.
 
 #### Changes
 
