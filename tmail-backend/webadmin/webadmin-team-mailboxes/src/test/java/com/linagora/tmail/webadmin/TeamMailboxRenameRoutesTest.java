@@ -38,6 +38,7 @@ import java.util.Set;
 import org.apache.james.DefaultUserEntityValidator;
 import org.apache.james.UserEntityValidator;
 import org.apache.james.core.quota.QuotaCountLimit;
+import org.apache.james.core.quota.QuotaCountUsage;
 import org.apache.james.core.quota.QuotaSizeLimit;
 import org.apache.james.dnsservice.api.DNSService;
 import org.apache.james.domainlist.lib.DomainListConfiguration;
@@ -49,6 +50,7 @@ import org.apache.james.mailbox.SubscriptionManager;
 import org.apache.james.mailbox.inmemory.InMemoryMailboxManager;
 import org.apache.james.mailbox.inmemory.manager.InMemoryIntegrationResources;
 import org.apache.james.mailbox.model.CurrentQuotas;
+import org.apache.james.mailbox.model.MailboxPath;
 import org.apache.james.mailbox.quota.CurrentQuotaManager;
 import org.apache.james.mailbox.quota.MaxQuotaManager;
 import org.apache.james.mailbox.store.StoreSubscriptionManager;
@@ -197,6 +199,33 @@ class TeamMailboxRenameRoutesTest {
     }
 
     @Test
+    void renameShouldNotInheritTheQuotaLimitsLeftOnTheNewName() throws Exception {
+        maxQuotaManager.setMaxMessage(RENAMED.quotaRoot(), QuotaCountLimit.count(10));
+        maxQuotaManager.setMaxStorage(RENAMED.quotaRoot(), QuotaSizeLimit.size(1000));
+
+        given()
+            .post("/marketing/rename/communication");
+
+        assertThat(maxQuotaManager.getMaxMessage(RENAMED.quotaRoot())).isEqualTo(Optional.empty());
+        assertThat(maxQuotaManager.getMaxStorage(RENAMED.quotaRoot())).isEqualTo(Optional.empty());
+    }
+
+    @Test
+    void renameShouldCountTheCurrentQuotasOfCustomFolders() throws Exception {
+        MailboxSession session = mailboxManager.createSystemSession(TEAM_MAILBOX.owner());
+        mailboxManager.createMailbox(TEAM_MAILBOX.mailboxPath("custom"), session);
+        appendMessageTo(TEAM_MAILBOX.mailboxPath("custom"), session);
+
+        given()
+            .post("/marketing/rename/communication")
+        .then()
+            .statusCode(NO_CONTENT_204);
+
+        assertThat(Mono.from(currentQuotaManager.getCurrentQuotas(RENAMED.quotaRoot())).block().count())
+            .isEqualTo(QuotaCountUsage.count(1));
+    }
+
+    @Test
     void renameShouldReturnNotFoundWhenTheTeamMailboxDoesNotExist() {
         given()
             .post("/notfound/rename/communication")
@@ -245,8 +274,11 @@ class TeamMailboxRenameRoutesTest {
     }
 
     private void appendMessageTo(TeamMailbox teamMailbox) throws Exception {
-        MailboxSession session = mailboxManager.createSystemSession(teamMailbox.owner());
-        mailboxManager.getMailbox(teamMailbox.inboxPath(), session)
+        appendMessageTo(teamMailbox.inboxPath(), mailboxManager.createSystemSession(teamMailbox.owner()));
+    }
+
+    private void appendMessageTo(MailboxPath path, MailboxSession session) throws Exception {
+        mailboxManager.getMailbox(path, session)
             .appendMessage(MessageManager.AppendCommand.from(Message.Builder.of()
                 .setTo("bob@linagora.com")
                 .setBody("This is a message", StandardCharsets.UTF_8)), session);

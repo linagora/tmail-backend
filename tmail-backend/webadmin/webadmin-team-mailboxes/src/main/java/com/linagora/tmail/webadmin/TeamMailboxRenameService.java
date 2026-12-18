@@ -87,11 +87,14 @@ public class TeamMailboxRenameService {
         }).subscribeOn(ReactorUtils.BLOCKING_CALL_WRAPPER);
     }
 
+    // A limit left on the destination quota root, by a team mailbox formerly holding the new name, is not inherited
     private void moveMaxMessage(QuotaRoot from, QuotaRoot to) throws MailboxException {
         Optional<QuotaCountLimit> maxMessage = Optional.ofNullable(maxQuotaManager.listMaxMessagesDetails(from).get(Quota.Scope.User));
         if (maxMessage.isPresent()) {
             maxQuotaManager.setMaxMessage(to, maxMessage.get());
             maxQuotaManager.removeMaxMessage(from);
+        } else {
+            maxQuotaManager.removeMaxMessage(to);
         }
     }
 
@@ -100,6 +103,8 @@ public class TeamMailboxRenameService {
         if (maxStorage.isPresent()) {
             maxQuotaManager.setMaxStorage(to, maxStorage.get());
             maxQuotaManager.removeMaxStorage(from);
+        } else {
+            maxQuotaManager.removeMaxStorage(to);
         }
     }
 

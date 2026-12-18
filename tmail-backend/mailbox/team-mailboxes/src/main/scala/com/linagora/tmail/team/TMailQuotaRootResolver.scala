@@ -21,7 +21,7 @@ package com.linagora.tmail.team
 import com.google.inject.Inject
 import com.linagora.tmail.team.TeamMailboxNameSpace.TEAM_MAILBOX_NAMESPACE
 import org.apache.james.core.{MailAddress, Username}
-import org.apache.james.mailbox.exception.MailboxNotFoundException
+import org.apache.james.mailbox.model.search.{MailboxQuery, PrefixedWildcard}
 import org.apache.james.mailbox.model.{Mailbox, MailboxPath, QuotaRoot}
 import org.apache.james.mailbox.store.MailboxSessionMapperFactory
 import org.apache.james.mailbox.store.quota.DefaultUserQuotaRootResolver
@@ -65,15 +65,16 @@ class TMailQuotaRootResolver @Inject()(sessionProvider: SessionProvider,
       case otherNamespace => SFlux(super.retrieveAssociatedMailboxes(session, otherNamespace, user))
     }
 
-  private def retrieveAssociatedMailboxes(teamMailbox: TeamMailbox, session: MailboxSession): SFlux[Mailbox] = {
-    val mailboxMapper = factory.getMailboxMapper(session)
-    SFlux.fromIterable(teamMailbox.defaultMailboxPaths)
-      .flatMap(path => SMono(mailboxMapper.findMailboxByPath(path))
-        .onErrorResume {
-          case _: MailboxNotFoundException => SMono.empty
-          case e => SMono.error(e)
-        })
-  }
+  // Every folder of the team mailbox tree, the custom ones included: all of them are counted in its quota root
+  private def retrieveAssociatedMailboxes(teamMailbox: TeamMailbox, session: MailboxSession): SFlux[Mailbox] =
+    SFlux(factory.getMailboxMapper(session)
+      .findMailboxWithPathLike(MailboxQuery.builder
+        .namespace(TEAM_MAILBOX_NAMESPACE)
+        .user(teamMailbox.owner)
+        .expression(new PrefixedWildcard(teamMailbox.mailboxName.asString()))
+        .build
+        .asUserBound))
+      .filter(mailbox => TeamMailboxRepositoryImpl.belongsTo(mailbox.generateAssociatedPath(), teamMailbox))
 
   override def associatedUsername(quotaRoot: QuotaRoot): Username =
     Username.of(DefaultUserQuotaRootResolver.QUOTA_ROOT_DESERIALIZER.toParts(quotaRoot.getValue).get(1))
