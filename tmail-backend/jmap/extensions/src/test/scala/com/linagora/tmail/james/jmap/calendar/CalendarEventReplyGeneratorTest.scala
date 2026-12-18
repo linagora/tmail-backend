@@ -27,7 +27,7 @@ import com.linagora.tmail.james.jmap.model.{AttendeeReply, CalendarEventParsed, 
 import net.fortuna.ical4j.model.component.{VEvent, VTimeZone}
 import net.fortuna.ical4j.model.parameter.{Cn, PartStat}
 import net.fortuna.ical4j.model.property.Attendee
-import net.fortuna.ical4j.model.{Calendar, Component}
+import net.fortuna.ical4j.model.{Calendar, Component, Parameter, Property}
 import org.apache.james.core.MailAddress
 import org.assertj.core.api.Assertions.{assertThat, assertThatCode, assertThatThrownBy}
 import org.assertj.core.api.SoftAssertions.assertSoftly
@@ -451,6 +451,83 @@ class CalendarEventReplyGeneratorTest {
     val reply: Calendar = testee.generate(requestWithProperty("X-WR-CALNAME:x"), AttendeeReply(new MailAddress("bob@domain.com"), PartStat.ACCEPTED))
 
     assertThat(calendarScales(reply).asJava).containsExactly("CALSCALE:GREGORIAN")
+  }
+
+  private def requestWithOrganizer(organizer: String): Calendar =
+    CalendarEventParsed.parseICal4jCalendar(new ByteArrayInputStream(
+      s"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//EN\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:quote-cn\r\nDTSTART:20270111T090000Z\r\n$organizer\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        .getBytes(StandardCharsets.UTF_8)))
+
+  private def reparse(calendar: Calendar): Calendar =
+    CalendarEventParsed.parseICal4jCalendar(new ByteArrayInputStream(calendar.toString.getBytes(StandardCharsets.UTF_8)))
+
+  private def organizerParameter(calendar: Calendar, name: String): Option[String] =
+    getVEVENT(calendar).getProperty[Property](Property.ORGANIZER).toScala
+      .flatMap(organizer => organizer.getParameter[Parameter](name).toScala)
+      .map(_.getValue)
+
+  @ParameterizedTest
+  @ValueSource(strings = Array(
+    "ORGANIZER;CN=\"^'\":mailto:alice@example.com",
+    "ORGANIZER;CN=\"^'^'\":mailto:alice@example.com",
+    "ORGANIZER;X-UNKNOWN=\"^'\":mailto:alice@example.com",
+    "ORGANIZER;CN=\"^'Alice^'\":mailto:alice@example.com"))
+  def replyShouldBeParsableWhenOrganizerParameterIsSurroundedByDoubleQuotes(organizer: String): Unit = {
+    val reply: Calendar = testee.generate(requestWithOrganizer(organizer), AttendeeReply(new MailAddress("bob@james.org"), PartStat.ACCEPTED))
+
+    assertThatCode(() => reparse(reply)).doesNotThrowAnyException()
+  }
+
+  @Test
+  def replyShouldDropOrganizerCnMadeOfADoubleQuote(): Unit = {
+    val reply: Calendar = testee.generate(requestWithOrganizer("ORGANIZER;CN=\"^'\":mailto:alice@example.com"),
+      AttendeeReply(new MailAddress("bob@james.org"), PartStat.ACCEPTED))
+
+    assertSoftly(softly => {
+      softly.assertThat(organizerParameter(reparse(reply), Parameter.CN).toJava).isEmpty
+      softly.assertThat(getVEVENT(reparse(reply)).getProperty[Property](Property.ORGANIZER).get().getValue).isEqualTo("mailto:alice@example.com")
+    })
+  }
+
+  @Test
+  def replyShouldStripDoubleQuotesSurroundingOrganizerCn(): Unit = {
+    val reply: Calendar = testee.generate(requestWithOrganizer("ORGANIZER;CN=\"^'Alice^'\":mailto:alice@example.com"),
+      AttendeeReply(new MailAddress("bob@james.org"), PartStat.ACCEPTED))
+
+    assertThat(organizerParameter(reparse(reply), Parameter.CN).toJava).contains("Alice")
+  }
+
+  @Test
+  def replyShouldKeepInnerDoubleQuotesOfOrganizerCn(): Unit = {
+    val reply: Calendar = testee.generate(requestWithOrganizer("ORGANIZER;CN=\"Alice ^'Al^' Smith\":mailto:alice@example.com"),
+      AttendeeReply(new MailAddress("bob@james.org"), PartStat.ACCEPTED))
+
+    assertThat(organizerParameter(reparse(reply), Parameter.CN).toJava).contains("Alice \"Al\" Smith")
+  }
+
+  @Test
+  def replyShouldNotDecodeCaretEscapesOfOrganizerCnTwice(): Unit = {
+    val reply: Calendar = testee.generate(requestWithOrganizer("ORGANIZER;CN=\"^'Alice^^^^Bob^'\":mailto:alice@example.com"),
+      AttendeeReply(new MailAddress("bob@james.org"), PartStat.ACCEPTED))
+
+    assertThat(organizerParameter(reply, Parameter.CN).toJava).contains("Alice^^Bob")
+  }
+
+  @Test
+  def replyShouldNotModifyTheRequestOrganizer(): Unit = {
+    val request: Calendar = requestWithOrganizer("ORGANIZER;CN=\"^'Alice^'\":mailto:alice@example.com")
+
+    testee.generate(request, AttendeeReply(new MailAddress("bob@james.org"), PartStat.ACCEPTED))
+
+    assertThat(organizerParameter(request, Parameter.CN).toJava).contains("\"Alice\"")
+  }
+
+  @Test
+  def replyShouldBeParsableWhenAttendeeCnIsADoubleQuote(): Unit = {
+    val reply: Calendar = testee.generate(requestWithOrganizer("ORGANIZER:mailto:alice@example.com"),
+      AttendeeReply(new MailAddress("bob@james.org"), PartStat.ACCEPTED, Some(new Cn("\"\"\""))))
+
+    assertThatCode(() => reparse(reply)).doesNotThrowAnyException()
   }
 
   private def getVEVENT(calendar: Calendar): VEvent = calendar.getComponents[VEvent](Component.VEVENT).asScala.head
