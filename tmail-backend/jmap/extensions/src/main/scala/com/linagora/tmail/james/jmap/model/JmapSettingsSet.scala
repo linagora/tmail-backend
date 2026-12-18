@@ -58,11 +58,14 @@ case class SettingsSetUpdateRequest(json: JsObject) {
         case JsError(e) => throw SettingsSetParseException(standardErrorMessage(e))
       }
 
-  def getUpdatePartialRequest: Option[JmapSettingsPatch] =
-    json.value
+  def getUpdatePartialRequest: Option[JmapSettingsPatch] = {
+    val patches: Seq[JmapSettingsPatch] = json.value.toSeq
       .filter(_._1.startsWith(UPDATE_PARTIAL_KEY_PREFIX))
       .map({ case (key, value) => parseUpdatePartialPatch(key, value) })
-      .reduceOption((a, b) => JmapSettingsPatch.merge(a, b))
+    Option.when(patches.nonEmpty)(JmapSettingsPatch(
+      JmapSettingsUpsertRequest(patches.flatMap(_.toUpsert.settings).toMap),
+      patches.flatMap(_.toRemove)))
+  }
 
   private def validateCanNotDoBothResetAndUpdatePartialPatch(): Either[SettingsSetParseException, SettingsSetUpdateRequest] =
     if (json.keys.contains(SETTINGS_KEY)
