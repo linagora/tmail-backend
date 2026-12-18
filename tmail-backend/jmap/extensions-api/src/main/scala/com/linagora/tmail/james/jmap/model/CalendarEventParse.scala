@@ -51,6 +51,7 @@ import org.apache.james.jmap.core.UnsignedInt.UnsignedInt
 import org.apache.james.jmap.core._
 import org.apache.james.jmap.mail.BlobId
 
+import scala.collection.immutable.TreeMap
 import scala.jdk.CollectionConverters._
 import scala.jdk.OptionConverters._
 import scala.language.implicitConversions
@@ -398,9 +399,8 @@ object CalendarExtensionFields {
   def from(vevent: VEvent): CalendarExtensionFields =
     CalendarExtensionFields(vevent.getProperties[Property]().asScala
       .filter(property => property.getName.toLowerCase(Locale.US).startsWith(EXTENSION_FIELD_PREFIX.toLowerCase(Locale.US)))
-      .map(property => (property.getName, property.getValue))
-      .groupMap(_._1)(_._2)
-      .map(pair => (pair._1, pair._2.toSeq)))
+      .foldLeft(TreeMap[String, Seq[String]]())((values, property) =>
+        values.updated(property.getName, values.getOrElse(property.getName, Vector()) :+ property.getValue)))
 }
 
 case class CalendarExtensionFields(values: Map[String, Seq[String]] = Map())
