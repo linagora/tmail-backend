@@ -26,11 +26,13 @@ import jakarta.inject.Inject
 import org.apache.commons.io.output.UnsynchronizedByteArrayOutputStream
 import org.apache.james.jmap.mail.{BlobId, Disposition, EmailBodyPart}
 import org.apache.james.jmap.method.ZoneIdProvider
+import org.apache.james.jmap.mime4j.JamesBodyDescriptorBuilder
 import org.apache.james.lifecycle.api.Disposable
 import org.apache.james.mailbox.model.{Cid, MessageId, ParsedAttachment}
 import org.apache.james.mailbox.store.mail.model.impl.{FileBufferedBodyFactory, MessageParser}
 import org.apache.james.mime4j.codec.{DecodeMonitor, EncoderUtil}
 import org.apache.james.mime4j.dom.{Message, SingleBody}
+import org.apache.james.mime4j.field.LenientFieldParser
 import org.apache.james.mime4j.message.{DefaultMessageBuilder, DefaultMessageWriter}
 import org.apache.james.mime4j.stream.MimeConfig
 
@@ -81,6 +83,9 @@ class TMailCleverMessageParser @Inject() (zoneIdProvider: ZoneIdProvider) extend
     val defaultMessageBuilder = new DefaultMessageBuilder
     defaultMessageBuilder.setMimeEntityConfig(MimeConfig.PERMISSIVE)
     defaultMessageBuilder.setDecodeMonitor(DecodeMonitor.SILENT)
+    // Same body description rules as James JMAP parsing (Email/get, MessagePartBlobResolver) so that
+    // stored attachments match the parts those components expose (eg duplicated Content-Transfer-Encoding)
+    defaultMessageBuilder.setBodyDescriptorBuilder(new JamesBodyDescriptorBuilder(null, LenientFieldParser.getParser, DecodeMonitor.SILENT))
     val bodyFactory = new FileBufferedBodyFactory
     defaultMessageBuilder.setBodyFactory(bodyFactory)
     try {
