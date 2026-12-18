@@ -29,6 +29,25 @@ redirection rewriting the envelope sender, the reply now goes to the redirecting
 </mailet>
 ```
 
+### Missing Message-ID and Date headers are added upon SMTP submission
+
+Concerned product: all TMail products
+
+The `transport` processor of the shipped `mailetcontainer.xml` runs `SanitizeMimeMessageId` on the mails submitted over
+SMTP: a mail without `Message-ID` gets one, and a `Date` if it has none. Deployments with their own
+`mailetcontainer.xml` should add it at the start of their `transport` processor:
+
+```xml
+<matcher name="smtp-submission" match="org.apache.james.mailetcontainer.impl.matchers.Or">
+    <matcher match="SMTPAuthSuccessful"/>
+    <matcher match="SMTPIsAuthNetwork"/>
+</matcher>
+
+<mailet match="smtp-submission" class="SanitizeMimeMessageId">
+    <onMailetException>ignore</onMailetException>
+</mailet>
+```
+
 ### Optional accent insensitive email search
 
 Concerned product: all TMail products using OpenSearch
