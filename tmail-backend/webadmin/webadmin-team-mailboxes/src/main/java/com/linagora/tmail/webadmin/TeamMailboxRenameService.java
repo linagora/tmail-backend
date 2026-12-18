@@ -76,7 +76,7 @@ public class TeamMailboxRenameService {
     // The folder renaming already moves the usage between the quota roots: this is a safety net, the quota recomputation
     // task can repair the usage, so that a failure there does not fail the renaming.
     private Mono<Void> fixCurrentQuotas(TeamMailbox from, TeamMailbox to) {
-        return recomputeCurrentQuotas(to)
+        return Mono.defer(() -> recomputeCurrentQuotas(to))
             .onErrorResume(e -> {
                 LOGGER.warn("Failed to recompute the current quotas of {} after renaming {}: run the team mailbox quota recomputation task",
                     to.asString(), from.asString(), e);
