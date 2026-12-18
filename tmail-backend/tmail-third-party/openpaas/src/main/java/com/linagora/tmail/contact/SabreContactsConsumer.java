@@ -27,6 +27,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.BinaryOperator;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -47,6 +49,7 @@ import org.slf4j.LoggerFactory;
 import com.google.common.collect.Sets;
 import com.linagora.tmail.api.OpenPaasRestClient;
 import com.linagora.tmail.dav.DavClientException;
+import com.linagora.tmail.james.jmap.MailAddressOrder;
 import com.linagora.tmail.james.jmap.contact.ContactFields;
 import com.linagora.tmail.james.jmap.contact.EmailAddressContact;
 import com.linagora.tmail.james.jmap.contact.EmailAddressContactSearchEngine;
@@ -175,11 +178,11 @@ public class SabreContactsConsumer implements Closeable {
         Mono<Map<MailAddress, ContactFields>> existingContacts = Flux.from(contactSearchEngine.list(ownerAccountId, sabreContactMessage.getVCardUid()))
             .collectList()
             .map(list -> list.stream()
-                .collect(Collectors.toMap(addressContact -> addressContact.fields().address(), EmailAddressContact::fields, KEEP_FIRST)));
+                .collect(Collectors.toMap(addressContact -> addressContact.fields().address(), EmailAddressContact::fields, KEEP_FIRST, () -> new TreeMap<>(MailAddressOrder.CASE_INSENSITIVE))));
 
         Mono<Map<MailAddress, ContactFields>> incomingContacts = Mono.fromCallable(() -> sabreContactMessage.getContactFields()
             .stream()
-            .collect(Collectors.toMap(ContactFields::address, Function.identity(), KEEP_FIRST)));
+            .collect(Collectors.toMap(ContactFields::address, Function.identity(), KEEP_FIRST, () -> new TreeMap<>(MailAddressOrder.CASE_INSENSITIVE))));
 
         return Mono.zip(incomingContacts, existingContacts)
             .flatMap(tuple ->
@@ -195,10 +198,10 @@ public class SabreContactsConsumer implements Closeable {
 
         Set<MailAddress> toAdd = Sets.difference(newAddresses, oldAddresses);
         Set<MailAddress> toDelete = Sets.difference(oldAddresses, newAddresses);
-        Set<MailAddress> toUpdate = Sets.intersection(oldAddresses, newAddresses)
+        List<MailAddress> toUpdate = Sets.intersection(oldAddresses, newAddresses)
             .stream()
             .filter(address -> !(oldContacts.get(address).identifier().equals(newContacts.get(address).identifier())))
-            .collect(Collectors.toSet());
+            .toList();
 
         Mono<Void> addOp = Flux.fromIterable(toAdd)
             .flatMap(address -> Mono.from(contactSearchEngine.index(accountId, newContacts.get(address), vCardUid)))
@@ -238,7 +241,7 @@ public class SabreContactsConsumer implements Closeable {
         List<ContactFields> contactFields = sabreContactMessage.getContactFields();
         Set<MailAddress> currentAddresses = contactFields.stream()
             .map(ContactFields::address)
-            .collect(Collectors.toSet());
+            .collect(Collectors.toCollection(() -> new TreeSet<>(MailAddressOrder.CASE_INSENSITIVE)));
 
         Mono<Void> upsertOp = Flux.fromIterable(contactFields)
             .flatMap(fields -> Mono.from(contactSearchEngine.update(domain, fields)))

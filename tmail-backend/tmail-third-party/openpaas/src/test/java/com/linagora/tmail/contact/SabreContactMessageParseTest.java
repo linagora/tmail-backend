@@ -99,6 +99,19 @@ public class SabreContactMessageParseTest {
     }
 
     @Test
+    void addressesDifferingOnlyByCaseShouldBeReturnedOnce() throws Exception {
+        String amqpMessage = """
+            {
+                "path": "addressbooks\\/67e26ebbecd9f300255a9f80\\/contacts\\/3ffe56cc-9196-4266-bf17-4894d00350d4.vcf",
+                "owner": "principals\\/users\\/67e26ebbecd9f300255a9f80",
+                "carddata": "BEGIN:VCARD\\r\\nVERSION:4.0\\r\\nUID:3ffe56cc-9196-4266-bf17-4894d00350d4\\r\\nFN:Tran Tung\\r\\nEMAIL:toto@tutu.com\\r\\nEMAIL:alice@tutu.com\\r\\nEMAIL:Toto@Tutu.com\\r\\nEND:VCARD\\r\\n"
+            }""";
+
+        assertThat(SabreContactMessage.parseAMQPMessage(amqpMessage).orElseThrow().getMailAddresses())
+            .containsExactly(new MailAddress("toto@tutu.com"), new MailAddress("alice@tutu.com"));
+    }
+
+    @Test
     void parsePayloadWithoutOldCardDataShouldHaveNoPreviousAddresses() {
         String amqpMessage = """
             {

@@ -25,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.TreeSet;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -42,6 +43,7 @@ import com.fasterxml.jackson.datatype.jdk8.Jdk8Module;
 import com.github.fge.lambdas.Throwing;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
+import com.linagora.tmail.james.jmap.MailAddressOrder;
 import com.linagora.tmail.james.jmap.contact.ContactFields;
 
 import ezvcard.Ezvcard;
@@ -225,7 +227,7 @@ public record SabreContactMessage(Owner owner,
         return vcard.getEmails().stream()
             .map(email -> StringUtils.replace(email.getValue(), "mailto:", StringUtils.EMPTY))
             .map(Throwing.function(MailAddress::new))
-            .distinct()
+            .filter(new TreeSet<>(MailAddressOrder.CASE_INSENSITIVE)::add)
             .toList();
     }
 
@@ -244,7 +246,7 @@ public record SabreContactMessage(Owner owner,
                     return Stream.empty();
                 }
             })
-            .distinct()
+            .filter(new TreeSet<>(MailAddressOrder.CASE_INSENSITIVE)::add)
             .toList();
     }
 
