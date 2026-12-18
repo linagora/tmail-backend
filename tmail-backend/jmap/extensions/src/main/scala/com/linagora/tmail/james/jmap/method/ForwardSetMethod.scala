@@ -51,6 +51,7 @@ import reactor.core.scala.publisher.{SFlux, SMono}
 import scala.jdk.CollectionConverters._
 import scala.jdk.OptionConverters._
 import scala.jdk.StreamConverters.StreamHasToScala
+import scala.util.Try
 
 class ForwardSetMethodModule extends AbstractModule {
   override def configure(): Unit = {
@@ -137,19 +138,46 @@ class ForwardSetMethod @Inject()(recipientRewriteTable: RecipientRewriteTable,
     retrieveMappings(mappingSource)
       .flatMap(currentForwards => {
         val currentState: Forwards = Forwards.asRfc8621(currentForwards.toList, username.asMailAddress())
-        validate(updateRequest.applyTo(currentState), username)
+        validate(updateRequest.applyTo(currentState), currentForwards, username)
           .fold(error => SMono.just[ForwardSetUpdateResult](ForwardSetUpdateFailure(ForwardId.asString, error)),
             forwards => update(mappingSource, currentForwards, getForwardDestinations(forwards, username)))
       })
       .onErrorResume(error => SMono.just[ForwardSetUpdateResult](ForwardSetUpdateFailure(ForwardId.asString, error)))
   }
 
-  private def validate(forwards: Forwards, currentUser: Username): Either[IllegalArgumentException, Forwards] =
+  private def validate(forwards: Forwards, currentForwards: Seq[MailAddress], currentUser: Username): Either[IllegalArgumentException, Forwards] =
     if (!forwards.localCopy.value && forwards.forwards.exists(_.value.equals(currentUser.asMailAddress()))) {
       Left(new IllegalArgumentException("'/forwards' property is not valid: the account owner address can not be part of forwards when localCopy is false"))
     } else {
-      Right(forwards)
+      validateAddedDestinationsAreResolvable(forwards, currentForwards)
+        .flatMap(validateLocalCopyCanBeEnabled(_, currentForwards, currentUser))
     }
+
+  // The recipient rewrite table can not resolve a forward to an address that is not a valid username (eg a local part
+  // starting with '-' or '$'): storing it would break mail delivery to the account. Already stored forwards are tolerated
+  // so that the user can still remove them.
+  private def validateAddedDestinationsAreResolvable(forwards: Forwards, currentForwards: Seq[MailAddress]): Either[IllegalArgumentException, Forwards] =
+    forwards.forwards.map(_.value)
+      .filterNot(currentForwards.contains)
+      .find(destination => !isValidUsername(destination))
+      .map(destination => new IllegalArgumentException(s"'/forwards' property is not valid: ${destination.asString()} is not a supported forward destination"))
+      .toLeft(forwards)
+
+  // Enabling the local copy stores a forward to the account itself: the recipient rewrite table loop detection then
+  // resolves the account, which fails on any already stored unsupported destination. It needs to be removed first.
+  private def validateLocalCopyCanBeEnabled(forwards: Forwards, currentForwards: Seq[MailAddress], currentUser: Username): Either[IllegalArgumentException, Forwards] =
+    Option.when(enablesLocalCopy(forwards, currentForwards, currentUser))(forwards.forwards.map(_.value))
+      .flatMap(_.find(destination => !isValidUsername(destination)))
+      .map(destination => new IllegalArgumentException(s"'/forwards' property is not valid: localCopy can not be enabled while forwarding to the unsupported destination ${destination.asString()}, remove it first"))
+      .toLeft(forwards)
+
+  private def enablesLocalCopy(forwards: Forwards, currentForwards: Seq[MailAddress], currentUser: Username): Boolean = {
+    val self: MailAddress = currentUser.asMailAddress()
+    getForwardDestinations(forwards, currentUser).contains(self) && !currentForwards.contains(self)
+  }
+
+  private def isValidUsername(address: MailAddress): Boolean =
+    Try(Username.fromMailAddress(address)).isSuccess
 
   // MailAddress equality ignores case: distinct prevents storing the same destination twice (eg ALICE@domain.tld, alice@domain.tld)
   private def getForwardDestinations(forwards: Forwards, currentUser: Username): Seq[MailAddress] = {

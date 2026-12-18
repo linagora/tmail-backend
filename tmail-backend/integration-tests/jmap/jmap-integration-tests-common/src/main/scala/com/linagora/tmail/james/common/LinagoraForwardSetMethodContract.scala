@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 import com.google.common.hash.Hashing
-import com.linagora.tmail.james.common.LinagoraForwardSetMethodContract.{CALMLY_AWAIT, CEDRIC_PASSWORD}
+import com.linagora.tmail.james.common.LinagoraForwardSetMethodContract.{CALMLY_AWAIT, CEDRIC_PASSWORD, LEGACY_UNSUPPORTED_FORWARD}
 import io.netty.handler.codec.http.HttpHeaderNames.ACCEPT
 import io.restassured.RestAssured.{`given`, requestSpecification}
 import io.restassured.http.ContentType.JSON
@@ -73,6 +73,7 @@ object LinagoraForwardSetMethodContract {
     .and.`with`.pollDelay(ONE_HUNDRED_MILLISECONDS)
     .await
   private lazy val CEDRIC_PASSWORD: String = "cedricpassword"
+  private val LEGACY_UNSUPPORTED_FORWARD: String = "-x@other.tld"
 }
 
 trait LinagoraForwardSetMethodContract {
@@ -762,6 +763,75 @@ trait LinagoraForwardSetMethodContract {
     assertThatJson(response).isEqualTo(
       expectedPatchFailureResponse("'/forwards' property is not valid: the account owner address can not be part of forwards when localCopy is false"))
   }
+
+  @ParameterizedTest
+  @ValueSource(booleans = Array(true, false))
+  def updateShouldRejectForwardToAddressStartingWithAclNegativeMarker(localCopy: Boolean): Unit = {
+    val response: String = patchAfterInitialForward(s"""{ "localCopy": $localCopy, "forwards": [ "-x@other.tld" ] }""")
+
+    assertThatJson(response).isEqualTo(
+      expectedPatchFailureResponse("'/forwards' property is not valid: -x@other.tld is not a supported forward destination"))
+  }
+
+  @Test
+  def updateShouldRejectForwardToAddressStartingWithAclGroupMarker(): Unit = {
+    val response: String = patchAfterInitialForward("""{ "localCopy": true, "forwards": [ "$x@other.tld" ] }""")
+
+    assertThatJson(response).isEqualTo(
+      expectedPatchFailureResponse("'/forwards' property is not valid: $x@other.tld is not a supported forward destination"))
+  }
+
+  @Test
+  def updateShouldRejectEnablingLocalCopyWhenKeepingAStoredUnsupportedForward(guiceJamesServer: GuiceJamesServer): Unit = {
+    storeLegacyUnsupportedForwardForBob(guiceJamesServer)
+
+    val response: String = setForwardsThenGet(localCopy = true, forwards = Seq(LEGACY_UNSUPPORTED_FORWARD))
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].notUpdated.singleton")
+      .isEqualTo(
+        s"""{
+           |  "type": "invalidArguments",
+           |  "description": "'/forwards' property is not valid: localCopy can not be enabled while forwarding to the unsupported destination $LEGACY_UNSUPPORTED_FORWARD, remove it first"
+           |}""".stripMargin)
+    assertThatJson(response)
+      .inPath("methodResponses[1][1].list")
+      .isEqualTo(s"""[{"id": "singleton", "localCopy": false, "forwards": ["$LEGACY_UNSUPPORTED_FORWARD"]}]""")
+  }
+
+  @Test
+  def updateShouldTolerateKeepingAStoredUnsupportedForward(guiceJamesServer: GuiceJamesServer): Unit = {
+    storeLegacyUnsupportedForwardForBob(guiceJamesServer)
+
+    val response: String = setForwardsThenGet(localCopy = false, forwards = Seq(LEGACY_UNSUPPORTED_FORWARD, cedricUsername.asString()))
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].updated")
+      .isEqualTo("""{"singleton": {}}""")
+    assertThatJson(response)
+      .inPath("methodResponses[1][1].list[0].forwards")
+      .isArray
+      .containsExactlyInAnyOrder(LEGACY_UNSUPPORTED_FORWARD, cedricUsername.asString())
+  }
+
+  @Test
+  def updateShouldAllowRemovingAStoredUnsupportedForwardWhileEnablingLocalCopy(guiceJamesServer: GuiceJamesServer): Unit = {
+    storeLegacyUnsupportedForwardForBob(guiceJamesServer)
+
+    val response: String = setForwardsThenGet(localCopy = true, forwards = Seq(cedricUsername.asString()))
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].updated")
+      .isEqualTo("""{"singleton": {}}""")
+    assertThatJson(response)
+      .inPath("methodResponses[1][1].list")
+      .isEqualTo(s"""[{"id": "singleton", "localCopy": true, "forwards": ["${cedricUsername.asString()}"]}]""")
+  }
+
+  // Stored without validation, as before unsupported destinations were rejected
+  private def storeLegacyUnsupportedForwardForBob(guiceJamesServer: GuiceJamesServer): Unit =
+    guiceJamesServer.getProbe(classOf[DataProbeImpl])
+      .addMapping(MappingSource.fromUser(bobUsername), Mapping.forward(LEGACY_UNSUPPORTED_FORWARD))
 
   private def patchAfterInitialForward(patch: String): String = {
     val request: String =
