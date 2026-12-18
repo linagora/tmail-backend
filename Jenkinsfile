@@ -511,19 +511,22 @@ def requireApprovedCheckout(String sha) {
       }
       target=$(git rev-parse -q --verify "refs/remotes/origin/$CHANGE_TARGET^{commit}") || refuse "origin/$CHANGE_TARGET was not fetched"
       [ "$(git rev-parse -q --verify 'HEAD^1' || true)" = "$APPROVED_SHA" ] || refuse "its first parent is not the approved commit"
-      [ "$(git rev-parse -q --verify 'HEAD^2' || true)" = "$target" ] || refuse "its second parent is not origin/$CHANGE_TARGET"
+      # Jenkins merges the target commit GitHub reports for the pull request, which can be older than the
+      # head of the target branch: any commit of that branch is accepted.
+      base=$(git rev-parse -q --verify 'HEAD^2') || refuse "it has no second parent"
+      git merge-base --is-ancestor "$base" "$target" || refuse "its second parent is not a commit of origin/$CHANGE_TARGET"
       [ -z "$(git rev-parse -q --verify 'HEAD^3' || true)" ] || refuse "it has more than two parents"
       # The contributor may have written this merge commit with a tree of their own: redo the merge
       # in a scratch worktree, outside the workspace, and compare the trees.
       scratch="$WORKSPACE@tmp/approved-merge"
       rm -rf "$scratch"
       git worktree add -q --detach "$scratch" "$APPROVED_SHA"
-      git -C "$scratch" -c user.name=Jenkins -c user.email=jenkins@localhost merge -q --no-edit "$target" >/dev/null 2>&1 || true
+      git -C "$scratch" -c user.name=Jenkins -c user.email=jenkins@localhost merge -q --no-edit "$base" >/dev/null 2>&1 || true
       expected=$(git -C "$scratch" rev-parse 'HEAD^{tree}')
       clean=$(git -C "$scratch" status --porcelain)
       git worktree remove --force "$scratch"
-      [ -z "$clean" ] && [ "$expected" = "$(git rev-parse 'HEAD^{tree}')" ] || refuse "its tree is not the merge of the approved commit with origin/$CHANGE_TARGET"
-      echo "Building $head, the merge of the approved commit $APPROVED_SHA with origin/$CHANGE_TARGET"
+      [ -z "$clean" ] && [ "$expected" = "$(git rev-parse 'HEAD^{tree}')" ] || refuse "its tree is not the merge of the approved commit with $base"
+      echo "Building $head, the merge of the approved commit $APPROVED_SHA with $base of origin/$CHANGE_TARGET"
     '''
   }
 }
