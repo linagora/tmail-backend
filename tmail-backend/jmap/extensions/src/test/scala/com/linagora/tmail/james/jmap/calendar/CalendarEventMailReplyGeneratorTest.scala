@@ -33,7 +33,7 @@ import org.apache.james.core.MailAddress
 import org.apache.james.filesystem.api.FileSystem
 import org.apache.james.server.core.filesystem.FileSystemImpl
 import org.apache.mailet.Mail
-import org.assertj.core.api.Assertions.{assertThat, assertThatCode}
+import org.assertj.core.api.Assertions.{assertThat, assertThatCode, assertThatIllegalArgumentException}
 import org.junit.jupiter.api.Test
 
 object CalendarEventMailReplyGeneratorTest {
@@ -68,5 +68,37 @@ class CalendarEventMailReplyGeneratorTest {
     assertThatCode(() => testee.generateMail(request,
         AttendeeReply(new MailAddress("bob@james.org"), PartStat.ACCEPTED), Locale.ENGLISH).block())
       .doesNotThrowAnyException()
+  }
+
+  @Test
+  def shouldGenerateMailWhenOrganizerHasAnInternationalizedDomain(): Unit = {
+    val mail: Mail = generateMail(organizer = "alice@exämple.com", attendee = new MailAddress("bob@james.org"))
+
+    assertThat(mail.getRecipients).containsExactly(new MailAddress("alice@exämple.com"))
+    assertThat(mail.getMessage.getHeader("To")).containsExactly("alice@xn--exmple-cua.com")
+  }
+
+  @Test
+  def shouldGenerateMailWhenAttendeeHasAnInternationalizedDomain(): Unit = {
+    val mail: Mail = generateMail(organizer = "alice@james.org", attendee = new MailAddress("bob@exämple.com"))
+
+    assertThat(mail.getMaybeSender.asString()).isEqualTo("bob@exämple.com")
+    assertThat(mail.getMessage.getHeader("From")).containsExactly("bob@xn--exmple-cua.com")
+  }
+
+  @Test
+  def shouldRejectOrganizerWithANonAsciiLocalPart(): Unit =
+    assertThatIllegalArgumentException()
+      .isThrownBy(() => generateMail(organizer = "alicé@james.org", attendee = new MailAddress("bob@james.org")))
+      .withMessageContaining("non-ASCII local part")
+
+  private def generateMail(organizer: String, attendee: MailAddress): Mail = {
+    val ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//EN\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\n" +
+      s"UID:idn-organizer\r\nDTSTART:20270111T090000Z\r\nORGANIZER;CN=Alice:mailto:$organizer\r\n" +
+      s"ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:${attendee.asString()}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    val request = CalendarEventParsed.parseICal4jCalendar(new ByteArrayInputStream(ics.getBytes(StandardCharsets.UTF_8)))
+    val testee = new CalendarEventMailReplyGenerator(new I18NCalendarEventReplyMessageGeneratorSupporter(fakedMailTemplateFileName = "singlepart_html.eml"))
+
+    testee.generateMail(request, AttendeeReply(attendee, PartStat.ACCEPTED), Locale.ENGLISH).block()
   }
 }

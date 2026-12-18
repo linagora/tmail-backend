@@ -19,7 +19,7 @@
 package com.linagora.tmail.james.jmap.method
 
 import java.io.{FileNotFoundException, StringReader, StringWriter}
-import java.net.URI
+import java.net.{IDN, URI}
 import java.nio.charset.StandardCharsets
 import java.time.format.DateTimeFormatter
 import java.util.{Locale, UUID, Map => JavaMap}
@@ -198,11 +198,32 @@ class CalendarEventMailReplyGenerator(val bodyPartContentGenerator: CalendarRepl
   }
 
   private def addHeaderToMimeMessage(toAddress: MailAddress, fromAddress: MailAddress, mimeMessage: MimeMessage): MimeMessage = {
-    mimeMessage.addFrom(Array(new InternetAddress(fromAddress.asString())))
-    mimeMessage.addRecipients(Message.RecipientType.TO, toAddress.asString())
+    mimeMessage.setFrom(CalendarReplyHeaderAddress.from(fromAddress))
+    mimeMessage.setRecipient(Message.RecipientType.TO, CalendarReplyHeaderAddress.from(toAddress))
     mimeMessage.saveChanges()
     mimeMessage
   }
+}
+
+/**
+ * Builds the header form of an address already validated by James, without re-parsing it with jakarta.mail
+ * (which rejects the RFC 6532 addresses James accepts): an internationalized domain is written as its IDNA A-label.
+ * A non-ASCII local part has no ASCII form, and the reply is not sent as SMTPUTF8: it is rejected.
+ */
+private object CalendarReplyHeaderAddress {
+  def from(mailAddress: MailAddress): InternetAddress = {
+    Preconditions.checkArgument(MailAddress.isAscii(mailAddress.getLocalPart),
+      s"Cannot write the non-ASCII local part of '${mailAddress.asString()}' in the calendar reply headers".asInstanceOf[Object])
+
+    val internetAddress = new InternetAddress()
+    internetAddress.setAddress(mailAddress.getLocalPart + "@" + asciiDomain(mailAddress))
+    internetAddress
+  }
+
+  private def asciiDomain(mailAddress: MailAddress): String =
+    Some(mailAddress.getDomain.asString())
+      .filter(MailAddress.isAscii)
+      .getOrElse(IDN.toASCII(mailAddress.getDomain.asString(), IDN.ALLOW_UNASSIGNED))
 }
 
 trait CalendarReplyMessageGenerator {
