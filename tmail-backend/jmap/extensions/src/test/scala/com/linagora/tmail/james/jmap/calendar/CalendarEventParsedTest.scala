@@ -808,6 +808,18 @@ class CalendarEventParsedTest {
     assertThat(calendarEventParsed.title.get.value).isEqualTo("Meeting")
   }
 
+  @Test
+  def extensionFieldsShouldBeGroupedByNameAndSorted(): Unit = {
+    val names: Seq[String] = (1 to 9).map(i => s"X-FIELD-$i")
+    val calendarEventParsed: CalendarEventParsed = CalendarEventParsed.from(
+      new ByteArrayInputStream(minimalIcsPayloadWith((names.reverse :+ "X-FIELD-1").zipWithIndex
+        .map { case (name, index) => s"$name:$index" }
+        .mkString("\n")).getBytes())).head
+
+    assertThat(calendarEventParsed.extensionFields.values.keys.toSeq.asJava).containsExactlyElementsOf(names.asJava)
+    assertThat(calendarEventParsed.extensionFields.values("X-FIELD-1").asJava).containsExactly("8", "9")
+  }
+
   private def minimalIcsPayloadWith(additionalField: String): String =
     s"""BEGIN:VCALENDAR
        |VERSION:2.0

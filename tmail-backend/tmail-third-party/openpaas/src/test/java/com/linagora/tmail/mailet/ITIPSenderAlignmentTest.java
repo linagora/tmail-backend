@@ -19,14 +19,24 @@
 package com.linagora.tmail.mailet;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import java.io.StringReader;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import org.apache.james.core.MailAddress;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import com.github.fge.lambdas.Throwing;
+
 import net.fortuna.ical4j.data.CalendarBuilder;
+import net.fortuna.ical4j.model.Calendar;
 import net.fortuna.ical4j.model.Component;
 import net.fortuna.ical4j.model.Parameter;
 import net.fortuna.ical4j.model.component.VEvent;
@@ -68,5 +78,73 @@ class ITIPSenderAlignmentTest {
         assertThat(sentBy).isEqualTo(expectedSentBy);
         assertThat(CalendarUserAddresses.toMailAddress(sentBy)).contains(sender);
         assertThat(ITIPSenderAlignment.isSatisfied(AlignmentMode.STRICT, sender, roundTripped)).isTrue();
+    }
+
+    @Test
+    void singleOrganizerShouldReturnTheOrganizerSharedByEveryEvent() throws Exception {
+        assertThat(ITIPSenderAlignment.singleOrganizer(calendarWith("""
+            ORGANIZER:mailto:alice@domain.tld
+            """, """
+            ORGANIZER:mailto:Alice@Domain.tld
+            """))).contains(new MailAddress("alice@domain.tld"));
+    }
+
+    @Test
+    void singleOrganizerShouldBeEmptyWhenOrganizersDiffer() throws Exception {
+        assertThat(ITIPSenderAlignment.singleOrganizer(calendarWith("""
+            ORGANIZER:mailto:alice@domain.tld
+            """, """
+            ORGANIZER:mailto:bob@domain.tld
+            """))).isEmpty();
+    }
+
+    @Test
+    void singleOrganizerShouldBeEmptyWhenAnEventHasNoOrganizer() throws Exception {
+        assertThat(ITIPSenderAlignment.singleOrganizer(calendarWith("""
+            ORGANIZER:mailto:alice@domain.tld
+            """, ""))).isEmpty();
+    }
+
+    @Test
+    void singleOrganizerShouldBeEmptyWhenNoEvent() throws Exception {
+        assertThat(ITIPSenderAlignment.singleOrganizer(calendarWith())).isEmpty();
+    }
+
+    @Test
+    void singleOrganizerShouldNotCompareEachOrganizerWithAllTheOthers() throws Exception {
+        // "a~" and "b_" have the same hash code, which lower casing keeps unlike the one of "Aa" and "BB"
+        List<String> addresses = IntStream.range(0, 16_384)
+            .mapToObj(i -> IntStream.range(0, 14)
+                .mapToObj(bit -> (i >> bit & 1) == 0 ? "a~" : "b_")
+                .collect(Collectors.joining("", "", "@domain.tld")))
+            .toList();
+        assertThat(addresses).doesNotHaveDuplicates();
+        assertThat(addresses.stream().map(Throwing.function(MailAddress::new)).map(MailAddress::hashCode).distinct()).hasSize(1);
+        Calendar calendar = calendarWith(addresses.stream()
+            .map(address -> "ORGANIZER:mailto:" + address + "\n")
+            .toArray(String[]::new));
+
+        assertThat(assertTimeoutPreemptively(Duration.ofSeconds(3), () -> ITIPSenderAlignment.singleOrganizer(calendar))).isEmpty();
+    }
+
+    private Calendar calendarWith(String... organizers) throws Exception {
+        String events = Arrays.stream(organizers)
+            .map(organizer -> """
+                BEGIN:VEVENT
+                UID:event
+                DTSTAMP:20261130T000000Z
+                DTSTART:20351201T100000Z
+                """ + organizer + """
+                END:VEVENT
+                """)
+            .collect(Collectors.joining());
+        return new CalendarBuilder().build(new StringReader("""
+            BEGIN:VCALENDAR
+            VERSION:2.0
+            PRODID:-//Twake Mail//EN
+            METHOD:REQUEST
+            """ + events + """
+            END:VCALENDAR
+            """));
     }
 }

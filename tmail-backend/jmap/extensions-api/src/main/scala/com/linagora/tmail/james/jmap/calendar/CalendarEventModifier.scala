@@ -25,6 +25,7 @@ import java.util.function.Consumer
 
 import com.google.common.base.Preconditions.{checkArgument => require}
 import com.google.common.collect.ImmutableList
+import com.linagora.tmail.james.jmap.MailAddressOrder
 import com.linagora.tmail.james.jmap.calendar.CalendarEventModifier._
 import com.linagora.tmail.james.jmap.model.{CalendarAttendeeMailTo, CalendarEndField, CalendarLocationField, CalendarOrganizerField, CalendarStartField, CalendarTimeZoneField, VEventTemporalUtil}
 import net.fortuna.ical4j.data.DefaultComponentFactorySupplier
@@ -35,6 +36,7 @@ import net.fortuna.ical4j.model.property.{Attach, Attendee, DateProperty, DtEnd,
 import net.fortuna.ical4j.model.{Calendar, Component, ComponentContainer, ComponentFactory, ComponentList, Parameter, Period, Property, PropertyList, RelationshipPropertyModifiers}
 import org.apache.james.core.{MailAddress, Username}
 
+import scala.collection.mutable
 import scala.jdk.CollectionConverters._
 import scala.jdk.OptionConverters._
 
@@ -93,13 +95,12 @@ case class LocationUpdatePatch(newLocation: String) extends CalendarEventUpdateP
 case class AttendeeUpdatePatch(attendeeList: Seq[Attendee]) extends CalendarEventUpdatePatch {
   override def apply(vEvent: VEvent): Boolean = {
     // MailAddress equality ignores case: an attendee is identified by its mail address, not by its raw spelling
-    val originalAttendees: Set[MailAddress] = vEvent.getAttendees.asScala.toSet
-      .flatMap((attendee: Attendee) => attendee.getMailAddress)
+    val knownAttendees: mutable.Set[MailAddress] = mutable.TreeSet.from(vEvent.getAttendees.asScala
+      .flatMap((attendee: Attendee) => attendee.getMailAddress))(Ordering.comparatorToOrdering(MailAddressOrder.CASE_INSENSITIVE))
 
     val newAttendees: Seq[Property] = attendeeList
       .flatMap(attendee => attendee.getMailAddress.map(_ -> attendee))
-      .filterNot { case (mailAddress, _) => originalAttendees.contains(mailAddress) }
-      .distinctBy { case (mailAddress, _) => mailAddress }
+      .filter { case (mailAddress, _) => knownAttendees.add(mailAddress) }
       .map { case (_, attendee) => attendee.copy() }
 
     if (newAttendees.nonEmpty) {

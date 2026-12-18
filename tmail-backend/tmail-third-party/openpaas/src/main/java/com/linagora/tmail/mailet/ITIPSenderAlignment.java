@@ -74,9 +74,11 @@ public final class ITIPSenderAlignment {
         List<Optional<MailAddress>> organizers = vEvents(calendar).stream()
             .map(event -> Optional.ofNullable(event.getOrganizer())
                 .flatMap(organizer -> CalendarUserAddresses.toMailAddress(organizer.getCalAddress())))
-            .distinct()
             .toList();
-        return organizers.size() == 1 ? organizers.getFirst() : Optional.empty();
+        if (organizers.isEmpty() || !organizers.stream().allMatch(organizers.getFirst()::equals)) {
+            return Optional.empty();
+        }
+        return organizers.getFirst();
     }
 
     /**
