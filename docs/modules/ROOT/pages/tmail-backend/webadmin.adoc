@@ -101,7 +101,10 @@ The renaming is not atomic. The folders are renamed first, then the related data
 except the edited server-set identities of the team mailbox address, which get the server-set id of the new address.
 
 The current quota usage is moved along with the folders, then recomputed: a failure of this recomputation is logged and
-does not fail the renaming. Run the team mailbox quota recomputation task to repair the usage.
+does not fail the renaming. Run the team mailbox quota recomputation task to repair the usage. The usage left on the
+quota root of the old name is then released: a failure there is logged too and does not fail the renaming. This usage is
+not read while no team mailbox holds the old name; the recomputation task repairs it once a team mailbox is created with
+this name again.
 
 Return codes:
 

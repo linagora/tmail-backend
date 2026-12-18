@@ -77,9 +77,15 @@ public class TeamMailboxRenameService {
     // task can repair the usage, so that a failure there does not fail the renaming.
     private Mono<Void> fixCurrentQuotas(TeamMailbox from, TeamMailbox to) {
         return recomputeCurrentQuotas(to)
+            .onErrorResume(e -> {
+                LOGGER.warn("Failed to recompute the current quotas of {} after renaming {}: run the team mailbox quota recomputation task",
+                    to.asString(), from.asString(), e);
+                return Mono.empty();
+            })
             .then(Mono.defer(() -> resetCurrentQuotas(from.quotaRoot())))
             .onErrorResume(e -> {
-                LOGGER.warn("Failed to fix the current quotas after renaming {} into {}: run the team mailbox quota recomputation task",
+                LOGGER.warn("Failed to release the current quotas of the former {} quota root after renaming it into {}: no team mailbox " +
+                        "uses it anymore, the team mailbox quota recomputation task repairs it once a team mailbox is created with this name",
                     from.asString(), to.asString(), e);
                 return Mono.empty();
             });
