@@ -24,6 +24,8 @@ import org.apache.james.jmap.api.model.IdentityId
 import org.reactivestreams.Publisher
 import reactor.core.scala.publisher.SMono
 
+import scala.collection.immutable.TreeSet
+
 trait PublicAssetRepository {
   def create(username: Username, creationRequest: PublicAssetCreationRequest): Publisher[PublicAssetStorage]
 
@@ -45,7 +47,7 @@ trait PublicAssetRepository {
 
   def updateIdentityIds(username: Username, id: PublicAssetId, identityIdsToAdd: Seq[IdentityId], identityIdsToRemove: Seq[IdentityId]): Publisher[Void] =
     SMono(get(username, id))
-      .map(publicAsset => (publicAsset.identityIds.toSet ++ identityIdsToAdd.toSet) -- identityIdsToRemove.toSet)
+      .map(publicAsset => (TreeSet.from(publicAsset.identityIds)(Ordering.by(_.id)) ++ identityIdsToAdd) -- identityIdsToRemove)
       .flatMap(identityIds => SMono(update(username, id, identityIds)))
 
   def getTotalSize(username: Username): Publisher[Long]

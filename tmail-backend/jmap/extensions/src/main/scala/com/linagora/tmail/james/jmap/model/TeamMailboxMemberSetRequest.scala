@@ -25,6 +25,7 @@ import org.apache.james.jmap.core.SetError.SetErrorDescription
 import org.apache.james.jmap.core.{AccountId, SetError}
 import org.apache.james.jmap.method.WithAccountId
 
+import scala.collection.immutable.{TreeMap, TreeSet}
 import scala.util.Try
 
 trait ParsingRequestException extends RuntimeException {
@@ -70,7 +71,7 @@ case class TeamMailboxMemberSetRequest(accountId: AccountId,
   private def validateMemberName(map: Map[TeamMailboxMemberName, Option[TeamMailboxMemberRoleDTO]]): Either[ParsingRequestException, Map[Username, Option[TeamMailboxMemberRoleDTO]]] =
     map.toList.traverse {
       case (memberName, role) => memberName.validate.map(_ -> role)
-    }.map(_.toMap)
+    }.map(TreeMap.from(_)(Ordering.by(_.asString())))
 
   private def getAddMembers(map: Map[Username, Option[TeamMailboxMemberRoleDTO]]): Either[ParsingRequestException, List[TeamMailboxMember]] =
     map.collect {
@@ -78,9 +79,9 @@ case class TeamMailboxMemberSetRequest(accountId: AccountId,
     }.toList.sequence
 
   private def getRemoveMembers(map: Map[Username, Option[TeamMailboxMemberRoleDTO]]): Set[Username] =
-    map.collect {
+    TreeSet.from(map.collect {
       case (memberName, None) => memberName
-    }.toSet
+    })(Ordering.by(_.asString()))
 }
 
 object TeamMailboxMemberSetResponse {

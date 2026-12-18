@@ -36,6 +36,7 @@ import org.apache.james.task.TaskManager.Status
 import org.apache.james.vault.search.{Criterion, CriterionFactory, Query}
 import play.api.libs.json.{JsObject, Json}
 
+import scala.collection.immutable.TreeSet
 import scala.jdk.CollectionConverters._
 import scala.jdk.OptionConverters._
 import scala.util.Try
@@ -212,7 +213,7 @@ object EmailRecoveryActionGetResponse {
   def from(list: Seq[EmailRecoveryAction], requestIds: EmailRecoveryActionIds): EmailRecoveryActionGetResponse =
     EmailRecoveryActionGetResponse(
       list = list.filter(emailRecoveryAction => requestIds.list.contains(TaskIdUtil.asUnparsedEmailRecoveryActionId(emailRecoveryAction.id))),
-      notFound = requestIds.list.diff(list.map(emailRecoveryAction => TaskIdUtil.asUnparsedEmailRecoveryActionId(emailRecoveryAction.id))).toSet)
+      notFound = TreeSet.from(requestIds.list.diff(list.map(emailRecoveryAction => TaskIdUtil.asUnparsedEmailRecoveryActionId(emailRecoveryAction.id))))(Ordering.by(_.id.value)))
 }
 
 case class EmailRecoveryActionGetResponse(list: Seq[EmailRecoveryAction],

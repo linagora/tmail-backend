@@ -111,7 +111,7 @@ class PostgresPublicAssetDAO(postgresExecutor: PostgresExecutor, blobIdFactory: 
   def selectAssets(username: Username, ids: Set[PublicAssetId]): SFlux[PublicAssetMetadata] =
     SFlux(postgresExecutor.executeRows(dslContext => Flux.from(dslContext.selectFrom(TABLE_NAME)
         .where(USER.eq(username.asString()))
-        .and(ASSET_ID.in(CollectionConverters.asJava(ids.map(_.value))))))
+        .and(ASSET_ID.in(CollectionConverters.asJava(ids.toSeq.map(_.value))))))
       .map[PublicAssetMetadata](toMetadata(_)))
 
   def selectAllBlobIds(): SFlux[BlobId] =

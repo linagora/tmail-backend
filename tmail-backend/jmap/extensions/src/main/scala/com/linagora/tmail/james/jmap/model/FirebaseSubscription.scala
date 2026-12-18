@@ -37,6 +37,7 @@ import org.apache.james.jmap.method.WithoutAccountId
 import org.slf4j.{Logger, LoggerFactory}
 import play.api.libs.json.{JsArray, JsObject, JsPath, JsString, JsValue, JsonValidationError}
 
+import scala.collection.immutable.TreeSet
 import scala.util.{Failure, Success, Try}
 
 object FirebaseSubscriptionGetResponse {
@@ -46,7 +47,7 @@ object FirebaseSubscriptionGetResponse {
       case Some(value) =>
         FirebaseSubscriptionGetResponse(
           list = list.filter(subscription => value.list.contains(subscription.id.asUnparsedFirebaseSubscriptionId)),
-          notFound = value.list.diff(list.map(_.id.asUnparsedFirebaseSubscriptionId)).toSet)
+          notFound = TreeSet.from(value.list.diff(list.map(_.id.asUnparsedFirebaseSubscriptionId)))(Ordering.by(_.id.value)))
     }
 }
 

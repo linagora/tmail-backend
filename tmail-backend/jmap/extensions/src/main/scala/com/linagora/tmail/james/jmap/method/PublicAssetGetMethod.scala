@@ -39,6 +39,8 @@ import org.reactivestreams.Publisher
 import play.api.libs.json.JsObject
 import reactor.core.scala.publisher.{SFlux, SMono}
 
+import scala.collection.immutable.TreeSet
+
 class PublicAssetGetMethod @Inject()(val publicAssetRepository: PublicAssetRepository,
                                      val metricFactory: MetricFactory,
                                      val sessionTranslator: SessionTranslator,
@@ -79,14 +81,11 @@ class PublicAssetGetMethod @Inject()(val publicAssetRepository: PublicAssetRepos
         Seq.empty))
 
   private def getSpecificAssets(username: Username, accountId: AccountId, ids: Set[Id]): SMono[PublicAssetGetResponse] = {
-    val parsedIds: Set[Either[(String, IllegalArgumentException), PublicAssetId]] = ids.map(id => PublicAssetIdFactory.from(id))
+    val parsedIds: Seq[Either[(String, IllegalArgumentException), PublicAssetId]] = ids.toSeq.map(id => PublicAssetIdFactory.from(id))
 
-    val assetIds: Set[PublicAssetId] = parsedIds.flatMap({
-      case Left(_) => None
-      case Right(assetId) => Some(assetId)
-    })
+    val assetIds: Set[PublicAssetId] = TreeSet.from(parsedIds.flatMap(_.toOption))(Ordering.by(_.value))
 
-    val notFoundIds: Set[String] = parsedIds.flatMap({
+    val notFoundIds: Seq[String] = parsedIds.flatMap({
       case Left((id, _)) => Some(id)
       case Right(_) => None
     })
@@ -97,7 +96,7 @@ class PublicAssetGetMethod @Inject()(val publicAssetRepository: PublicAssetRepos
         PublicAssetGetResponse(accountId,
           state = UuidState.INSTANCE,
           assets.map(asset => toPublicAssetDTO(asset)),
-          notFoundIds.toSeq.appendedAll(assetIds.toSeq.diff(assets.map(asset => asset.id)).map(assetId => assetId.asString())))
+          notFoundIds.appendedAll(assetIds.toSeq.diff(assets.map(asset => asset.id)).map(assetId => assetId.asString())))
       })
   }
 
