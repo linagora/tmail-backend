@@ -608,6 +608,22 @@ trait TeamMailboxRepositoryContract {
     assertThat(foldersGrantingBob()).isEmpty()
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = Array("l", "r", "lr"))
+  def removeMemberShouldRevokeTheRightsOfAManagerWithoutLookupNorRead(missing: String): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    SMono.fromPublisher(testee.addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asManager(BOB))).block()
+    val session = mailboxManager.createSystemSession(TEAM_MAILBOX_MARKETING.admin)
+    mailboxManager.applyRightsCommand(TEAM_MAILBOX_MARKETING.mailboxPath,
+      MailboxACL.command().forUser(BOB).rights(MailboxACL.Rfc4314Rights.deserialize(missing)).asRemoval(), session)
+
+    SMono.fromPublisher(testee.removeMember(TEAM_MAILBOX_MARKETING, BOB)).block()
+
+    assertThat(mailboxManager.listRights(TEAM_MAILBOX_MARKETING.mailboxPath, session)
+        .getEntries.get(EntryKey.createUserEntryKey(BOB)))
+      .isNull()
+  }
+
   @Test
   def removeMemberShouldNotRevokeThePostRightOfAnExtraSender(): Unit = {
     SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
