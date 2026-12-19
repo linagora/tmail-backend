@@ -29,8 +29,8 @@ object CalendarEventAttendanceResults {
   def merge(r1: CalendarEventAttendanceResults, r2: CalendarEventAttendanceResults): CalendarEventAttendanceResults =
     CalendarEventAttendanceResults(
       done = r1.done ++ r2.done,
-      notFound = r1.notFound.orElse(r2.notFound),
-      notDone = r1.notDone.orElse(r2.notDone))
+      notFound = (r1.notFound ++ r2.notFound).reduceOption((notFound1, notFound2) => notFound1.merge(notFound2)),
+      notDone = (r1.notDone ++ r2.notDone).reduceOption((notDone1, notDone2) => notDone1.merge(notDone2)))
 
   def notFound(blobId: BlobId): CalendarEventAttendanceResults = CalendarEventAttendanceResults(notFound = Some(CalendarEventNotFound(Set(blobId.value))))
 
