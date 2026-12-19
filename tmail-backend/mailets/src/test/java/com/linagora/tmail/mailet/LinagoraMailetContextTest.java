@@ -23,6 +23,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
+import java.util.Locale;
+
 import org.apache.commons.configuration2.BaseHierarchicalConfiguration;
 import org.apache.james.core.MailAddress;
 import org.apache.james.dnsservice.api.DNSService;
@@ -175,6 +177,22 @@ public class LinagoraMailetContextTest implements JamesMailetContextContract {
         ImmutableList<MailAddress> mailAddresses = ImmutableList.of(TEAM_MAILBOX.asMailAddress(), mailAddress);
         assertThat(testee.localRecipients(mailAddresses))
             .containsExactlyInAnyOrder(TEAM_MAILBOX.asMailAddress(), mailAddress);
+    }
+
+    @Test
+    void localRecipientsShouldReturnUsersThenTeamMailboxesInTheOrderOfTheRecipientsWhateverTheirCase() throws Exception {
+        domainList().addDomain(DOMAIN_COM);
+        usersRepository().addUser(USERMAIL, PASSWORD);
+        Mono.from(teamMailboxRepository.createTeamMailbox(TEAM_MAILBOX)).block();
+        // A user and a team mailbox can have the same address
+        Mono.from(teamMailboxRepository.createTeamMailbox(TeamMailbox.asTeamMailbox(mailAddress).get())).block();
+        MailAddress upperCaseUser = new MailAddress(mailAddress.getLocalPart().toUpperCase(Locale.US), mailAddress.getDomain());
+        MailAddress teamMailboxDetails = new MailAddress(TEAM_MAILBOX.asMailAddress().getLocalPart() + "+test@" + DOMAIN_COM.asString());
+        MailAddress unknown = new MailAddress("unknown@" + DOMAIN_COM.asString());
+
+        assertThat(testee.localRecipients(ImmutableList.of(teamMailboxDetails, upperCaseUser, unknown, TEAM_MAILBOX.asMailAddress(), mailAddress)))
+            .extracting(MailAddress::asString)
+            .containsExactly(upperCaseUser.asString(), mailAddress.asString(), teamMailboxDetails.asString(), TEAM_MAILBOX.asMailAddress().asString());
     }
 
     @Test

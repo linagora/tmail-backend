@@ -20,6 +20,8 @@ package com.linagora.tmail.mailet;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 
 import org.apache.james.core.Domain;
 import org.apache.james.core.MailAddress;
@@ -27,6 +29,7 @@ import org.apache.james.mailetcontainer.api.LocalResources;
 import org.apache.james.user.api.UsersRepository;
 
 import com.google.common.collect.ImmutableList;
+import com.linagora.tmail.james.jmap.MailAddressOrder;
 import com.linagora.tmail.team.TeamMailbox;
 import com.linagora.tmail.team.TeamMailboxRepository;
 
@@ -70,8 +73,10 @@ public class TmailLocalResources implements LocalResources {
     @Override
     public Collection<MailAddress> localEmails(Collection<MailAddress> mailAddresses) {
         Collection<MailAddress> localUsersMailAddresses = localResources.localEmails(mailAddresses);
+        Set<MailAddress> localUsers = new TreeSet<>(MailAddressOrder.CASE_INSENSITIVE);
+        localUsers.addAll(localUsersMailAddresses);
         List<MailAddress> mailAddressesLeft = mailAddresses.stream()
-            .filter(m -> !localUsersMailAddresses.contains(m))
+            .filter(m -> !localUsers.contains(m))
             .toList();
 
         List<MailAddress> teamMailboxesMailAddresses = Flux.fromIterable(mailAddressesLeft)
