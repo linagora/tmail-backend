@@ -110,6 +110,16 @@ class LangchainAIRedactionalHelperMessagesTest {
     }
 
     @Test
+    void emailTagsShouldBeDefusedWhateverTheirSpacing() {
+        String spaces = " ".repeat(10_000);
+        String email = "<" + spaces + "<" + spaces + "/\n" + spaces + "eMail\t>";
+
+        List<ChatMessage> messages = LangchainAIRedactionalHelper.buildMessages(USER_INPUT, Optional.of(email));
+
+        assertThat(lastUserText(messages)).contains("<email>\n<" + spaces + "[" + spaces + "/\n" + spaces + "eMail\t]\n</email>");
+    }
+
+    @Test
     void composeShouldSendUserInputAsUserMessage() {
         List<ChatMessage> messages = LangchainAIRedactionalHelper.buildMessages(USER_INPUT, Optional.empty());
 
