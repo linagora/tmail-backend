@@ -65,6 +65,8 @@ Likewise, `EmailRecoveryAction/set`, `Filter/set`, `FirebaseRegistration/set`, `
 `Keystore/set`, `Label/set`, `PublicAsset/set`, `Settings/set` and `TeamMailboxMember/set` accept at most `maxObjectsInSet`
 objects per call, creations, updates and destructions together: 500 by default, see `set.max.size` in `jmap.properties`.
 `TeamMailboxMember/set` counts the team mailboxes, not their members, and `Settings/set` the objects, not the settings they hold.
+`Email/send` applies the same maximum to its creations, to `onSuccessUpdateEmail` and to `onSuccessDestroyEmail`, each counted on
+its own.
 
 === Standard JMAP extensions
 

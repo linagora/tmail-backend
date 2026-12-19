@@ -62,7 +62,7 @@ import org.apache.james.util.html.HtmlTextExtractor
 import org.apache.james.utils.{InitializationOperation, InitilizationOperationBuilder}
 import org.apache.mailet.{Attribute, AttributeValue, Mail}
 import org.reactivestreams.Publisher
-import play.api.libs.json.{JsError, JsObject, JsSuccess}
+import play.api.libs.json.{JsArray, JsError, JsLookupResult, JsObject, JsSuccess}
 import reactor.core.publisher.Mono
 import reactor.core.scala.publisher.{SFlux, SMono}
 import reactor.core.scheduler.Schedulers
@@ -136,17 +136,31 @@ class EmailSendMethod @Inject()(emailSetSerializer: EmailSetSerializer,
 
   override def getRequest(mailboxSession: MailboxSession,
                           invocation: Invocation): Either[Exception, EmailSendRequest] =
-    validateCreationCount(invocation.arguments.value)
+    validateCounts(invocation.arguments.value)
       .flatMap(_ => EmailSendSerializer.deserializeEmailSendRequest(invocation.arguments.value)
         .asEitherRequest)
       .flatMap(emailSendRequest => emailSendRequest.validate)
 
-  // Email/send is not a /set method, which James counts centrally: counted before the creations are read
-  private def validateCreationCount(arguments: JsObject): Either[Exception, Unit] = {
-    val count = (arguments \ "create").asOpt[JsObject].map(_.value.size).getOrElse(0)
+  // Email/send is not a /set method, which James counts centrally: counted before the creations are read.
+  // The creations and the emails to update or destroy once sent have the same maximum, each on their own.
+  private def validateCounts(arguments: JsObject): Either[Exception, Unit] =
+    for {
+      _ <- validateCount(sizeOf(arguments \ "create"), "an Email/send request")
+      _ <- validateCount(sizeOf(arguments \ "onSuccessUpdateEmail"), "onSuccessUpdateEmail of an Email/send request")
+      _ <- validateCount(sizeOf(arguments \ "onSuccessDestroyEmail"), "onSuccessDestroyEmail of an Email/send request")
+    } yield ()
+
+  private def sizeOf(items: JsLookupResult): Int =
+    items.toOption match {
+      case Some(JsObject(fields)) => fields.size
+      case Some(JsArray(values)) => values.size
+      case _ => 0
+    }
+
+  private def validateCount(count: Int, location: String): Either[Exception, Unit] = {
     val maximum = jmapRfc8621Configuration.maxObjectsInSet.value.value
     if (count > maximum) {
-      Left(RequestTooLargeException(s"Too many items in an Email/send request. Got $count items instead of maximum $maximum."))
+      Left(RequestTooLargeException(s"Too many items in $location. Got $count items instead of maximum $maximum."))
     } else {
       Right(())
     }

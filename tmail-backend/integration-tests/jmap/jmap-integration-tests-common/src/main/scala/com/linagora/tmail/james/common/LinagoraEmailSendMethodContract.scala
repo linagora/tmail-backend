@@ -255,6 +255,54 @@ trait LinagoraEmailSendMethodContract {
   }
 
   @Test
+  def tooManyEmailsToUpdateOnSuccessShouldReturnRequestTooLarge(): Unit =
+    assertMoreReferencesThanSetMaxSizeAreRejected("onSuccessUpdateEmail",
+      count => (1 to count).map(index => s""""#K$index": {"keywords/flagged": true}""").mkString("{", ",", "}"))
+
+  @Test
+  def tooManyEmailsToDestroyOnSuccessShouldReturnRequestTooLarge(): Unit =
+    assertMoreReferencesThanSetMaxSizeAreRejected("onSuccessDestroyEmail",
+      count => (1 to count).map(index => s""""#K$index"""").mkString("[", ",", "]"))
+
+  private def assertMoreReferencesThanSetMaxSizeAreRejected(property: String, references: Int => String): Unit = {
+    // none of the 500 creations is valid: no mail is sent
+    val creations: String = (1 to 500).map(index => s""""K$index": {}""").mkString(",")
+
+    val response: String = `given`
+      .body(
+        s"""{
+           |  "using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "urn:ietf:params:jmap:submission", "com:linagora:params:jmap:pgp"],
+           |  "methodCalls": [
+           |    ["Email/send", {"accountId": "$bobAccountId", "create": {$creations}, "$property": ${references(501)}}, "c1"],
+           |    ["Email/send", {"accountId": "$bobAccountId", "create": {$creations}, "$property": ${references(500)}}, "c2"]
+           |  ]
+           |}""".stripMargin)
+    .when()
+      .post()
+    .`then`
+      .statusCode(HttpStatus.SC_OK)
+      .contentType(JSON)
+      .extract()
+      .body()
+      .asString()
+
+    assertThatJson(response)
+      .inPath("methodResponses[0]")
+      .isEqualTo(
+        s"""[
+           |  "error",
+           |  {
+           |    "type": "requestTooLarge",
+           |    "description": "Too many items in $property of an Email/send request. Got 501 items instead of maximum 500."
+           |  },
+           |  "c1"
+           |]""".stripMargin)
+    assertThatJson(response)
+      .inPath("methodResponses[1][0]")
+      .isEqualTo("Email/send")
+  }
+
+  @Test
   def emailSendShouldReturnSuccess(server: GuiceJamesServer): Unit = {
     val response: String = `given`
       .body(bobSendsAMailToAndre(server))
