@@ -23,7 +23,7 @@ import java.util.{Set => JavaSet}
 import com.google.common.collect.ImmutableSet
 import com.linagora.tmail.team.TeamMailbox.TEAM_MAILBOX_ADMIN_LOCAL_PART
 import com.linagora.tmail.team.TeamMailboxNameSpace.TEAM_MAILBOX_NAMESPACE
-import com.linagora.tmail.team.TeamMailboxRepositoryImpl.{BASIC_TEAM_MAILBOX_RIGHTS, TEAM_MAILBOX_MANAGER_RIGHTS, TEAM_MAILBOX_MEMBER_RIGHTS, TEAM_MAILBOX_MEMBER_RIGHTS_DELETE, TEAM_MAILBOX_QUERY, TEAM_MAILBOX_READER_RIGHTS, rightsOf}
+import com.linagora.tmail.team.TeamMailboxRepositoryImpl.{BASIC_TEAM_MAILBOX_RIGHTS, TEAM_MAILBOX_EXTRA_SENDER_RIGHTS, TEAM_MAILBOX_MANAGER_RIGHTS, TEAM_MAILBOX_MEMBER_RIGHTS, TEAM_MAILBOX_MEMBER_RIGHTS_DELETE, TEAM_MAILBOX_QUERY, TEAM_MAILBOX_READER_RIGHTS, rightsOf}
 import com.linagora.tmail.team.TeamMailboxUserEntityValidator.TEAM_MAILBOX
 import com.linagora.tmail.team.TeamMemberRole.{ManagerRole, MemberRole, ReaderRole}
 import jakarta.inject.Inject
@@ -89,6 +89,9 @@ object TeamMailboxRepositoryImpl {
   // The other rights granted on that root folder are the Post right of the extra senders and of anyone (sub addressing).
   val TEAM_MAILBOX_READER_RIGHTS: MailboxACL.Rfc4314Rights =
     new MailboxACL.Rfc4314Rights(Right.Lookup, Right.Read)
+
+  val TEAM_MAILBOX_EXTRA_SENDER_RIGHTS: MailboxACL.Rfc4314Rights =
+    new MailboxACL.Rfc4314Rights(Right.Post)
 
   val TEAM_MAILBOX_MEMBER_RIGHTS: MailboxACL.Rfc4314Rights =
     new MailboxACL.Rfc4314Rights(BASIC_TEAM_MAILBOX_RIGHTS)
@@ -270,8 +273,8 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
     SMono(subscriptionManager.unsubscribeReactive(path, memberSession)).`then`()
 
   // Every folder is visited, member or not: rights left on sub folders by a removal that failed half way, once the root
-  // rights were gone, are revoked by the next one. The root folder is only touched for a member, so that the Post right of
-  // an extra sender stays.
+  // rights were gone, are revoked by the next one. The root folder is left as is for an extra sender, so that its Post
+  // right stays.
   // One folder at a time, the deepest first, the root last: until a removal completes the user is still a member, and
   // removing it again finishes the job.
   override def removeMember(teamMailbox: TeamMailbox, user: Username): Publisher[Void] = {
@@ -280,9 +283,9 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
     SMono.fromPublisher(exists(teamMailbox))
       .filter(mailboxExists => mailboxExists)
       .switchIfEmpty(SMono.error(TeamMailboxNotFoundException(teamMailbox)))
-      .flatMap(_ => SMono.fromPublisher(isUserInTeamMailbox(teamMailbox, user)))
-      .flatMapMany(userInTeamMailbox => listMailboxPaths(teamMailbox)
-        .filter(mailboxPath => userInTeamMailbox || !mailboxPath.equals(teamMailbox.mailboxPath))
+      .flatMap(_ => SMono.fromPublisher(holdsMoreThanExtraSenderRights(teamMailbox, user)))
+      .flatMapMany(revokeOnRoot => listMailboxPaths(teamMailbox)
+        .filter(mailboxPath => revokeOnRoot || !mailboxPath.equals(teamMailbox.mailboxPath))
         .collectSeq()
         .flatMapIterable(mailboxPaths => deepestFirst(mailboxPaths, session.getPathDelimiter)))
       .concatMap(mailboxPath => removeRightForMember(mailboxPath, user, session)
@@ -346,9 +349,10 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
     }
 
   // Reads the positive entry of the user only: its rights are revoked whatever its negative entry
-  private def isUserInTeamMailbox(teamMailbox: TeamMailbox, checkUser: Username): SMono[Boolean] =
+  private def holdsMoreThanExtraSenderRights(teamMailbox: TeamMailbox, user: Username): SMono[Boolean] =
     rootACL(teamMailbox)
-      .map(mailboxACL => Option(mailboxACL.getEntries.get(EntryKey.createUserEntryKey(checkUser))).exists(isMember))
+      .map(mailboxACL => Option(mailboxACL.getEntries.get(EntryKey.createUserEntryKey(user)))
+        .exists(rights => !rights.equals(TEAM_MAILBOX_EXTRA_SENDER_RIGHTS)))
       .defaultIfEmpty(false)
 
   def exists(teamMailbox: TeamMailbox): SMono[Boolean] =
