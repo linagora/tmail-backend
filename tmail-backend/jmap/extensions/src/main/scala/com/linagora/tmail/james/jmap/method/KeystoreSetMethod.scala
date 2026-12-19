@@ -29,7 +29,7 @@ import jakarta.inject.Inject
 import org.apache.james.core.Username
 import org.apache.james.jmap.core.CapabilityIdentifier.{CapabilityIdentifier, JMAP_CORE}
 import org.apache.james.jmap.core.Invocation.{Arguments, MethodName}
-import org.apache.james.jmap.core.{AccountId, Capability, CapabilityFactory, CapabilityProperties, ClientId, Id, Invocation, ServerId, SessionTranslator, SetError, UrlPrefixes}
+import org.apache.james.jmap.core.{AccountId, Capability, CapabilityFactory, CapabilityProperties, ClientId, Id, Invocation, JmapRfc8621Configuration, ServerId, SessionTranslator, SetError, UrlPrefixes}
 import org.apache.james.jmap.delegation.ForbiddenAccountManagementException
 import org.apache.james.jmap.method.{InvocationWithContext, Method, MethodRequiringAccountId}
 import org.apache.james.jmap.routes.SessionSupplier
@@ -87,7 +87,8 @@ class KeystoreSetMethod @Inject()(serializer: KeystoreSerializer,
                                   destroyPerformer: KeystoreSetDestroyPerformer,
                                   val metricFactory: MetricFactory,
                                   val sessionTranslator: SessionTranslator,
-                                  val sessionSupplier: SessionSupplier) extends MethodRequiringAccountId[KeystoreSetRequest] {
+                                  val sessionSupplier: SessionSupplier,
+                                  val configuration: JmapRfc8621Configuration) extends MethodRequiringAccountId[KeystoreSetRequest] {
   override val methodName: MethodName = MethodName("Keystore/set")
   override val requiredCapabilities: Set[CapabilityIdentifier] = Set(JMAP_CORE, LINAGORA_PGP)
 
@@ -116,4 +117,5 @@ class KeystoreSetMethod @Inject()(serializer: KeystoreSerializer,
 
   override def getRequest(mailboxSession: MailboxSession, invocation: Invocation): Either[Exception, KeystoreSetRequest] =
     serializer.deserializeKeystoreSetRequest(invocation.arguments.value).asEitherRequest
+      .flatMap(request => request.validate(configuration).map(_ => request))
 }

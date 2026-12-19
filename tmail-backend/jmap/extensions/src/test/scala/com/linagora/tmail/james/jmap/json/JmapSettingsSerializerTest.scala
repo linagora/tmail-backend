@@ -83,6 +83,25 @@ class JmapSettingsSerializerTest {
   }
 
   @Test
+  def idCountOfASetRequestShouldCountTheObjectsAndNotTheirSettings(): Unit = {
+    val request: SettingsSetRequest = JmapSettingsSerializer.deserializeSetRequest(Json.parse(
+      """{
+        |	"accountId": "29883977c13473ae7cb7678ef767cbfbaffc8a44a6e463d971d23a65c1dc4af6",
+        |	"create": { "4f29": {} },
+        |	"update": {
+        |		"singleton": {
+        |			"settings/key1": "value1",
+        |			"settings/key2": "value2",
+        |			"settings/key3": null
+        |		}
+        |	},
+        |	"destroy": [ "singleton" ]
+        |}""".stripMargin)).get
+
+    assertThat(request.idCount).isEqualTo(3)
+  }
+
+  @Test
   def givenValidResetRequestThenDeserializeSetRequestShouldSucceed(): Unit = {
     val jsInput: JsValue = Json.parse(
       """{

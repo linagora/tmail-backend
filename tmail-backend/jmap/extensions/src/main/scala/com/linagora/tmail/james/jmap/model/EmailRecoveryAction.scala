@@ -30,7 +30,7 @@ import org.apache.james.jmap.core.Id.Id
 import org.apache.james.jmap.core.SetError.SetErrorDescription
 import org.apache.james.jmap.core.UnsignedInt.UnsignedInt
 import org.apache.james.jmap.core.{Id, Properties, SetError, UTCDate}
-import org.apache.james.jmap.method.{GetRequest, WithoutAccountId}
+import org.apache.james.jmap.method.{GetRequest, SetRequest, WithoutAccountId}
 import org.apache.james.task.TaskId
 import org.apache.james.task.TaskManager.Status
 import org.apache.james.vault.search.{Criterion, CriterionFactory, Query}
@@ -126,7 +126,9 @@ case class EmailRecoveryActionCreationRequest(deletedBefore: Option[EmailRecover
 case class EmailRecoveryActionCreationParseException(setError: SetError) extends Exception
 
 case class EmailRecoveryActionSetRequest(create: Option[Map[EmailRecoveryActionCreationId, JsObject]],
-                                         update: Option[Map[UnparsedEmailRecoveryActionId, EmailRecoveryActionUpdatePatchObject]]) extends WithoutAccountId
+                                         update: Option[Map[UnparsedEmailRecoveryActionId, EmailRecoveryActionUpdatePatchObject]]) extends WithoutAccountId with SetRequest {
+  override def idCount: Int = create.fold(0)(_.size) + update.fold(0)(_.size)
+}
 
 case class EmailRecoveryActionCreationResponse(id: TaskId)
 

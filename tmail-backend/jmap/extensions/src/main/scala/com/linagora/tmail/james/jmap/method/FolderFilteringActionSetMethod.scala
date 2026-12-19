@@ -29,7 +29,7 @@ import org.apache.james.jmap.api.filtering.FilteringManagement
 import org.apache.james.jmap.core.CapabilityIdentifier.{CapabilityIdentifier, JAMES_SHARES, JMAP_CORE}
 import org.apache.james.jmap.core.Invocation.{Arguments, MethodName}
 import org.apache.james.jmap.core.SetError.SetErrorDescription
-import org.apache.james.jmap.core.{ClientId, Id, Invocation, Properties, ServerId, SetError}
+import org.apache.james.jmap.core.{ClientId, Id, Invocation, JmapRfc8621Configuration, Properties, ServerId, SetError}
 import org.apache.james.jmap.mail.MailboxGet
 import org.apache.james.jmap.method.MailboxSetMethod.assertCapabilityIfSharedMailbox
 import org.apache.james.jmap.method.{InvocationWithContext, MethodWithoutAccountId}
@@ -51,12 +51,14 @@ import reactor.core.scala.publisher.{SFlux, SMono}
 class FolderFilteringActionSetMethod @Inject()(val createPerformer: FolderFilteringActionSetCreatePerformer,
                                                val updatePerformer: FolderFilteringActionSetUpdatePerformer,
                                                val metricFactory: MetricFactory,
-                                               val sessionSupplier: SessionSupplier) extends MethodWithoutAccountId[FolderFilteringActionSetRequest] with Startable {
+                                               val sessionSupplier: SessionSupplier,
+                                               val configuration: JmapRfc8621Configuration) extends MethodWithoutAccountId[FolderFilteringActionSetRequest] with Startable {
   override val requiredCapabilities: Set[CapabilityIdentifier] = Set(JMAP_CORE, LINAGORA_FILTER)
   override val methodName: MethodName = MethodName("FolderFilteringAction/set")
 
   override def getRequest(invocation: Invocation): Either[Exception, FolderFilteringActionSetRequest] =
     FolderFilteringActionSerializer.deserializeSetRequest(invocation.arguments.value).asEitherRequest
+      .flatMap(request => request.validate(configuration).map(_ => request))
 
   override def doProcess(capabilities: Set[CapabilityIdentifier], invocation: InvocationWithContext, mailboxSession: MailboxSession, request: FolderFilteringActionSetRequest): Publisher[InvocationWithContext] =
     for {

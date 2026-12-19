@@ -25,7 +25,7 @@ import com.linagora.tmail.james.jmap.model.SettingsSetUpdateRequest.{SETTINGS_KE
 import com.linagora.tmail.james.jmap.settings.{JmapSettingsKey, JmapSettingsPatch, JmapSettingsUpsertRequest, JmapSettingsValue}
 import org.apache.james.jmap.core.SetError.{SetErrorDescription, SetErrorType, invalidArgumentValue, serverFailValue}
 import org.apache.james.jmap.core.{AccountId, UuidState}
-import org.apache.james.jmap.method.WithAccountId
+import org.apache.james.jmap.method.{SetRequest, WithAccountId}
 import play.api.libs.json.{JsError, JsNull, JsObject, JsString, JsSuccess, JsValue}
 
 object SettingsSet {
@@ -101,7 +101,9 @@ case class SettingsSetParseException(message: String) extends IllegalArgumentExc
 case class SettingsSetRequest(accountId: AccountId,
                               update: Option[Map[String, SettingsSetUpdateRequest]],
                               create: Option[Map[String, JsObject]] = None,
-                              destroy: Option[Seq[String]] = None) extends WithAccountId {
+                              destroy: Option[Seq[String]] = None) extends WithAccountId with SetRequest {
+  override def idCount: Int = create.fold(0)(_.size) + update.fold(0)(_.size) + destroy.fold(0)(_.size)
+
   def validateId(): Map[String, Either[IllegalArgumentException, SettingsSetUpdateRequest]] =
     update.getOrElse(Map())
       .map({

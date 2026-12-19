@@ -28,7 +28,7 @@ import jakarta.inject.Inject
 import org.apache.james.jmap.api.model.{AccountId => JavaAccountId}
 import org.apache.james.jmap.core.CapabilityIdentifier.{CapabilityIdentifier, JMAP_CORE}
 import org.apache.james.jmap.core.Invocation.{Arguments, MethodName}
-import org.apache.james.jmap.core.{ClientId, Id, Invocation, ServerId, SessionTranslator, UuidState}
+import org.apache.james.jmap.core.{ClientId, Id, Invocation, JmapRfc8621Configuration, ServerId, SessionTranslator, UuidState}
 import org.apache.james.jmap.method.{InvocationWithContext, MethodRequiringAccountId}
 import org.apache.james.jmap.routes.SessionSupplier
 import org.apache.james.mailbox.MailboxSession
@@ -43,7 +43,8 @@ class LabelSetMethod @Inject() (val createPerformer: LabelSetCreatePerformer,
                                 val labelChangesPopulate: LabelChangesPopulate,
                                 val metricFactory: MetricFactory,
                                 val sessionTranslator: SessionTranslator,
-                                val sessionSupplier: SessionSupplier) extends MethodRequiringAccountId[LabelSetRequest] {
+                                val sessionSupplier: SessionSupplier,
+                                val configuration: JmapRfc8621Configuration) extends MethodRequiringAccountId[LabelSetRequest] {
   override val methodName: Invocation.MethodName = MethodName("Label/set")
   override val requiredCapabilities: Set[CapabilityIdentifier] = Set(JMAP_CORE, LINAGORA_LABEL)
 
@@ -82,6 +83,7 @@ class LabelSetMethod @Inject() (val createPerformer: LabelSetCreatePerformer,
 
   override def getRequest(mailboxSession: MailboxSession, invocation: Invocation): Either[Exception, LabelSetRequest] =
     LabelSerializer.deserializeLabelSetRequest(invocation.arguments.value).asEitherRequest
+      .flatMap(request => request.validate(configuration).map(_ => request))
 
   private def retrieveState(mailboxSession: MailboxSession): SMono[UuidState] =
     SMono(labelChangesPopulate.labelChangeRepository.getLatestState(JavaAccountId.fromUsername(mailboxSession.getUser)))

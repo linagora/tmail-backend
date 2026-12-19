@@ -28,7 +28,7 @@ import org.apache.james.jmap.api.model.IdentityId
 import org.apache.james.jmap.core.Id.Id
 import org.apache.james.jmap.core.SetError.SetErrorDescription
 import org.apache.james.jmap.core.{AccountId, SetError, UuidState}
-import org.apache.james.jmap.method.WithAccountId
+import org.apache.james.jmap.method.{SetRequest, WithAccountId}
 import org.apache.james.jmap.routes.BlobNotFoundException
 import play.api.libs.json.{JsError, JsObject, JsSuccess}
 
@@ -38,7 +38,9 @@ import scala.util.Try
 case class PublicAssetSetRequest(accountId: AccountId,
                                  create: Option[Map[PublicAssetCreationId, JsObject]],
                                  update: Option[Map[UnparsedPublicAssetId, PublicAssetPatchObject]],
-                                 destroy: Option[Seq[UnparsedPublicAssetId]]) extends WithAccountId
+                                 destroy: Option[Seq[UnparsedPublicAssetId]]) extends WithAccountId with SetRequest {
+  override def idCount: Int = create.fold(0)(_.size) + update.fold(0)(_.size) + destroy.fold(0)(_.size)
+}
 
 case class PublicAssetCreationId(id: Id)
 

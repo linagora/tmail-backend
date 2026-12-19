@@ -93,6 +93,11 @@ trait LinagoraKeystoreSetMethodContract {
   }
 
   @Test
+  def shouldRejectMoreObjectsThanSetMaxSize(): Unit =
+    SetMaxSizeFixture.assertMoreObjectsThanSetMaxSizeAreRejected("Keystore/set", "com:linagora:params:jmap:pgp",
+      count => s"""{"accountId": "$bobAccountId", "create": {"4f29": {}}, "destroy": [${(1 to count - 1).map(i => s""""id$i"""").mkString(",")}]}""")
+
+  @Test
   @Tag(CategoryTags.BASIC_FEATURE)
   def keystoreSetCreateShouldSucceedWithValidKey(): Unit = {
     val request = s"""{

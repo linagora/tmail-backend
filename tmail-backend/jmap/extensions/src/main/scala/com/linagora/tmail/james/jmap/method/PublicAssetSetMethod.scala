@@ -30,7 +30,7 @@ import org.apache.james.jmap.api.model.IdentityId
 import org.apache.james.jmap.core.CapabilityIdentifier.{CapabilityIdentifier, JMAP_CORE}
 import org.apache.james.jmap.core.Invocation.{Arguments, MethodName}
 import org.apache.james.jmap.core.SetError.SetErrorDescription
-import org.apache.james.jmap.core.{ClientId, Id, Invocation, Properties, ServerId, SessionTranslator, SetError, UuidState}
+import org.apache.james.jmap.core.{ClientId, Id, Invocation, JmapRfc8621Configuration, Properties, ServerId, SessionTranslator, SetError, UuidState}
 import org.apache.james.jmap.method.{InvocationWithContext, MethodRequiringAccountId}
 import org.apache.james.jmap.routes.{Blob, BlobNotFoundException, BlobResolvers, ProcessingContext, SessionSupplier}
 import org.apache.james.mailbox.MailboxSession
@@ -50,7 +50,8 @@ class PublicAssetSetMethod @Inject()(val createPerformer: PublicAssetSetCreatePe
                                      val destroyPerformer: PublicAssetSetDestroyPerformer,
                                      val metricFactory: MetricFactory,
                                      val sessionTranslator: SessionTranslator,
-                                     val sessionSupplier: SessionSupplier) extends MethodRequiringAccountId[PublicAssetSetRequest] {
+                                     val sessionSupplier: SessionSupplier,
+                                     val configuration: JmapRfc8621Configuration) extends MethodRequiringAccountId[PublicAssetSetRequest] {
 
   override val methodName: Invocation.MethodName = MethodName("PublicAsset/set")
   override val requiredCapabilities: Set[CapabilityIdentifier] = Set(JMAP_CORE, LINAGORA_PUBLIC_ASSETS)
@@ -81,6 +82,7 @@ class PublicAssetSetMethod @Inject()(val createPerformer: PublicAssetSetCreatePe
 
   override def getRequest(mailboxSession: MailboxSession, invocation: Invocation): Either[Exception, PublicAssetSetRequest] =
     PublicAssetSerializer.deserializePublicAssetSetRequest(invocation.arguments.value).asEitherRequest
+      .flatMap(request => request.validate(configuration).map(_ => request))
 
   private def recordCreationIdInProcessingContext(results: PublicAssetCreationResults,
                                                   processingContext: ProcessingContext): ProcessingContext =

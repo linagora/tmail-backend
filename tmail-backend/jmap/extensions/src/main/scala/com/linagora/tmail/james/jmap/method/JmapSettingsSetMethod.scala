@@ -35,7 +35,7 @@ import org.apache.james.jmap.change.{AccountIdRegistrationKey, StateChangeEvent}
 import org.apache.james.jmap.core.CapabilityIdentifier.{CapabilityIdentifier, JMAP_CORE}
 import org.apache.james.jmap.core.Invocation.{Arguments, MethodName}
 import org.apache.james.jmap.core.SetError.SetErrorDescription
-import org.apache.james.jmap.core.{Invocation, SessionTranslator, UuidState}
+import org.apache.james.jmap.core.{Invocation, JmapRfc8621Configuration, SessionTranslator, UuidState}
 import org.apache.james.jmap.method.{InvocationWithContext, MethodRequiringAccountId}
 import org.apache.james.jmap.routes.SessionSupplier
 import org.apache.james.mailbox.MailboxSession
@@ -108,14 +108,16 @@ class SettingsSetMethod @Inject()(@Named(InjectionKeys.JMAP) eventBus: EventBus,
                                   val readOnlyPropertyProviderAggregator: ReadOnlyPropertyProviderAggregator,
                                   val metricFactory: MetricFactory,
                                   val sessionSupplier: SessionSupplier,
-                                  val sessionTranslator: SessionTranslator) extends MethodRequiringAccountId[SettingsSetRequest] {
+                                  val sessionTranslator: SessionTranslator,
+                                  val configuration: JmapRfc8621Configuration) extends MethodRequiringAccountId[SettingsSetRequest] {
 
   override val methodName: MethodName = MethodName("Settings/set")
 
   override val requiredCapabilities: Set[CapabilityIdentifier] = Set(JMAP_CORE, LINAGORA_SETTINGS)
 
-  override def getRequest(mailboxSession: MailboxSession, invocation: Invocation): Either[IllegalArgumentException, SettingsSetRequest] =
+  override def getRequest(mailboxSession: MailboxSession, invocation: Invocation): Either[Exception, SettingsSetRequest] =
     JmapSettingsSerializer.deserializeSetRequest(invocation.arguments.value).asEitherRequest
+      .flatMap(request => request.validate(configuration).map(_ => request))
 
   override def doProcess(capabilities: Set[CapabilityIdentifier], invocation: InvocationWithContext, mailboxSession: MailboxSession, request: SettingsSetRequest): SMono[InvocationWithContext] = {
     DelegatedAccountPrecondition.acceptOnlyOwnerRequest(mailboxSession, request.accountId)

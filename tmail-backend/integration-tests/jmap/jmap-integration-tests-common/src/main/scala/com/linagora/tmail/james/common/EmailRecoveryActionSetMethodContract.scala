@@ -189,6 +189,11 @@ trait EmailRecoveryActionSetMethodContract {
   def randomMessageId: MessageId
 
   @Test
+  def shouldRejectMoreObjectsThanSetMaxSize(): Unit =
+    SetMaxSizeFixture.assertMoreObjectsThanSetMaxSizeAreRejected("EmailRecoveryAction/set", "com:linagora:params:jmap:messages:vault",
+      count => s"""{"create": {"4f29": {"unknown": true}}, "update": {${(1 to count - 1).map(i => s""""id$i": {"status": "canceled"}""").mkString(",")}}}""")
+
+  @Test
   def validSetCreationRequestShouldReturnTaskId(): Unit = {
     val response: String = `given`
       .body(
