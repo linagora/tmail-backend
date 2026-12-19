@@ -231,6 +231,17 @@ class ITIPSenderMismatchWarningTest {
     }
 
     @Test
+    void shouldRemoveTheFoldedWarningsOfItsOwnASenderWrote() throws Exception {
+        Mail mail = mailWithCalendar(ics(ImmutableMethod.REQUEST.getValue(), EXTERNAL_SENDER), EXTERNAL_SENDER);
+        mail.getMessage().addHeader(ITIPSenderMismatchWarning.TWP_MESSAGE_HEADER,
+            "level:warn\r\n code:calendar-sender-mismatch\r\n Forged" + "\r\n ".repeat(1000));
+
+        apply(mail);
+
+        assertThat(mail.getMessage().getHeader(ITIPSenderMismatchWarning.TWP_MESSAGE_HEADER)).isNull();
+    }
+
+    @Test
     void shouldReplaceTheWarningsOfItsOwnASenderWroteByItsOwn() throws Exception {
         Mail mail = mailWithCalendar(ics(ImmutableMethod.REQUEST.getValue(), ORGANIZER), EXTERNAL_SENDER);
         mail.getMessage().addHeader(ITIPSenderMismatchWarning.TWP_MESSAGE_HEADER, "level:warn code:calendar-sender-mismatch Forged");
