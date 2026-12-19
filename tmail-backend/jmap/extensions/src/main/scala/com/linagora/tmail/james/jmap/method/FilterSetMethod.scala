@@ -39,7 +39,7 @@ import org.apache.james.jmap.change.{AccountIdRegistrationKey, StateChangeEvent}
 import org.apache.james.jmap.core.CapabilityIdentifier.CapabilityIdentifier
 import org.apache.james.jmap.core.Invocation.{Arguments, MethodName}
 import org.apache.james.jmap.core.SetError.SetErrorDescription
-import org.apache.james.jmap.core.{Invocation, SessionTranslator}
+import org.apache.james.jmap.core.{Invocation, JmapRfc8621Configuration, SessionTranslator}
 import org.apache.james.jmap.method.{InvocationWithContext, Method, MethodRequiringAccountId}
 import org.apache.james.jmap.routes.SessionSupplier
 import org.apache.james.mailbox.MailboxSession
@@ -108,7 +108,8 @@ class FilterSetMethod @Inject()(@Named(InjectionKeys.JMAP) eventBus: EventBus,
                                 val sessionSupplier: SessionSupplier,
                                 val sessionTranslator: SessionTranslator,
                                 val mailboxIdFactory: MailboxId.Factory,
-                                filteringManagement: FilteringManagement) extends MethodRequiringAccountId[FilterSetRequest] {
+                                filteringManagement: FilteringManagement,
+                                val configuration: JmapRfc8621Configuration) extends MethodRequiringAccountId[FilterSetRequest] {
 
   override val methodName: Invocation.MethodName = MethodName("Filter/set")
   override val requiredCapabilities: Set[CapabilityIdentifier] = Set(LINAGORA_FILTER)
@@ -131,6 +132,7 @@ class FilterSetMethod @Inject()(@Named(InjectionKeys.JMAP) eventBus: EventBus,
   override def getRequest(mailboxSession: MailboxSession, invocation: Invocation): Either[Exception, FilterSetRequest] =
     FilterSerializer(mailboxIdFactory).deserializeFilterSetRequest(invocation.arguments.value)
       .asEitherRequest
+      .flatMap(request => request.validate(configuration).map(_ => request))
 
   private def dispatchFilterChangeEvent(username: Username, oldState: FilterState, newState: FilterState): SMono[Void] = {
     def noFilterChange: Boolean = oldState.equals(newState)

@@ -33,7 +33,7 @@ import org.apache.james.jmap.core.Id.Id
 import org.apache.james.jmap.core.Properties.toProperties
 import org.apache.james.jmap.core.SetError.SetErrorDescription
 import org.apache.james.jmap.core.{Id, Properties, SetError, UTCDate}
-import org.apache.james.jmap.method.WithoutAccountId
+import org.apache.james.jmap.method.{SetRequest, WithoutAccountId}
 import org.slf4j.{Logger, LoggerFactory}
 import play.api.libs.json.{JsArray, JsObject, JsPath, JsString, JsValue, JsonValidationError}
 
@@ -208,6 +208,8 @@ case class ValidatedFirebaseSubscriptionPatchObject(typeUpdate: Option[Set[TypeN
 
 case class FirebaseSubscriptionSetRequest(create: Option[Map[FirebaseSubscriptionCreationId, JsObject]],
                                           update: Option[Map[UnparsedFirebaseSubscriptionId, FirebaseSubscriptionPatchObject]],
-                                          destroy: Option[Seq[UnparsedFirebaseSubscriptionId]]) extends WithoutAccountId
+                                          destroy: Option[Seq[UnparsedFirebaseSubscriptionId]]) extends WithoutAccountId with SetRequest {
+  override def idCount: Int = create.fold(0)(_.size) + update.fold(0)(_.size) + destroy.fold(0)(_.size)
+}
 
 case class FirebaseSubscriptionUpdateResponse(expires: Option[FirebaseSubscriptionExpiredTime] = None)

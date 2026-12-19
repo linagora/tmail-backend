@@ -95,6 +95,11 @@ trait LinagoraFilterSetMethodContract {
   }
 
   @Test
+  def shouldRejectMoreObjectsThanSetMaxSize(): Unit =
+    SetMaxSizeFixture.assertMoreObjectsThanSetMaxSizeAreRejected("Filter/set", "com:linagora:params:jmap:filter",
+      count => s"""{"accountId": "$bobAccountId", "destroy": [${(1 to count).map(i => s""""id$i"""").mkString(",")}]}""")
+
+  @Test
   def updateRulesWithEmptyIfInStateWhenNonStateIsDefinedShouldSucceed(): Unit = {
     val request =
       s"""{

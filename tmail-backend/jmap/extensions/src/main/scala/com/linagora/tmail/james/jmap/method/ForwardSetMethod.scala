@@ -35,7 +35,7 @@ import org.apache.james.core.{MailAddress, Username}
 import org.apache.james.jmap.core.CapabilityIdentifier.{CapabilityIdentifier, JMAP_CORE}
 import org.apache.james.jmap.core.Invocation.{Arguments, MethodName}
 import org.apache.james.jmap.core.SetError.{SetErrorDescription, invalidArgumentValue}
-import org.apache.james.jmap.core.{Invocation, SessionTranslator, UuidState}
+import org.apache.james.jmap.core.{Invocation, JmapRfc8621Configuration, SessionTranslator, UuidState}
 import org.apache.james.jmap.method.{InvocationWithContext, Method, MethodRequiringAccountId}
 import org.apache.james.jmap.routes.SessionSupplier
 import org.apache.james.mailbox.MailboxSession
@@ -109,13 +109,15 @@ object ForwardSetMethod {
 class ForwardSetMethod @Inject()(recipientRewriteTable: RecipientRewriteTable,
                                  val metricFactory: MetricFactory,
                                  val sessionTranslator: SessionTranslator,
-                                 val sessionSupplier: SessionSupplier) extends MethodRequiringAccountId[ForwardSetRequest] {
+                                 val sessionSupplier: SessionSupplier,
+                                 val configuration: JmapRfc8621Configuration) extends MethodRequiringAccountId[ForwardSetRequest] {
 
   override val methodName: MethodName = MethodName("Forward/set")
   override val requiredCapabilities: Set[CapabilityIdentifier] = Set(JMAP_CORE, LINAGORA_FORWARD)
 
   override def getRequest(mailboxSession: MailboxSession, invocation: Invocation): Either[Exception, ForwardSetRequest] =
     ForwardSerializer.deserializeForwardSetRequest(invocation.arguments.value).asEitherRequest
+      .flatMap(request => request.validate(configuration).map(_ => request))
 
   override def doProcess(capabilities: Set[CapabilityIdentifier], invocation: InvocationWithContext,
                          mailboxSession: MailboxSession,

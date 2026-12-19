@@ -23,7 +23,7 @@ import com.linagora.tmail.team.{TeamMailbox, TeamMailboxMember}
 import org.apache.james.core.Username
 import org.apache.james.jmap.core.SetError.SetErrorDescription
 import org.apache.james.jmap.core.{AccountId, SetError}
-import org.apache.james.jmap.method.WithAccountId
+import org.apache.james.jmap.method.{SetRequest, WithAccountId}
 
 import scala.collection.immutable.{TreeMap, TreeSet}
 import scala.util.Try
@@ -55,7 +55,9 @@ case class ParsingRequestSuccess(teamMailbox: TeamMailbox,
 case class ParsingRequestFailure(teamMailboxName: TeamMailboxNameDTO, exception: ParsingRequestException) extends TeamMailboxMemberParsingRequestResult
 
 case class TeamMailboxMemberSetRequest(accountId: AccountId,
-                                       update: Map[TeamMailboxNameDTO, Map[TeamMailboxMemberName, Option[TeamMailboxMemberRoleDTO]]]) extends WithAccountId {
+                                       update: Map[TeamMailboxNameDTO, Map[TeamMailboxMemberName, Option[TeamMailboxMemberRoleDTO]]]) extends WithAccountId with SetRequest {
+  override def idCount: Int = update.size
+
   def validatedUpdateRequest(): List[TeamMailboxMemberParsingRequestResult] =
     update.map {
       case (teamMailboxNameDTO, membersUpdate) =>

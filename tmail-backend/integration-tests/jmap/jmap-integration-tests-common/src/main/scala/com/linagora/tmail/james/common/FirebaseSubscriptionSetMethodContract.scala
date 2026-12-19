@@ -102,6 +102,11 @@ trait FirebaseSubscriptionSetMethodContract {
   }
 
   @Test
+  def shouldRejectMoreObjectsThanSetMaxSize(): Unit =
+    SetMaxSizeFixture.assertMoreObjectsThanSetMaxSizeAreRejected("FirebaseRegistration/set", "com:linagora:params:jmap:firebase:push",
+      count => s"""{"create": {"4f29": {}}, "update": {"id": {}}, "destroy": [${(1 to count - 2).map(i => s""""id$i"""").mkString(",")}]}""")
+
+  @Test
   def setShouldReturnCreatedWhenValidCreationRequest(): Unit = {
     val response = `given`
       .body(

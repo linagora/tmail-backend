@@ -86,6 +86,11 @@ trait TeamMailboxMemberSetMethodContract {
   }
 
   @Test
+  def shouldRejectMoreTeamMailboxesThanSetMaxSize(): Unit =
+    SetMaxSizeFixture.assertMoreObjectsThanSetMaxSizeAreRejected("TeamMailboxMember/set", "com:linagora:params:jmap:team:mailboxes",
+      count => s"""{"accountId": "$bobAccountId", "update": {${(1 to count).map(i => s""""team$i@${domain.asString}": {}""").mkString(",")}}}""")
+
+  @Test
   def missingTeamMailboxesCapabilityShouldFail(): Unit =
     `given`
       .body(
