@@ -22,11 +22,14 @@ import static com.linagora.tmail.contact.SabreContactMessage.AMQPMessage.DESERIA
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.apache.commons.lang3.StringUtils;
@@ -45,6 +48,7 @@ import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
 import com.linagora.tmail.james.jmap.MailAddressOrder;
 import com.linagora.tmail.james.jmap.contact.ContactFields;
+import com.linagora.tmail.james.jmap.contact.UnicodeNormalization;
 
 import ezvcard.Ezvcard;
 import ezvcard.VCard;
@@ -71,6 +75,11 @@ public record SabreContactMessage(Owner owner,
      */
     @VisibleForTesting
     static final long MAX_LABEL_ADDRESS_PAIRS = 10_000;
+    /**
+     * The other addresses of the card are not indexed: indexing one takes a search and a write. Real cards hold a handful of them.
+     */
+    @VisibleForTesting
+    static final int MAX_INDEXED_ADDRESSES = Integer.getInteger("tmail.sabre.contact.max.indexed.addresses", 50);
     private static final Pattern NEWLINE = Pattern.compile("\\r\\n|\\r|\\n");
     private static final Pattern FOLDING = Pattern.compile("(\\r\\n|\\r|\\n)[ \\t]");
 
@@ -94,6 +103,16 @@ public record SabreContactMessage(Owner owner,
             }
             return Optional.empty();
         }
+    }
+
+    /**
+     * What a message changes in the index: at most {@link #MAX_INDEXED_ADDRESSES} contacts to index, and all the addresses to
+     * remove, as the index can hold more of them for a card indexed with another limit.
+     */
+    public record ContactChange(Owner owner,
+                                String vCardUid,
+                                List<ContactFields> indexedContacts,
+                                List<MailAddress> removedAddresses) {
     }
 
     public static class SabreContactParseException extends RuntimeException {
@@ -223,9 +242,28 @@ public record SabreContactMessage(Owner owner,
             });
     }
 
+    public ContactChange addition() {
+        return new ContactChange(owner, getVCardUid(), getContactFields(), List.of());
+    }
+
+    public ContactChange update() {
+        return new ContactChange(owner, getVCardUid(), getContactFields(), getDroppedMailAddresses());
+    }
+
+    public ContactChange deletion() {
+        return new ContactChange(owner, getVCardUid(), List.of(), validMailAddresses(vcard));
+    }
+
+    /**
+     * The first {@link #MAX_INDEXED_ADDRESSES} addresses of the card
+     */
     public List<MailAddress> getMailAddresses() {
-        return vcard.getEmails().stream()
-            .map(email -> StringUtils.replace(email.getValue(), "mailto:", StringUtils.EMPTY))
+        List<String> addresses = addresses(vcard).toList();
+        if (addresses.size() > MAX_INDEXED_ADDRESSES) {
+            LOGGER.warn("The card of {} holds {} addresses, only the first {} are indexed", owner, addresses.size(), MAX_INDEXED_ADDRESSES);
+        }
+        return addresses.stream()
+            .limit(MAX_INDEXED_ADDRESSES)
             .map(Throwing.function(MailAddress::new))
             .filter(new TreeSet<>(MailAddressOrder.CASE_INSENSITIVE)::add)
             .toList();
@@ -236,9 +274,33 @@ public record SabreContactMessage(Owner owner,
      * previous card only serves to find addresses to remove, it must not fail the message.
      */
     public List<MailAddress> getPreviousMailAddresses() {
-        return previousVcard.stream()
-            .flatMap(previous -> previous.getEmails().stream())
-            .map(email -> StringUtils.replace(email.getValue(), "mailto:", StringUtils.EMPTY))
+        return previousVcard
+            .map(SabreContactMessage::validMailAddresses)
+            .orElse(List.of());
+    }
+
+    /**
+     * All the addresses of the previous card that the card no longer has, the ones that are not indexed included
+     */
+    public List<MailAddress> getDroppedMailAddresses() {
+        Set<MailAddress> currentAddresses = validMailAddresses(vcard).stream()
+            .collect(Collectors.toCollection(() -> new TreeSet<>(MailAddressOrder.CASE_INSENSITIVE)));
+        return getPreviousMailAddresses().stream()
+            .filter(address -> !currentAddresses.contains(address))
+            .toList();
+    }
+
+    // In the composed form the search engines index them, for the addresses to be compared with the indexed ones
+    private static Stream<String> addresses(VCard card) {
+        Set<String> alreadySeen = new HashSet<>();
+        return card.getEmails().stream()
+            .map(email -> StringUtils.replace(StringUtils.defaultString(email.getValue()), "mailto:", StringUtils.EMPTY))
+            .map(UnicodeNormalization::nfc)
+            .filter(address -> alreadySeen.add(address.toLowerCase(Locale.US)));
+    }
+
+    private static List<MailAddress> validMailAddresses(VCard card) {
+        return addresses(card)
             .flatMap(address -> {
                 try {
                     return Stream.of(new MailAddress(address));

@@ -19,7 +19,9 @@
 package com.linagora.tmail.contact;
 
 import static com.linagora.tmail.OpenPaasModule.OPENPAAS_INJECTION_KEY;
+import static com.linagora.tmail.contact.SabreContactMessage.MAX_INDEXED_ADDRESSES;
 import static org.apache.james.util.ReactorUtils.DEFAULT_CONCURRENCY;
+import static org.apache.james.util.ReactorUtils.LOW_CONCURRENCY;
 
 import java.io.Closeable;
 import java.time.Duration;
@@ -46,13 +48,15 @@ import org.apache.james.jmap.api.model.AccountId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.Sets;
 import com.linagora.tmail.api.OpenPaasRestClient;
+import com.linagora.tmail.contact.SabreContactMessage.ContactChange;
 import com.linagora.tmail.dav.DavClientException;
 import com.linagora.tmail.james.jmap.MailAddressOrder;
 import com.linagora.tmail.james.jmap.contact.ContactFields;
-import com.linagora.tmail.james.jmap.contact.EmailAddressContact;
 import com.linagora.tmail.james.jmap.contact.EmailAddressContactSearchEngine;
+import com.linagora.tmail.james.jmap.contact.UnicodeNormalization;
 
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
@@ -75,6 +79,7 @@ public class SabreContactsConsumer implements Closeable {
      * ez-vcard does not stop on interruption: a timed out parse goes on, on the parse scheduler only.
      */
     private static final Duration PARSE_TIMEOUT = Duration.ofSeconds(5);
+    private static final int INDEXING_CONCURRENCY = LOW_CONCURRENCY;
     private static final int PARSE_THREADS = 4;
     private static final int PARSE_QUEUED_TASKS = 10_000;
     public static final String QUEUE_NAME_ADD = "sabre-contacts-queue-add";
@@ -100,35 +105,36 @@ public class SabreContactsConsumer implements Closeable {
 
     @FunctionalInterface
     public interface ContactHandler {
-        Mono<?> handleContact(AccountId ownerAccountId, SabreContactMessage contactMessage);
+        Mono<?> handleContact(AccountId ownerAccountId, ContactChange change);
     }
 
     @FunctionalInterface
     public interface DomainContactHandler {
-        Mono<?> handleContact(Domain domain, SabreContactMessage contactMessage);
+        Mono<?> handleContact(Domain domain, ContactChange change);
     }
 
     public void start() {
-        consumeAddedContactsDisposable = doConsumeContactMessages(QUEUE_NAME_ADD, this::handleAddContact, this::handleAddDomainContact);
-        consumeUpdatedContactsDisposable = doConsumeContactMessages(QUEUE_NAME_UPDATE, this::handleUpdateContact, this::handleUpdateDomainContact);
-        consumeDeletedContactsDisposable = doConsumeContactMessages(QUEUE_NAME_DELETE, this::handleDeleteContact, this::handleDeleteDomainContact);
+        consumeAddedContactsDisposable = doConsumeContactMessages(QUEUE_NAME_ADD, SabreContactMessage::addition, this::handleAddContact, this::handleAddDomainContact);
+        consumeUpdatedContactsDisposable = doConsumeContactMessages(QUEUE_NAME_UPDATE, SabreContactMessage::update, this::handleUpdateContact, this::handleUpdateDomainContact);
+        consumeDeletedContactsDisposable = doConsumeContactMessages(QUEUE_NAME_DELETE, SabreContactMessage::deletion, this::handleDeleteContact, this::handleDeleteDomainContact);
     }
 
     public void restart() {
         Disposable previousAddedConsumer = consumeAddedContactsDisposable;
         Disposable previousUpdatedConsumer = consumeUpdatedContactsDisposable;
         Disposable previousDeletedConsumer = consumeDeletedContactsDisposable;
-        consumeAddedContactsDisposable = doConsumeContactMessages(QUEUE_NAME_ADD, this::handleAddContact, this::handleAddDomainContact);
-        consumeUpdatedContactsDisposable = doConsumeContactMessages(QUEUE_NAME_UPDATE, this::handleUpdateContact, this::handleUpdateDomainContact);
-        consumeDeletedContactsDisposable = doConsumeContactMessages(QUEUE_NAME_DELETE, this::handleDeleteContact, this::handleDeleteDomainContact);
+        consumeAddedContactsDisposable = doConsumeContactMessages(QUEUE_NAME_ADD, SabreContactMessage::addition, this::handleAddContact, this::handleAddDomainContact);
+        consumeUpdatedContactsDisposable = doConsumeContactMessages(QUEUE_NAME_UPDATE, SabreContactMessage::update, this::handleUpdateContact, this::handleUpdateDomainContact);
+        consumeDeletedContactsDisposable = doConsumeContactMessages(QUEUE_NAME_DELETE, SabreContactMessage::deletion, this::handleDeleteContact, this::handleDeleteDomainContact);
         Optional.ofNullable(previousAddedConsumer).ifPresent(Disposable::dispose);
         Optional.ofNullable(previousUpdatedConsumer).ifPresent(Disposable::dispose);
         Optional.ofNullable(previousDeletedConsumer).ifPresent(Disposable::dispose);
     }
 
-    private Disposable doConsumeContactMessages(String queue, ContactHandler userHandler, DomainContactHandler domainHandler) {
+    private Disposable doConsumeContactMessages(String queue, Function<SabreContactMessage, ContactChange> toChange,
+                                                ContactHandler userHandler, DomainContactHandler domainHandler) {
         return delivery(queue)
-            .flatMap(delivery -> messageConsume(delivery, delivery.getBody(), userHandler, domainHandler), DEFAULT_CONCURRENCY)
+            .flatMap(delivery -> messageConsume(delivery, delivery.getBody(), toChange, userHandler, domainHandler), DEFAULT_CONCURRENCY)
             .subscribe();
     }
 
@@ -138,23 +144,24 @@ public class SabreContactsConsumer implements Closeable {
             Receiver::close);
     }
 
-    private Mono<?> messageConsume(AcknowledgableDelivery ackDelivery, byte[] messagePayload, ContactHandler userHandler, DomainContactHandler domainHandler) {
-        // Parsing a card is CPU bound: it runs off the delivery thread, on its own scheduler, so that a slow card holds
+    private Mono<?> messageConsume(AcknowledgableDelivery ackDelivery, byte[] messagePayload, Function<SabreContactMessage, ContactChange> toChange,
+                                   ContactHandler userHandler, DomainContactHandler domainHandler) {
+        // Parsing a card and reading its addresses is CPU bound: it runs off the delivery thread, on its own scheduler, so that a slow card holds
         // back neither the other deliveries of the queue nor the shared schedulers; the handling goes on in parallel.
         // The timeout is subscribed on the parse scheduler: it bounds the parse, not the wait for a parse thread
-        return Mono.fromCallable(() -> SabreContactMessage.parseAMQPMessage(messagePayload))
+        return Mono.fromCallable(() -> SabreContactMessage.parseAMQPMessage(messagePayload).map(toChange))
             .timeout(PARSE_TIMEOUT)
             .subscribeOn(parseScheduler)
             .publishOn(Schedulers.parallel())
             .filter(Optional::isPresent)
             .map(Optional::get)
-            .flatMap(contactMessage -> switch (contactMessage.owner()) {
+            .flatMap(change -> switch (change.owner()) {
                 case SabreContactMessage.Owner.UserOwner u ->
                     getAccountId(u.id())
-                        .flatMap(accountId -> userHandler.handleContact(accountId, contactMessage)).then();
+                        .flatMap(accountId -> userHandler.handleContact(accountId, change)).then();
                 case SabreContactMessage.Owner.DomainOwner d ->
                     openPaasRestClient.retrieveDomainName(d.id())
-                        .flatMap(domain -> domainHandler.handleContact(domain, contactMessage)).then();
+                        .flatMap(domain -> domainHandler.handleContact(domain, change)).then();
             })
             .doOnSuccess(result -> {
                 LOGGER.debug("Consumed contact successfully '{}'", result);
@@ -167,101 +174,128 @@ public class SabreContactsConsumer implements Closeable {
             });
     }
 
-    private Mono<Void> handleAddContact(AccountId ownerAccountId, SabreContactMessage sabreContactMessage) {
-        return Flux.fromIterable(sabreContactMessage.getContactFields())
+    @VisibleForTesting
+    Mono<Void> handleAddContact(AccountId ownerAccountId, ContactChange change) {
+        return Flux.fromIterable(change.indexedContacts())
             .flatMap(contactFields ->
-                Mono.from(contactSearchEngine.index(ownerAccountId, contactFields, sabreContactMessage.getVCardUid())))
+                Mono.from(contactSearchEngine.index(ownerAccountId, contactFields, change.vCardUid())), INDEXING_CONCURRENCY)
             .then();
     }
 
-    private Mono<Void> handleUpdateContact(AccountId ownerAccountId, SabreContactMessage sabreContactMessage) {
-        Mono<Map<MailAddress, ContactFields>> existingContacts = Flux.from(contactSearchEngine.list(ownerAccountId, sabreContactMessage.getVCardUid()))
-            .collectList()
-            .map(list -> list.stream()
-                .collect(Collectors.toMap(addressContact -> addressContact.fields().address(), EmailAddressContact::fields, KEEP_FIRST, () -> new TreeMap<>(MailAddressOrder.CASE_INSENSITIVE))));
-
-        Mono<Map<MailAddress, ContactFields>> incomingContacts = Mono.fromCallable(() -> sabreContactMessage.getContactFields()
-            .stream()
-            .collect(Collectors.toMap(ContactFields::address, Function.identity(), KEEP_FIRST, () -> new TreeMap<>(MailAddressOrder.CASE_INSENSITIVE))));
-
-        return Mono.zip(incomingContacts, existingContacts)
-            .flatMap(tuple ->
-                applyContactDiff(ownerAccountId, sabreContactMessage.getVCardUid(), tuple.getT1(), tuple.getT2()));
+    @VisibleForTesting
+    Mono<Void> handleUpdateContact(AccountId ownerAccountId, ContactChange change) {
+        return Flux.from(contactSearchEngine.list(ownerAccountId, change.vCardUid()))
+            .map(contact -> contact.fields().nfc())
+            .collect(Collectors.toMap(ContactFields::address, Function.identity(), KEEP_FIRST, SabreContactsConsumer::sortedByAddress))
+            .flatMap(existingContacts -> applyContactDiff(ownerAccountId, change, existingContacts));
     }
 
-    private Mono<Void> applyContactDiff(AccountId accountId,
-                                        String vCardUid,
-                                        Map<MailAddress, ContactFields> newContacts,
-                                        Map<MailAddress, ContactFields> oldContacts) {
+    // The addresses the index holds beyond the limit of indexed addresses are removed, even when the card still has them
+    private Mono<Void> applyContactDiff(AccountId accountId, ContactChange change, Map<MailAddress, ContactFields> oldContacts) {
+        Map<MailAddress, ContactFields> newContacts = change.indexedContacts().stream()
+            .collect(Collectors.toMap(ContactFields::address, Function.identity(), KEEP_FIRST, SabreContactsConsumer::sortedByAddress));
         Set<MailAddress> newAddresses = newContacts.keySet();
         Set<MailAddress> oldAddresses = oldContacts.keySet();
 
+        // The addresses of the previous card may not be searchable yet
+        Set<MailAddress> toDelete = new TreeSet<>(MailAddressOrder.CASE_INSENSITIVE);
+        toDelete.addAll(oldAddresses);
+        toDelete.addAll(firstAddresses(change.removedAddresses()));
+        toDelete.removeAll(newAddresses);
         Set<MailAddress> toAdd = Sets.difference(newAddresses, oldAddresses);
-        Set<MailAddress> toDelete = Sets.difference(oldAddresses, newAddresses);
         List<MailAddress> toUpdate = Sets.intersection(oldAddresses, newAddresses)
             .stream()
             .filter(address -> !(oldContacts.get(address).identifier().equals(newContacts.get(address).identifier())))
             .toList();
 
         Mono<Void> addOp = Flux.fromIterable(toAdd)
-            .flatMap(address -> Mono.from(contactSearchEngine.index(accountId, newContacts.get(address), vCardUid)))
+            .flatMap(address -> Mono.from(contactSearchEngine.index(accountId, newContacts.get(address), change.vCardUid())), INDEXING_CONCURRENCY)
             .then();
 
         Mono<Void> updateOp = Flux.fromIterable(toUpdate)
-            .flatMap(address -> Mono.from(contactSearchEngine.update(accountId, newContacts.get(address), vCardUid)))
+            .flatMap(address -> Mono.from(contactSearchEngine.update(accountId, withFormerSpelling(oldContacts.get(address), newContacts.get(address)), change.vCardUid())), INDEXING_CONCURRENCY)
             .then();
 
         Mono<Void> deleteOp = Flux.fromIterable(toDelete)
-            .flatMap(address -> Mono.from(contactSearchEngine.delete(accountId, address, vCardUid)))
+            .flatMap(address -> Mono.from(contactSearchEngine.delete(accountId, address, change.vCardUid())), INDEXING_CONCURRENCY)
             .then();
 
         return Mono.when(addOp, updateOp, deleteOp);
     }
 
-    private Mono<Void> handleDeleteContact(AccountId ownerAccountId, SabreContactMessage sabreContactMessage) {
-        return Flux.fromIterable(sabreContactMessage.getMailAddresses())
-            .flatMap(mailAddress -> Mono.from(contactSearchEngine.delete(ownerAccountId, mailAddress, sabreContactMessage.getVCardUid()))
+    // An address is indexed as it is spelled: the former spelling is kept, not to index the address twice
+    private static ContactFields withFormerSpelling(ContactFields oldContact, ContactFields newContact) {
+        return new ContactFields(oldContact.address(), newContact.firstname(), newContact.surname());
+    }
+
+    // The contacts of a user are listed by card: the index gives the other addresses to remove
+    private static List<MailAddress> firstAddresses(List<MailAddress> addresses) {
+        return addresses.stream()
+            .limit(MAX_INDEXED_ADDRESSES)
+            .toList();
+    }
+
+    private static Map<MailAddress, ContactFields> sortedByAddress() {
+        return new TreeMap<>(MailAddressOrder.CASE_INSENSITIVE);
+    }
+
+    // The index also gives the other spellings the addresses of the card are indexed with. The other addresses it lists are left:
+    // another address book of the user can hold a card with the same uid.
+    @VisibleForTesting
+    Mono<Void> handleDeleteContact(AccountId ownerAccountId, ContactChange change) {
+        Set<MailAddress> cardAddresses = new TreeSet<>(MailAddressOrder.CASE_INSENSITIVE);
+        cardAddresses.addAll(change.removedAddresses());
+        Flux<MailAddress> indexedAddresses = Flux.from(contactSearchEngine.list(ownerAccountId, change.vCardUid()))
+            .map(contact -> UnicodeNormalization.nfc(contact.fields().address()))
+            .filter(cardAddresses::contains)
+            .onErrorResume(error -> {
+                LOGGER.warn("Failed to list the indexed addresses of a deleted contact for accountId {}", ownerAccountId.getIdentifier(), error);
+                return Flux.empty();
+            });
+
+        return indexedAddresses
+            .concatWith(Flux.fromIterable(firstAddresses(change.removedAddresses())))
+            .distinct(MailAddress::asString)
+            .flatMap(mailAddress -> Mono.from(contactSearchEngine.delete(ownerAccountId, mailAddress, change.vCardUid()))
                 .onErrorResume(error -> {
                     LOGGER.warn("Failed to delete contact: {} for accountId {} ", mailAddress, ownerAccountId.getIdentifier(), error);
                     return Mono.empty();
-                }))
+                }), INDEXING_CONCURRENCY)
             .then();
     }
 
-    private Mono<Void> handleAddDomainContact(Domain domain, SabreContactMessage sabreContactMessage) {
-        return Flux.fromIterable(sabreContactMessage.getContactFields())
-            .flatMap(contactFields -> Mono.from(contactSearchEngine.index(domain, contactFields)))
+    @VisibleForTesting
+    Mono<Void> handleAddDomainContact(Domain domain, ContactChange change) {
+        return Flux.fromIterable(change.indexedContacts())
+            .flatMap(contactFields -> Mono.from(contactSearchEngine.index(domain, contactFields)), INDEXING_CONCURRENCY)
             .then();
     }
 
     // The domain contact index does not record which card an address comes from: the addresses this update removed
     // are the ones of the previous card (`oldcarddata`) the new card no longer has. When the publisher does not send
-    // the previous card, nothing is removed, the other domain members must never be.
-    private Mono<Void> handleUpdateDomainContact(Domain domain, SabreContactMessage sabreContactMessage) {
-        List<ContactFields> contactFields = sabreContactMessage.getContactFields();
-        Set<MailAddress> currentAddresses = contactFields.stream()
-            .map(ContactFields::address)
-            .collect(Collectors.toCollection(() -> new TreeSet<>(MailAddressOrder.CASE_INSENSITIVE)));
-
-        Mono<Void> upsertOp = Flux.fromIterable(contactFields)
-            .flatMap(fields -> Mono.from(contactSearchEngine.update(domain, fields)))
+    // the previous card, nothing is removed, the other domain members must never be. For the same reason the addresses
+    // of the card beyond the limit of indexed addresses are left as they are in the index, until the card drops them.
+    @VisibleForTesting
+    Mono<Void> handleUpdateDomainContact(Domain domain, ContactChange change) {
+        Mono<Void> upsertOp = Flux.fromIterable(change.indexedContacts())
+            .flatMap(fields -> Mono.from(contactSearchEngine.update(domain, fields)), INDEXING_CONCURRENCY)
             .then();
 
-        Mono<Void> removeOp = Flux.fromIterable(sabreContactMessage.getPreviousMailAddresses())
-            .filter(previousAddress -> !currentAddresses.contains(previousAddress))
-            .flatMap(removedAddress -> Mono.from(contactSearchEngine.delete(domain, removedAddress)))
+        Mono<Void> removeOp = Flux.fromIterable(change.removedAddresses())
+            .flatMap(removedAddress -> Mono.from(contactSearchEngine.delete(domain, removedAddress)), INDEXING_CONCURRENCY)
             .then();
 
         return Mono.when(upsertOp, removeOp);
     }
 
-    private Mono<Void> handleDeleteDomainContact(Domain domain, SabreContactMessage sabreContactMessage) {
-        return Flux.fromIterable(sabreContactMessage.getMailAddresses())
+    @VisibleForTesting
+    Mono<Void> handleDeleteDomainContact(Domain domain, ContactChange change) {
+        return Flux.fromIterable(change.removedAddresses())
             .flatMap(mailAddress -> Mono.from(contactSearchEngine.delete(domain, mailAddress))
                 .onErrorResume(error -> {
                     LOGGER.warn("Failed to delete domain contact: {} for domain {}", mailAddress, domain.name(), error);
                     return Mono.empty();
-                }))
+                }), INDEXING_CONCURRENCY)
             .then();
     }
 
