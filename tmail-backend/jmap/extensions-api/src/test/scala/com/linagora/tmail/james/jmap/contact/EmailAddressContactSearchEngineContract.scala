@@ -1219,6 +1219,31 @@ trait EmailAddressContactSearchEngineContract {
     }
 
     @Test
+    def listByAddressBookIdShouldReturnAllTheContacts(): Unit = {
+      val addressBookId = UUID.randomUUID().toString
+      val addresses = (1 to 60).map(i => new MailAddress(s"nobita$i@linagora.com"))
+
+      addresses.foreach(address => SMono(testee().index(accountId, ContactFields(address, "Nobita", "Nobi"), addressBookId)).block())
+      awaitDocumentsIndexed(MatchAllQuery(), 60)
+
+      assertThat(SFlux(testee().list(accountId, addressBookId)).map(_.fields.address).asJavaList)
+        .containsExactlyInAnyOrderElementsOf(addresses.asJava)
+    }
+
+    @Test
+    def deleteShouldRemoveAListedContactWhenTheAddressHasUpperCaseCharacters(): Unit = {
+      val addressBookId = UUID.randomUUID().toString
+
+      SMono(testee().index(accountId, ContactFields(new MailAddress("Nobita@linagora.com"), "Nobita", "Nobi"), addressBookId)).block()
+      awaitDocumentsIndexed(MatchAllQuery(), 1)
+
+      SFlux(testee().list(accountId, addressBookId))
+        .concatMap(contact => testee().delete(accountId, contact.fields.address, addressBookId))
+        .`then`().block()
+      awaitDocumentsIndexed(MatchAllQuery(), 0)
+    }
+
+    @Test
     def deleteShouldNotRemoveWhenAddressDoesNotMatch(): Unit = {
       val mailAddress = new MailAddress("nobita@linagora.com")
       val contactFields1 = ContactFields(mailAddress, "Nobita", "One")

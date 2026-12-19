@@ -344,7 +344,7 @@ public class OSEmailAddressContactSearchEngine implements EmailAddressContactSea
 
         return new ScrolledSearch(client, request)
             .searchHits()
-            .map(Throwing.function(this::extractContentFromHit).sneakyThrow());
+            .map(Throwing.function(this::extractContactAsIndexed).sneakyThrow());
     }
 
     @Override
@@ -435,6 +435,11 @@ public class OSEmailAddressContactSearchEngine implements EmailAddressContactSea
 
     private DocumentId computeDomainContactDocumentId(Domain domain, MailAddress mailAddress) {
         return DocumentId.fromString(String.join(DELIMITER, domain.asString(), mailAddress.asString()));
+    }
+
+    // The id of a document holds the address as it is spelled: it is needed to delete the document
+    private EmailAddressContact extractContactAsIndexed(Hit<ObjectNode> hit) throws AddressException {
+        return extractContactFromUserSource(hit.source());
     }
 
     private EmailAddressContact extractContentFromHit(Hit<ObjectNode> hit) throws AddressException {
