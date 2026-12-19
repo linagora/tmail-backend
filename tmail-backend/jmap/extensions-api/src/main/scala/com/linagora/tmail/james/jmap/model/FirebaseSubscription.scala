@@ -27,7 +27,7 @@ import org.apache.james.jmap.api.model.ExpireTimeInvalidException.TIME_FORMATTER
 import org.apache.james.jmap.api.model.TypeName
 import org.apache.james.jmap.core.Id.Id
 import org.apache.james.jmap.core.{Id, Properties}
-import org.apache.james.jmap.method.WithoutAccountId
+import org.apache.james.jmap.method.{GetRequest, WithoutAccountId}
 
 import scala.util.Try
 
@@ -122,7 +122,9 @@ case class UnparsedFirebaseSubscriptionId(id: Id)
 case class FirebaseSubscriptionIds(list: List[UnparsedFirebaseSubscriptionId])
 
 case class FirebaseSubscriptionGetRequest(ids: Option[FirebaseSubscriptionIds],
-                                          properties: Option[Properties]) extends WithoutAccountId {
+                                          properties: Option[Properties]) extends WithoutAccountId with GetRequest {
+
+  override def idCount: Option[Int] = ids.map(_.list.size)
 
   def validateProperties: Either[IllegalArgumentException, Properties] =
     properties match {

@@ -97,6 +97,10 @@ trait PublicAssetGetMethodContract {
   }
 
   @Test
+  def shouldRejectMoreIdsThanGetMaxSize(): Unit =
+    GetMaxSizeFixture.assertMoreIdsThanGetMaxSizeAreRejected("PublicAsset/get", "com:linagora:params:jmap:public:assets", bobAccountId)
+
+  @Test
   def missingPublicAssetCapabilityShouldFail(): Unit =
     `given`
       .body(

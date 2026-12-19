@@ -22,10 +22,12 @@ import com.linagora.tmail.james.jmap.model.JmapSettingsObject.{JmapSettingsId, S
 import com.linagora.tmail.james.jmap.settings.{JmapSettings, JmapSettingsKey, JmapSettingsStateFactory, JmapSettingsValue}
 import org.apache.james.jmap.core.Id.Id
 import org.apache.james.jmap.core.{AccountId, Id, UuidState}
-import org.apache.james.jmap.method.WithAccountId
+import org.apache.james.jmap.method.{GetRequest, WithAccountId}
 
 case class JmapSettingsGet(accountId: AccountId,
-                           ids: Option[Set[JmapSettingsId]] = None) extends WithAccountId
+                           ids: Option[List[JmapSettingsId]] = None) extends WithAccountId with GetRequest {
+  override def idCount: Option[Int] = ids.map(_.size)
+}
 case class JmapSettingsResponse(accountId: AccountId,
                                 state: UuidState,
                                 list: Seq[JmapSettingsObject],

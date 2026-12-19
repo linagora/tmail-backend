@@ -91,6 +91,10 @@ trait LinagoraForwardGetMethodContract {
   }
 
   @Test
+  def shouldRejectMoreIdsThanGetMaxSize(): Unit =
+    GetMaxSizeFixture.assertMoreIdsThanGetMaxSizeAreRejected("Forward/get", "com:linagora:params:jmap:forward", bobAccountId)
+
+  @Test
   def forwardGetShouldReturnEmptyListByDefault(): Unit = {
     val response = `given`
       .header(ACCEPT.toString, ACCEPT_RFC8621_VERSION_HEADER)

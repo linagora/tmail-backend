@@ -28,7 +28,7 @@ import jakarta.inject.Inject
 import org.apache.james.core.Username
 import org.apache.james.jmap.core.CapabilityIdentifier.{CapabilityIdentifier, JMAP_CORE, JMAP_MAIL}
 import org.apache.james.jmap.core.Invocation.{Arguments, MethodName}
-import org.apache.james.jmap.core.{AccountId, Invocation, SessionTranslator}
+import org.apache.james.jmap.core.{AccountId, Invocation, JmapRfc8621Configuration, SessionTranslator}
 import org.apache.james.jmap.method.{InvocationWithContext, MethodRequiringAccountId}
 import org.apache.james.jmap.routes.SessionSupplier
 import org.apache.james.mailbox.MailboxSession
@@ -38,6 +38,7 @@ import play.api.libs.json.JsObject
 import reactor.core.scala.publisher.{SFlux, SMono}
 
 class TeamMailboxMemberGetMethod @Inject()(val teamMailboxRepository: TeamMailboxRepository,
+                                           val configuration: JmapRfc8621Configuration,
                                            val metricFactory: MetricFactory,
                                            val sessionTranslator: SessionTranslator,
                                            val sessionSupplier: SessionSupplier) extends MethodRequiringAccountId[TeamMailboxMemberGetRequest] {
@@ -47,7 +48,9 @@ class TeamMailboxMemberGetMethod @Inject()(val teamMailboxRepository: TeamMailbo
   override val requiredCapabilities: Set[CapabilityIdentifier] = Set(JMAP_CORE, JMAP_MAIL, LINAGORA_TEAM_MAILBOXES)
 
   override def getRequest(mailboxSession: MailboxSession, invocation: Invocation): Either[Exception, TeamMailboxMemberGetRequest] =
-    Serializer.deserializeGetRequest(invocation.arguments.value).asEitherRequest
+    Serializer.deserializeGetRequest(invocation.arguments.value)
+      .asEitherRequest
+      .flatMap(request => request.validate(configuration).map(_ => request))
 
   override def doProcess(capabilities: Set[CapabilityIdentifier],
                          invocation: InvocationWithContext,
@@ -63,7 +66,7 @@ class TeamMailboxMemberGetMethod @Inject()(val teamMailboxRepository: TeamMailbo
   private def getTeamMailboxMemberResponse(username: Username, request: TeamMailboxMemberGetRequest): SMono[TeamMailboxMemberGetResponse] =
     request.ids match {
       case None => getMembersOfAllTeamMailboxes(username, request.accountId)
-      case Some(ids) => getMembersOfSpecificTeamMailboxes(username, request.accountId, ids)
+      case Some(ids) => getMembersOfSpecificTeamMailboxes(username, request.accountId, ids.toSet)
     }
 
   private def getMembersOfAllTeamMailboxes(username: Username, accountId: AccountId): SMono[TeamMailboxMemberGetResponse] =

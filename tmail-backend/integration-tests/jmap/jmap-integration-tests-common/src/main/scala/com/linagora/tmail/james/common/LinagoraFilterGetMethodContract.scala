@@ -78,6 +78,10 @@ trait LinagoraFilterGetMethodContract {
   }
 
   @Test
+  def shouldRejectMoreIdsThanGetMaxSize(): Unit =
+    GetMaxSizeFixture.assertMoreIdsThanGetMaxSizeAreRejected("Filter/get", "com:linagora:params:jmap:filter", bobAccountId)
+
+  @Test
   def filterCapabilityShouldReturnVersion(): Unit = {
     `given`()
     .when()

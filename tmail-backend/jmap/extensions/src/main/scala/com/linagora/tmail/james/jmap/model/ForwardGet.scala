@@ -23,7 +23,7 @@ import eu.timepit.refined.auto._
 import org.apache.james.core.MailAddress
 import org.apache.james.jmap.core.Id.Id
 import org.apache.james.jmap.core.{AccountId, Id, Properties, UuidState}
-import org.apache.james.jmap.method.WithAccountId
+import org.apache.james.jmap.method.{GetRequest, WithAccountId}
 
 case class UnparsedForwardId(id: Id)
 
@@ -31,7 +31,9 @@ case class ForwardIds(value: List[UnparsedForwardId])
 
 case class ForwardGetRequest(accountId: AccountId,
                              ids: Option[ForwardIds],
-                             properties: Option[Properties]) extends WithAccountId
+                             properties: Option[Properties]) extends WithAccountId with GetRequest {
+  override def idCount: Option[Int] = ids.map(_.value.size)
+}
 
 case class ForwardNotFound(value: Set[UnparsedForwardId]) {
   def merge(other: ForwardNotFound): ForwardNotFound = ForwardNotFound(this.value ++ other.value)

@@ -126,6 +126,10 @@ trait FirebaseSubscriptionGetMethodContract {
   }
 
   @Test
+  def shouldRejectMoreIdsThanGetMaxSize(): Unit =
+    GetMaxSizeFixture.assertMoreIdsThanGetMaxSizeAreRejected("FirebaseRegistration/get", "com:linagora:params:jmap:firebase:push", bobAccountId)
+
+  @Test
   def getShouldReturnEmptyWhenHaveNotSubscription(): Unit = {
     val response = `given`
       .body(

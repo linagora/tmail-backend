@@ -44,7 +44,7 @@ import org.apache.james.jmap.api.filtering.Rule.Action
 import org.apache.james.jmap.api.filtering.{Rule, Rules, Version}
 import org.apache.james.jmap.core.ResponseObject.SESSION_STATE
 import org.apache.james.jmap.http.UserCredential
-import org.apache.james.jmap.rfc8621.contract.Fixture.{ACCEPT_RFC8621_VERSION_HEADER, ANDRE_PASSWORD, BOB_PASSWORD, DOMAIN, authScheme, baseRequestSpecBuilder}
+import org.apache.james.jmap.rfc8621.contract.Fixture.{ACCEPT_RFC8621_VERSION_HEADER, ACCOUNT_ID, ANDRE_PASSWORD, BOB_PASSWORD, DOMAIN, authScheme, baseRequestSpecBuilder}
 import org.apache.james.jmap.rfc8621.contract.tags.CategoryTags
 import org.apache.james.mailbox.MessageManager.AppendCommand
 import org.apache.james.mailbox.model.{MailboxId, MailboxPath}
@@ -173,6 +173,10 @@ trait FolderFilteringActionGetMethodContract {
       .get("methodResponses[0][1].created.clientId1.id").toString
     taskId
   }
+
+  @Test
+  def shouldRejectMoreIdsThanGetMaxSize(): Unit =
+    GetMaxSizeFixture.assertMoreIdsThanGetMaxSizeAreRejected("FolderFilteringAction/get", "com:linagora:params:jmap:filter", ACCOUNT_ID)
 
   @Test
   def shouldFailWhenOmittingFilterCapability(): Unit = {

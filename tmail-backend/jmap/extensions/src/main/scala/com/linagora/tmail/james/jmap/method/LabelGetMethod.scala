@@ -31,7 +31,7 @@ import org.apache.james.core.Username
 import org.apache.james.jmap.api.model.{TypeName, AccountId => JavaAccountId}
 import org.apache.james.jmap.core.CapabilityIdentifier.{CapabilityIdentifier, JMAP_CORE}
 import org.apache.james.jmap.core.Invocation.{Arguments, MethodName}
-import org.apache.james.jmap.core.{Capability, CapabilityFactory, CapabilityProperties, Invocation, SessionTranslator, UrlPrefixes, UuidState}
+import org.apache.james.jmap.core.{Capability, CapabilityFactory, CapabilityProperties, Invocation, JmapRfc8621Configuration, SessionTranslator, UrlPrefixes, UuidState}
 import org.apache.james.jmap.json.ResponseSerializer
 import org.apache.james.jmap.method.{InvocationWithContext, Method, MethodRequiringAccountId}
 import org.apache.james.jmap.routes.SessionSupplier
@@ -92,6 +92,7 @@ class LabelMethodModule extends AbstractModule {
 }
 
 class LabelGetMethod @Inject()(val labelRepository: LabelRepository,
+                               val configuration: JmapRfc8621Configuration,
                                val metricFactory: MetricFactory,
                                val sessionTranslator: SessionTranslator,
                                val sessionSupplier: SessionSupplier,
@@ -104,6 +105,7 @@ class LabelGetMethod @Inject()(val labelRepository: LabelRepository,
   override def getRequest(mailboxSession: MailboxSession, invocation: Invocation): Either[Exception, LabelGetRequest] =
     LabelSerializer.deserializeGetRequest(invocation.arguments.value)
       .asEither.left.map(ResponseSerializer.asException)
+      .flatMap(request => request.validate(configuration).map(_ => request))
 
   override def doProcess(capabilities: Set[CapabilityIdentifier],
                          invocation: InvocationWithContext,

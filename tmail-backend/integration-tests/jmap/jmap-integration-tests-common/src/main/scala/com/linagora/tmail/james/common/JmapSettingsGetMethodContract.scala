@@ -63,6 +63,13 @@ trait JmapSettingsGetMethodContract {
   }
 
   @Test
+  def shouldRejectMoreIdsThanGetMaxSize(): Unit = {
+    setUpJmapServer(Map())
+
+    GetMaxSizeFixture.assertMoreIdsThanGetMaxSizeAreRejected("Settings/get", "com:linagora:params:jmap:settings", ACCOUNT_ID)
+  }
+
+  @Test
   def shouldReturnJmapSettingsCapabilityWithEmptyReadOnlyPropertiesInSessionRouteByDefault(): Unit = {
     setUpJmapServer(Map())
 

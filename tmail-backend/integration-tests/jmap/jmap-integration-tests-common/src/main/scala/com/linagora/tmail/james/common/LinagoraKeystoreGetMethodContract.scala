@@ -88,6 +88,10 @@ trait LinagoraKeystoreGetMethodContract {
   }
 
   @Test
+  def shouldRejectMoreIdsThanGetMaxSize(): Unit =
+    GetMaxSizeFixture.assertMoreIdsThanGetMaxSizeAreRejected("Keystore/get", "com:linagora:params:jmap:pgp", bobAccountId)
+
+  @Test
   def keystoreGetAllShouldSucceed(): Unit = {
     val request = s"""{
                      |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:pgp"],

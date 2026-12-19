@@ -29,7 +29,7 @@ import eu.timepit.refined.auto._
 import jakarta.inject.Inject
 import org.apache.james.jmap.core.CapabilityIdentifier.{CapabilityIdentifier, JMAP_CORE}
 import org.apache.james.jmap.core.Invocation.{Arguments, MethodName}
-import org.apache.james.jmap.core.{Invocation, SessionTranslator, UuidState}
+import org.apache.james.jmap.core.{Invocation, JmapRfc8621Configuration, SessionTranslator, UuidState}
 import org.apache.james.jmap.method.{InvocationWithContext, Method, MethodRequiringAccountId}
 import org.apache.james.jmap.routes.SessionSupplier
 import org.apache.james.mailbox.MailboxSession
@@ -48,6 +48,7 @@ class KeystoreGetMethodModule extends AbstractModule {
 
 class KeystoreGetMethod @Inject()(serializer: KeystoreSerializer,
                                   keystoreManager: KeystoreManager,
+                                  val configuration: JmapRfc8621Configuration,
                                   val metricFactory: MetricFactory,
                                   val sessionTranslator: SessionTranslator,
                                   val sessionSupplier: SessionSupplier) extends MethodRequiringAccountId[KeystoreGetRequest] {
@@ -62,7 +63,7 @@ class KeystoreGetMethod @Inject()(serializer: KeystoreSerializer,
                          request: KeystoreGetRequest): Publisher[InvocationWithContext] = {
     SFlux.fromPublisher[PublicKey](request.ids match {
       case None => keystoreManager.listPublicKeys(mailboxSession.getUser)
-      case Some(ids) => SFlux.fromIterable(ids)
+      case Some(ids) => SFlux.fromIterable(ids.distinct)
         .flatMap(id => SMono.fromPublisher(keystoreManager.retrieveKey(mailboxSession.getUser, id)))
     })
       .collectSeq()
@@ -79,5 +80,7 @@ class KeystoreGetMethod @Inject()(serializer: KeystoreSerializer,
   }
 
   override def getRequest(mailboxSession: MailboxSession, invocation: Invocation): Either[Exception, KeystoreGetRequest] =
-    serializer.deserializeKeystoreGetRequest(invocation.arguments.value).asEitherRequest
+    serializer.deserializeKeystoreGetRequest(invocation.arguments.value)
+      .asEitherRequest
+      .flatMap(request => request.validate(configuration).map(_ => request))
 }
