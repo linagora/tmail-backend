@@ -91,6 +91,11 @@ trait LabelSetMethodContract {
   }
 
   @Test
+  def shouldRejectMoreObjectsThanSetMaxSize(): Unit =
+    SetMaxSizeFixture.assertMoreObjectsThanSetMaxSizeAreRejected("Label/set", "com:linagora:params:jmap:labels",
+      count => s"""{"accountId": "$bobAccountId", "create": {"4f29": {}}, "update": {"id": {}}, "destroy": [${(1 to count - 2).map(i => s""""id$i"""").mkString(",")}]}""")
+
+  @Test
   @Tag(CategoryTags.BASIC_FEATURE)
   def labelSetCreateShouldSucceedWithValidData(server: GuiceJamesServer): Unit = {
     val request =

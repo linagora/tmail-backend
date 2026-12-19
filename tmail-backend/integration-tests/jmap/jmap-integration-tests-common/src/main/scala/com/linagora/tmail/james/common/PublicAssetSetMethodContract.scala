@@ -133,6 +133,11 @@ trait PublicAssetSetMethodContract {
   }
 
   @Test
+  def shouldRejectMoreObjectsThanSetMaxSize(): Unit =
+    SetMaxSizeFixture.assertMoreObjectsThanSetMaxSizeAreRejected("PublicAsset/set", "com:linagora:params:jmap:public:assets",
+      count => s"""{"accountId": "$bobAccountId", "create": {"4f29": {}}, "update": {"id": {}}, "destroy": [${(1 to count - 2).map(i => s""""id$i"""").mkString(",")}]}""")
+
+  @Test
   @Tag(CategoryTags.BASIC_FEATURE)
   def createValidRequestShouldReturnSuccessResponse(): Unit = {
     val uploadResponse: UploadResponse = uploadAsset()

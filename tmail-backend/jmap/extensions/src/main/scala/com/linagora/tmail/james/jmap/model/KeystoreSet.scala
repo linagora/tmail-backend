@@ -26,14 +26,16 @@ import eu.timepit.refined.types.string.NonEmptyString
 import org.apache.james.jmap.core.Id.Id
 import org.apache.james.jmap.core.SetError.SetErrorDescription
 import org.apache.james.jmap.core.{AccountId, Properties, SetError}
-import org.apache.james.jmap.method.WithAccountId
+import org.apache.james.jmap.method.{SetRequest, WithAccountId}
 import play.api.libs.json.JsObject
 
 case class KeystoreCreationId(id: Id)
 
 case class KeystoreSetRequest(accountId: AccountId,
                               create: Option[Map[KeystoreCreationId, JsObject]],
-                              destroy: Option[List[KeyId]]) extends WithAccountId
+                              destroy: Option[List[KeyId]]) extends WithAccountId with SetRequest {
+  override def idCount: Int = create.fold(0)(_.size) + destroy.fold(0)(_.size)
+}
 
 object KeystoreCreationRequest {
   private val serverSetProperty = Set("id")

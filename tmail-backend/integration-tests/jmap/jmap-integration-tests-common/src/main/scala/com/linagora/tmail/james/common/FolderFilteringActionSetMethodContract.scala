@@ -165,6 +165,11 @@ trait FolderFilteringActionSetMethodContract {
   }
 
   @Test
+  def shouldRejectMoreObjectsThanSetMaxSize(): Unit =
+    SetMaxSizeFixture.assertMoreObjectsThanSetMaxSizeAreRejected("FolderFilteringAction/set", "com:linagora:params:jmap:filter",
+      count => s"""{"create": {"4f29": {"unknown": true}}, "update": {${(1 to count - 1).map(i => s""""id$i": {"status": "canceled"}""").mkString(",")}}}""")
+
+  @Test
   def shouldFailWhenOmittingFilterCapability(): Unit = {
     val response: String = `given`
       .body(

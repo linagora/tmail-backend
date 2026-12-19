@@ -27,7 +27,7 @@ import org.apache.james.jmap.core.SetError.SetErrorDescription
 import org.apache.james.jmap.core.UnsignedInt.UnsignedInt
 import org.apache.james.jmap.core.{Id, Properties, SetError}
 import org.apache.james.jmap.mail.UnparsedMailboxId
-import org.apache.james.jmap.method.{GetRequest, WithoutAccountId}
+import org.apache.james.jmap.method.{GetRequest, SetRequest, WithoutAccountId}
 import org.apache.james.task.TaskId
 import org.apache.james.task.TaskManager.Status
 import play.api.libs.json.{JsObject, Json}
@@ -163,7 +163,9 @@ case class FolderFilteringActionNotFoundException(message: String) extends Runti
 case class FolderFilteringActionCreationRequest(mailboxId: UnparsedMailboxId)
 
 case class FolderFilteringActionSetRequest(create: Option[Map[FolderFilteringActionCreationId, JsObject]],
-                                           update: Option[Map[UnparsedFolderFilteringActionId, FolderFilteringActionUpdatePatchObject]]) extends WithoutAccountId
+                                           update: Option[Map[UnparsedFolderFilteringActionId, FolderFilteringActionUpdatePatchObject]]) extends WithoutAccountId with SetRequest {
+  override def idCount: Int = create.fold(0)(_.size) + update.fold(0)(_.size)
+}
 
 case class FolderFilteringActionCreationResponse(id: TaskId)
 

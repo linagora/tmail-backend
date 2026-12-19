@@ -82,6 +82,14 @@ trait JmapSettingsSetMethodContract {
   }
 
   @Test
+  def shouldRejectMoreObjectsThanSetMaxSize(): Unit = {
+    setUpJmapServer(Map())
+
+    SetMaxSizeFixture.assertMoreObjectsThanSetMaxSizeAreRejected("Settings/set", "com:linagora:params:jmap:settings",
+      count => s"""{"accountId": "29883977c13473ae7cb7678ef767cbfbaffc8a44a6e463d971d23a65c1dc4af6", "destroy": [${(1 to count).map(i => s""""id$i"""").mkString(",")}]}""")
+  }
+
+  @Test
   def missingSettingsCapabilityShouldFail(): Unit = {
     setUpJmapServer(Map())
 

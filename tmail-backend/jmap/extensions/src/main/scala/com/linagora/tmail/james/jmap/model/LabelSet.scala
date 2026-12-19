@@ -22,13 +22,15 @@ import com.linagora.tmail.james.jmap.model.LabelPatchObject.{colorProperty, disp
 import org.apache.james.jmap.core.Id.Id
 import org.apache.james.jmap.core.{AccountId, Properties, SetError, UuidState}
 import org.apache.james.jmap.mail.Keyword
-import org.apache.james.jmap.method.WithAccountId
+import org.apache.james.jmap.method.{SetRequest, WithAccountId}
 import play.api.libs.json.{JsObject, JsString, JsValue, Json, JsNull}
 
 case class LabelSetRequest(accountId: AccountId,
                            create: Option[Map[LabelCreationId, JsObject]],
                            update: Option[Map[UnparsedLabelId, LabelPatchObject]],
-                           destroy: Option[Seq[UnparsedLabelId]]) extends WithAccountId
+                           destroy: Option[Seq[UnparsedLabelId]]) extends WithAccountId with SetRequest {
+  override def idCount: Int = create.fold(0)(_.size) + update.fold(0)(_.size) + destroy.fold(0)(_.size)
+}
 
 case class LabelCreationId(id: Id)
 

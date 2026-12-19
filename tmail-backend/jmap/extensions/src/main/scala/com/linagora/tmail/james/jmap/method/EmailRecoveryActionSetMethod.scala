@@ -36,7 +36,7 @@ import org.apache.james.core.Username
 import org.apache.james.jmap.core.CapabilityIdentifier.{CapabilityIdentifier, JMAP_CORE}
 import org.apache.james.jmap.core.Invocation.{Arguments, MethodName}
 import org.apache.james.jmap.core.SetError.SetErrorDescription
-import org.apache.james.jmap.core.{ClientId, Id, Invocation, Properties, ServerId, SetError}
+import org.apache.james.jmap.core.{ClientId, Id, Invocation, JmapRfc8621Configuration, Properties, ServerId, SetError}
 import org.apache.james.jmap.json.ResponseSerializer
 import org.apache.james.jmap.method.{InvocationWithContext, Method, MethodWithoutAccountId}
 import org.apache.james.jmap.routes.{ProcessingContext, SessionSupplier}
@@ -106,7 +106,8 @@ case class EmailRecoveryActionConfiguration(maxEmailRecoveryPerRequest: Long, re
 class EmailRecoveryActionSetMethod @Inject()(val createPerformer: EmailRecoveryActionSetCreatePerformer,
                                              val updatePerformer: EmailRecoveryActionSetUpdatePerformer,
                                              val metricFactory: MetricFactory,
-                                             val sessionSupplier: SessionSupplier) extends MethodWithoutAccountId[EmailRecoveryActionSetRequest] with Startable {
+                                             val sessionSupplier: SessionSupplier,
+                                             val configuration: JmapRfc8621Configuration) extends MethodWithoutAccountId[EmailRecoveryActionSetRequest] with Startable {
 
 
   override val requiredCapabilities: Set[CapabilityIdentifier] = Set(JMAP_CORE, LINAGORA_MESSAGE_VAULT)
@@ -115,6 +116,7 @@ class EmailRecoveryActionSetMethod @Inject()(val createPerformer: EmailRecoveryA
 
   override def getRequest(invocation: Invocation): Either[Exception, EmailRecoveryActionSetRequest] =
     EmailRecoveryActionSerializer.deserializeSetRequest(invocation.arguments.value).asEitherRequest
+      .flatMap(request => request.validate(configuration).map(_ => request))
 
   override def doProcess(capabilities: Set[CapabilityIdentifier], invocation: InvocationWithContext, mailboxSession: MailboxSession, request: EmailRecoveryActionSetRequest): Publisher[InvocationWithContext] = {
     for {
