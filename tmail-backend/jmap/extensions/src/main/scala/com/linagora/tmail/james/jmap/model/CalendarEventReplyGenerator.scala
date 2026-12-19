@@ -98,7 +98,7 @@ object CalendarEventReplyGenerator {
   // a double quote, written back as ^'...^', is stripped of its quotes when parsed again, and a lone double quote can
   // not be parsed back at all. Such values are normalised so that the REPLY can be read by ical4j based receivers.
   private val DOUBLE_QUOTE: String = "\""
-  private val SURROUNDING_DOUBLE_QUOTES: String = "^\"+|\"+$"
+  private val DOUBLE_QUOTE_CHAR: Char = '"'
 
   private def isNotRoundTrippable(parameter: Parameter): Boolean =
     Option(parameter.getValue).exists(value => value.startsWith(DOUBLE_QUOTE) && value.endsWith(DOUBLE_QUOTE))
@@ -115,10 +115,20 @@ object CalendarEventReplyGenerator {
 
   private def normalise(property: Property, parameter: Parameter): Property = {
     val withoutParameter: Property = property.remove[Property](parameter)
-    Some(parameter.getValue.replaceAll(SURROUNDING_DOUBLE_QUOTES, ""))
+    Some(stripSurroundingDoubleQuotes(parameter.getValue))
       .filter(_.nonEmpty)
       .map(value => withoutParameter.add[Property](buildParameter(parameter.getName, value)))
       .getOrElse(withoutParameter)
+  }
+
+  // Linear time on purpose: a regex such as ^"+|"+$ takes quadratic time on a long run of inner double quotes
+  private def stripSurroundingDoubleQuotes(value: String): String = {
+    val start: Int = value.indexWhere(_ != DOUBLE_QUOTE_CHAR)
+    if (start < 0) {
+      ""
+    } else {
+      value.substring(start, value.lastIndexWhere(_ != DOUBLE_QUOTE_CHAR) + 1)
+    }
   }
 
   private val PARAMETER_FACTORIES: Seq[ParameterFactory[_ <: Parameter]] = new DefaultParameterFactorySupplier().get().asScala.toSeq
