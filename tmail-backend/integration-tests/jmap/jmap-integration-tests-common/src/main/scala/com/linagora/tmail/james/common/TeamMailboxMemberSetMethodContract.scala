@@ -667,7 +667,7 @@ trait TeamMailboxMemberSetMethodContract {
 
     server.getProbe(classOf[TeamMailboxProbe])
       .create(teamMailbox)
-      .addManager(teamMailbox, andreUsername)
+      .addManager(teamMailbox, bobUsername)
 
     `given`
       .body(
@@ -762,6 +762,55 @@ trait TeamMailboxMemberSetMethodContract {
   }
 
   @Test
+  def updateShouldNotTellThatAUserDoesNotExistWhenNotMemberOfTheTeamMailbox(server: GuiceJamesServer): Unit = {
+    val teamMailbox = TeamMailbox(domain, TeamMailboxName("hiring"))
+
+    server.getProbe(classOf[TeamMailboxProbe])
+      .create(teamMailbox)
+      .addManager(teamMailbox, andreUsername)
+
+    `given`
+      .body(
+        s"""{
+           |  "using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "com:linagora:params:jmap:team:mailboxes"],
+           |  "methodCalls": [
+           |    [
+           |      "TeamMailboxMember/set",
+           |      {
+           |        "accountId": "${bobAccountId}",
+           |        "update": {
+           |            "${teamMailbox.asString()}": {
+           |                "nonexisted@${domain.asString}": {"role": "member"}
+           |            }
+           |        }
+           |      },
+           |      "c1"
+           |    ]
+           |  ]
+           |}""".stripMargin)
+      .when
+      .post
+      .`then`
+      .statusCode(SC_OK)
+      .contentType(JSON)
+      .body("methodResponses[0]", jsonEquals(
+        s"""[
+           |    "TeamMailboxMember/set",
+           |    {
+           |        "accountId": "${bobAccountId}",
+           |        "updated": {},
+           |        "notUpdated": {
+           |            "${teamMailbox.asString()}": {
+           |                "type": "invalidPatch",
+           |                "description": "Team mailbox is not found or not a member of the mailbox"
+           |            }
+           |        }
+           |    },
+           |    "c1"
+           |]""".stripMargin).withOptions(ImmutableList.of(IGNORING_ARRAY_ORDER)))
+  }
+
+  @Test
   def updateShouldReturnNotUpdatedWhenUserIsNotManagerOfTheTeamMailbox(server: GuiceJamesServer): Unit = {
     val teamMailbox = TeamMailbox(domain, TeamMailboxName("hiring"))
 
@@ -781,6 +830,55 @@ trait TeamMailboxMemberSetMethodContract {
            |        "update": {
            |            "${teamMailbox.asString()}": {
            |                "${cedricUsername.asString()}": {"role": "member"}
+           |            }
+           |        }
+           |      },
+           |      "c1"
+           |    ]
+           |  ]
+           |}""".stripMargin)
+      .when
+      .post
+      .`then`
+      .statusCode(SC_OK)
+      .contentType(JSON)
+      .body("methodResponses[0]", jsonEquals(
+        s"""[
+           |    "TeamMailboxMember/set",
+           |    {
+           |        "accountId": "${bobAccountId}",
+           |        "updated": {},
+           |        "notUpdated": {
+           |            "${teamMailbox.asString()}": {
+           |                "type": "invalidPatch",
+           |                "description": "Not manager of teamMailbox ${teamMailbox.asString()}"
+           |            }
+           |        }
+           |    },
+           |    "c1"
+           |]""".stripMargin).withOptions(ImmutableList.of(IGNORING_ARRAY_ORDER)))
+  }
+
+  @Test
+  def updateShouldNotTellThatAUserDoesNotExistWhenNotManagerOfTheTeamMailbox(server: GuiceJamesServer): Unit = {
+    val teamMailbox = TeamMailbox(domain, TeamMailboxName("hiring"))
+
+    server.getProbe(classOf[TeamMailboxProbe])
+      .create(teamMailbox)
+      .addMember(teamMailbox, bobUsername)
+
+    `given`
+      .body(
+        s"""{
+           |  "using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "com:linagora:params:jmap:team:mailboxes"],
+           |  "methodCalls": [
+           |    [
+           |      "TeamMailboxMember/set",
+           |      {
+           |        "accountId": "${bobAccountId}",
+           |        "update": {
+           |            "${teamMailbox.asString()}": {
+           |                "nonexisted@${domain.asString}": {"role": "member"}
            |            }
            |        }
            |      },
