@@ -90,10 +90,10 @@ class TeamMailboxMemberSetMethod @Inject()(val teamMailboxRepository: TeamMailbo
   {
     val r: SMono[TeamMailboxMemberSetResult] = for {
       requestWithValidSyntax <- validateSyntax(parsingRequestResult)
-      requestWithUserExistenceValidation <- validateUsersExist(requestWithValidSyntax)
-      presentMembers <- retrievePresentMembers(requestWithUserExistenceValidation)
-      requestWithAuthorizationValidation <- validateAuthorizations(username, requestWithUserExistenceValidation, presentMembers)
-      validatedRequest <- validateNoChangeToManagers(requestWithAuthorizationValidation, presentMembers)
+      presentMembers <- retrievePresentMembers(requestWithValidSyntax)
+      requestWithAuthorizationValidation <- validateAuthorizations(username, requestWithValidSyntax, presentMembers)
+      requestWithUserExistenceValidation <- validateUsersExist(requestWithAuthorizationValidation)
+      validatedRequest <- validateNoChangeToManagers(requestWithUserExistenceValidation, presentMembers)
       result <- updateMembers(validatedRequest)
     } yield {
       result
@@ -108,8 +108,8 @@ class TeamMailboxMemberSetMethod @Inject()(val teamMailboxRepository: TeamMailbo
     }
   }
 
-  private def retrievePresentMembers(requestWithUserExistenceValidation: ParsingRequestSuccess): SMono[Map[Username, TeamMailboxMember]] =
-    SFlux(teamMailboxRepository.listMembers(requestWithUserExistenceValidation.teamMailbox)).collectMap[Username, TeamMailboxMember](member => member.username, member => member)
+  private def retrievePresentMembers(request: ParsingRequestSuccess): SMono[Map[Username, TeamMailboxMember]] =
+    SFlux(teamMailboxRepository.listMembers(request.teamMailbox)).collectMap[Username, TeamMailboxMember](member => member.username, member => member)
 
   private def validateSyntax(request: TeamMailboxMemberParsingRequestResult): SMono[ParsingRequestSuccess] =
     request match {
