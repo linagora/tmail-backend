@@ -28,6 +28,8 @@ TMail integrates with Sabre via AMQP exchange to parse contacts and index them. 
 
 This integration powers the auto-complete feature in TMail, allowing users to email their OpenPaaS contacts directly from TMail's compose screen.
 
+Only the first 50 email addresses of a card are indexed, the other ones are not suggested by the auto-complete. The `tmail.sabre.contact.max.indexed.addresses` system property allows changing this limit. For the cards of an address book, the addresses already indexed beyond the limit are removed by the next update of the card.
+
 === Implementation Notes
 Deploying OpenPaaS alongside TMail is not required, making the integration with OpenPaaS optional.
 
