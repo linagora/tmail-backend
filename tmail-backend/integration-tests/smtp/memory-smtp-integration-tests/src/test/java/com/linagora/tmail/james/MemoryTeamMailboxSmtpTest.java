@@ -19,10 +19,20 @@
 package com.linagora.tmail.james;
 
 import static org.apache.james.data.UsersRepositoryModuleChooser.Implementation.DEFAULT;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.List;
+
+import org.apache.james.GuiceJamesServer;
 import org.apache.james.JamesServerBuilder;
 import org.apache.james.JamesServerExtension;
+import org.apache.james.mailbox.model.MailboxACL;
+import org.apache.james.modules.ACLProbeImpl;
+import org.apache.james.modules.protocols.SmtpGuiceProbe;
 import org.apache.james.utils.GuiceProbe;
+import org.apache.james.utils.SMTPMessageSender;
+import org.apache.james.utils.SMTPSendingException;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
 import com.google.inject.multibindings.Multibinder;
@@ -45,4 +55,17 @@ public class MemoryTeamMailboxSmtpTest extends TeamMailboxSmtpContract {
              .overrideWith(binder -> Multibinder.newSetBinder(binder, GuiceProbe.class)
                 .addBinding().to(TeamMailboxProbe.class)))
         .build();
+
+    // Only the SMTP servers of this module verify the identity of the sender
+    @Test
+    void smtpShouldRejectSubmissionFromAMemberWithANegativePostEntry(GuiceJamesServer server) throws Exception {
+        server.getProbe(ACLProbeImpl.class)
+            .replaceRights(MARKETING_TEAM_MAILBOX.mailboxPath(), "-" + BOB.asString(), MailboxACL.Rfc4314Rights.of(List.of(MailboxACL.Right.Post)));
+        SMTPMessageSender messageSender = new SMTPMessageSender(DOMAIN.asString())
+            .connect("127.0.0.1", server.getProbe(SmtpGuiceProbe.class).getSmtpPort())
+            .authenticate(BOB.asString(), BOB_PASSWORD);
+
+        assertThatThrownBy(() -> messageSender.sendMessage(MARKETING_TEAM_MAILBOX.asMailAddress().asString(), BOB.asString()))
+            .isInstanceOf(SMTPSendingException.class);
+    }
 }

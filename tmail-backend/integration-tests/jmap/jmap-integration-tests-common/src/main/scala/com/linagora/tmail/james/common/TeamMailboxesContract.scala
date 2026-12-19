@@ -331,6 +331,63 @@ trait TeamMailboxesContract {
   }
 
   @Test
+  def emailSubmissionSetShouldRejectTeamMailboxOfAMemberWithANegativePostEntry(server: GuiceJamesServer): Unit = {
+    val teamMailbox = TeamMailbox(domain, TeamMailboxName("marketing"))
+    server.getProbe(classOf[TeamMailboxProbe])
+      .create(teamMailbox)
+      .addMember(teamMailbox, bobUsername)
+    server.getProbe(classOf[ACLProbeImpl])
+      .replaceRights(teamMailbox.mailboxPath, s"-${bobUsername.asString}", new MailboxACL.Rfc4314Rights(MailboxACL.Right.Post))
+
+    val message: Message = Message.Builder
+      .of
+      .setSubject("test")
+      .setSender(s"marketing@${domain.asString()}")
+      .setFrom(s"marketing@${domain.asString()}")
+      .setTo(bobUsername.asString)
+      .setBody("testmail", StandardCharsets.UTF_8)
+      .build
+
+    val bobDraftsPath = MailboxPath.forUser(bobUsername, DefaultMailboxes.DRAFTS)
+    server.getProbe(classOf[MailboxProbeImpl]).createMailbox(bobDraftsPath)
+    val messageId: MessageId = server.getProbe(classOf[MailboxProbeImpl]).appendMessage(bobUsername.asString(), bobDraftsPath, AppendCommand.builder()
+      .build(message))
+      .getMessageId
+
+    val request =s"""{
+                    |  "using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "urn:ietf:params:jmap:submission"],
+                    |  "methodCalls": [
+                    |     ["EmailSubmission/set", {
+                    |       "accountId": "$bobAccountId",
+                    |       "create": {
+                    |         "k1490": {
+                    |           "emailId": "${messageId.serialize}",
+                    |           "envelope": {
+                    |             "mailFrom": {"email": "marketing@${domain.asString()}"},
+                    |             "rcptTo": [{"email": "${bobUsername.asString}"}]
+                    |           }
+                    |         }
+                    |    }
+                    |  }, "c1"]]
+                    |}""".stripMargin
+
+    val response: String = `given`()
+      .header(ACCEPT.toString, ACCEPT_RFC8621_VERSION_HEADER)
+      .body(request)
+    .when()
+      .post()
+    .`then`
+      .statusCode(SC_OK)
+      .contentType(JSON)
+      .extract()
+      .body()
+      .asString()
+
+    assertThatJson(response).inPath("methodResponses[0][1].created").isAbsent()
+    assertThatJson(response).inPath("methodResponses[0][1].notCreated.k1490.type").isEqualTo("forbiddenFrom")
+  }
+
+  @Test
   def EmailSubmissionSetGetShouldAcceptTeamMailbox(server: GuiceJamesServer): Unit = {
     val teamMailbox = TeamMailbox(domain, TeamMailboxName("marketing"))
     server.getProbe(classOf[TeamMailboxProbe])

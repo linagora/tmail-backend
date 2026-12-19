@@ -33,7 +33,10 @@ import org.apache.james.rrt.lib.{AliasReverseResolverImpl, CanSendFromContract, 
 import org.apache.james.rrt.memory.MemoryRecipientRewriteTable
 import org.apache.james.user.memory.MemoryUsersRepository
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.SoftAssertions
 import org.junit.jupiter.api.{BeforeEach, Test}
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.Mockito.mock
 import reactor.core.publisher.Flux
 import reactor.core.scala.publisher.SMono
@@ -195,6 +198,45 @@ class TMailCanSendFromTest extends CanSendFromContract {
     assertThat(testee.userCanSendFrom(CanSendFromContract.USER, Username.fromLocalPartWithDomain("marketing-alias", CanSendFromContract.DOMAIN)))
       .isTrue
   }
+
+  @ParameterizedTest
+  @ValueSource(strings = Array("manager", "member", "extraSender"))
+  def userWithANegativePostEntryCannotSend(role: String): Unit = {
+    val teamMailbox = TeamMailbox(CanSendFromContract.DOMAIN, TeamMailboxName("marketing"))
+    val alias = Username.fromLocalPartWithDomain("marketing-alias", CanSendFromContract.DOMAIN)
+    SMono(teamMailboxRepository.createTeamMailbox(teamMailbox)).block()
+    addAliasMapping(alias, Username.fromMailAddress(teamMailbox.asMailAddress))
+    role match {
+      case "extraSender" => addRootEntry(teamMailbox, MailboxACL.EntryKey.createUserEntryKey(CanSendFromContract.USER))
+      case _ => SMono(teamMailboxRepository.addMember(teamMailbox, TeamMailboxMember(CanSendFromContract.USER, TeamMemberRole.from(role).get))).block()
+    }
+
+    addRootEntry(teamMailbox, MailboxACL.EntryKey.createUserEntryKey(CanSendFromContract.USER, true))
+
+    SoftAssertions.assertSoftly(softly => {
+      softly.assertThat(testee.userCanSendFrom(CanSendFromContract.USER, Username.fromMailAddress(teamMailbox.asMailAddress))).isFalse
+      softly.assertThat(testee.userCanSendFrom(CanSendFromContract.USER, alias)).isFalse
+      softly.assertThat(Flux.from(testee.allValidFromAddressesForUser(CanSendFromContract.USER)).collectList().block())
+        .containsOnly(new MailAddress(CanSendFromContract.USER.asString()))
+    })
+  }
+
+  @Test
+  def teamMailboxMemberCanSendWithANegativePostEntryOfAnyone(): Unit = {
+    val teamMailbox = TeamMailbox(CanSendFromContract.DOMAIN, TeamMailboxName("marketing"))
+    SMono(teamMailboxRepository.createTeamMailbox(teamMailbox)).block()
+    SMono(teamMailboxRepository.addMember(teamMailbox, TeamMailboxMember.asMember(CanSendFromContract.USER))).block()
+
+    addRootEntry(teamMailbox, MailboxACL.EntryKey.deserialize("-anyone"))
+
+    assertThat(testee.userCanSendFrom(CanSendFromContract.USER, Username.fromMailAddress(teamMailbox.asMailAddress)))
+      .isTrue
+  }
+
+  private def addRootEntry(teamMailbox: TeamMailbox, key: MailboxACL.EntryKey): Unit =
+    mailboxManager.applyRightsCommand(teamMailbox.mailboxPath,
+      MailboxACL.command().key(key).rights(MailboxACL.Right.Post).asAddition(),
+      mailboxManager.createSystemSession(teamMailbox.admin))
 
   @Test
   def extraSenderLosesRightAfterRemoval(): Unit = {

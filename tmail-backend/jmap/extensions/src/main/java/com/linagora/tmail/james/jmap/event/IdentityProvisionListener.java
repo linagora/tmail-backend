@@ -58,6 +58,7 @@ import com.google.common.annotations.VisibleForTesting;
 import com.linagora.tmail.james.jmap.event.SignatureTextFactory.SignatureText;
 import com.linagora.tmail.james.jmap.settings.JmapSettingsRepository;
 import com.linagora.tmail.team.TeamMailbox;
+import com.linagora.tmail.team.TeamMailboxRepositoryImpl;
 import com.unboundid.ldap.sdk.Filter;
 import com.unboundid.ldap.sdk.LDAPConnectionPool;
 import com.unboundid.ldap.sdk.LDAPException;
@@ -235,31 +236,27 @@ public class IdentityProvisionListener implements EventListener.ReactiveGroupEve
     }
 
     private Flux<Username> usersWhoGainedPostRight(ACLDiff aclDiff, Set<String> systemUsernames) {
-        MailboxACL oldACL = aclDiff.getOldACL();
-        return Flux.fromIterable(aclDiff.getNewACL().getEntries().entrySet())
-            .filter(e -> !e.getKey().isNegative())
-            .filter(e -> MailboxACL.NameType.user.equals(e.getKey().getNameType()))
-            .filter(e -> !systemUsernames.contains(e.getKey().getName()))
-            .filter(e -> e.getValue().contains(MailboxACL.Right.Post))
-            .filter(e -> {
-                MailboxACL.Rfc4314Rights oldRights = oldACL.getEntries().get(e.getKey());
-                return oldRights == null || !oldRights.contains(MailboxACL.Right.Post);
-            })
-            .map(e -> Username.of(e.getKey().getName()));
+        return usersWithPostRightOnlyIn(aclDiff.getNewACL(), aclDiff.getOldACL(), systemUsernames);
     }
 
     private Flux<Username> usersWhoLostPostRight(ACLDiff aclDiff, Set<String> systemUsernames) {
-        MailboxACL newACL = aclDiff.getNewACL();
-        return Flux.fromIterable(aclDiff.getOldACL().getEntries().entrySet())
-            .filter(e -> !e.getKey().isNegative())
-            .filter(e -> MailboxACL.NameType.user.equals(e.getKey().getNameType()))
-            .filter(e -> !systemUsernames.contains(e.getKey().getName()))
-            .filter(e -> e.getValue().contains(MailboxACL.Right.Post))
-            .filter(e -> {
-                MailboxACL.Rfc4314Rights newRights = newACL.getEntries().get(e.getKey());
-                return newRights == null || !newRights.contains(MailboxACL.Right.Post);
-            })
-            .map(e -> Username.of(e.getKey().getName()));
+        return usersWithPostRightOnlyIn(aclDiff.getOldACL(), aclDiff.getNewACL(), systemUsernames);
+    }
+
+    private Flux<Username> usersWithPostRightOnlyIn(MailboxACL acl, MailboxACL otherAcl, Set<String> systemUsernames) {
+        return Flux.fromIterable(acl.getEntries().keySet())
+            .filter(key -> !key.isNegative())
+            .filter(key -> MailboxACL.NameType.user.equals(key.getNameType()))
+            .map(MailboxACL.EntryKey::getName)
+            .filter(name -> !systemUsernames.contains(name))
+            .filter(name -> hasPostRight(acl, name))
+            .filter(name -> !hasPostRight(otherAcl, name))
+            .map(Username::of);
+    }
+
+    // As TMailCanSendFrom tells it: an identity can only be created for a user allowed to send
+    private boolean hasPostRight(MailboxACL acl, String name) {
+        return TeamMailboxRepositoryImpl.rightsOf(acl, name).contains(MailboxACL.Right.Post);
     }
 
     private Mono<Void> provisionTeamMailboxIdentity(Username user, TeamMailbox teamMailbox) {
