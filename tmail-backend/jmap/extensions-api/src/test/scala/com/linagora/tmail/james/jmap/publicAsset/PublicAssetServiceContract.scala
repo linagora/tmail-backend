@@ -212,6 +212,21 @@ trait PublicAssetServiceContract {
   }
 
   @Test
+  def listPublicAssetNeedToDeleteShouldStopAtTheAssetReachingTheSize(): Unit = {
+    val assetsIdentityIds: Seq[Seq[IdentityId]] = Seq(Seq(), Seq(IdentityId.generate), Seq(IdentityId.generate, IDENTITY_ID1), Seq(), Seq())
+    assetsIdentityIds.foreach(identityIds => SMono(publicAssetRepository.create(USERNAME,
+      CREATION_REQUEST.copy(size = Size.sanitizeSize(7), identityIds = identityIds))).block())
+    val expected: Seq[PublicAssetMetadata] = SFlux(publicAssetRepository.listPublicAssetMetaDataOrderByIdAsc(USERNAME))
+      .filter(asset => !asset.identityIds.contains(IDENTITY_ID1))
+      .take(3)
+      .collectSeq()
+      .block()
+
+    assertThat(testee.listPublicAssetNeedToDelete(USERNAME, Seq(IdentityId.generate, IDENTITY_ID1), 20).block())
+      .isEqualTo(expected)
+  }
+
+  @Test
   def createShouldCleanUpPublicAssetWhenQuotaLimitExceeded(): Unit = {
     // Given publicAsset has size < PUBLIC_ASSET_TOTAL_SIZE_LIMIT_IN_CONFIGURED, and identityId does not exist
     val creationRequest = CREATION_REQUEST.copy(size = Size.sanitizeSize(PUBLIC_ASSET_TOTAL_SIZE_LIMIT_IN_CONFIGURED - 100), identityIds = Seq(IdentityId.generate))
