@@ -20,12 +20,14 @@ package com.linagora.tmail.james.jmap.model
 
 import com.linagora.tmail.encrypted.{KeyId, PublicKey}
 import org.apache.james.jmap.core.{AccountId, UuidState}
-import org.apache.james.jmap.method.WithAccountId
+import org.apache.james.jmap.method.{GetRequest, WithAccountId}
 
 case class KeystoreGetRequest(accountId: AccountId,
-                              ids: Option[Set[KeyId]]) extends WithAccountId {
+                              ids: Option[List[KeyId]]) extends WithAccountId with GetRequest {
+  override def idCount: Option[Int] = ids.map(_.size)
+
   def notFound(actualIds: Set[KeyId]): Set[KeyId] = ids
-    .map(requestedIds => requestedIds.diff(actualIds))
+    .map(requestedIds => requestedIds.toSet.diff(actualIds))
     .getOrElse(Set[KeyId]())
 }
 

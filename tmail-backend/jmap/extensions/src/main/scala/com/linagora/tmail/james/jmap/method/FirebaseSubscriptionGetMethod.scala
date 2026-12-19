@@ -30,8 +30,8 @@ import com.linagora.tmail.james.jmap.model.{FirebaseSubscription, FirebaseSubscr
 import eu.timepit.refined.auto._
 import org.apache.james.core.Username
 import org.apache.james.jmap.core.CapabilityIdentifier.{CapabilityIdentifier, JMAP_CORE}
-import org.apache.james.jmap.core.Invocation
 import org.apache.james.jmap.core.Invocation.{Arguments, MethodName}
+import org.apache.james.jmap.core.{Invocation, JmapRfc8621Configuration}
 import org.apache.james.jmap.method.{InvocationWithContext, MethodWithoutAccountId}
 import org.apache.james.jmap.routes.SessionSupplier
 import org.apache.james.mailbox.MailboxSession
@@ -45,6 +45,7 @@ import scala.jdk.CollectionConverters._
 
 class FirebaseSubscriptionGetMethod @Inject()()(val serializer: FirebaseSubscriptionSerializer,
                                                 val repository: FirebaseSubscriptionRepository,
+                                                val configuration: JmapRfc8621Configuration,
                                                 val metricFactory: MetricFactory,
                                                 val sessionSupplier: SessionSupplier,
                                                 val clock: Clock) extends MethodWithoutAccountId[FirebaseSubscriptionGetRequest] {
@@ -54,7 +55,9 @@ class FirebaseSubscriptionGetMethod @Inject()()(val serializer: FirebaseSubscrip
   override val requiredCapabilities: Set[CapabilityIdentifier] = Set(JMAP_CORE, LINAGORA_FIREBASE)
 
   override def getRequest(invocation: Invocation): Either[Exception, FirebaseSubscriptionGetRequest] =
-    serializer.deserializeFirebaseSubscriptionGetRequest(invocation.arguments.value).asEitherRequest
+    serializer.deserializeFirebaseSubscriptionGetRequest(invocation.arguments.value)
+      .asEitherRequest
+      .flatMap(request => request.validate(configuration).map(_ => request))
 
   override def doProcess(capabilities: Set[CapabilityIdentifier], invocation: InvocationWithContext, mailboxSession: MailboxSession, request: FirebaseSubscriptionGetRequest): Publisher[InvocationWithContext] =
     request.validateProperties

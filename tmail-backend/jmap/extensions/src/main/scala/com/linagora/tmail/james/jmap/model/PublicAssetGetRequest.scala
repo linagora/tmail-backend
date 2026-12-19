@@ -24,10 +24,12 @@ import org.apache.james.jmap.api.model.IdentityId
 import org.apache.james.jmap.api.model.Size.Size
 import org.apache.james.jmap.core.Id.Id
 import org.apache.james.jmap.core.{AccountId, UuidState}
-import org.apache.james.jmap.method.WithAccountId
+import org.apache.james.jmap.method.{GetRequest, WithAccountId}
 
 case class PublicAssetGetRequest(accountId: AccountId,
-                                 ids: Option[Set[Id]] = None) extends WithAccountId
+                                 ids: Option[List[Id]] = None) extends WithAccountId with GetRequest {
+  override def idCount: Option[Int] = ids.map(_.size)
+}
 
 case class PublicAssetGetResponse(accountId: AccountId,
                                   state: UuidState,

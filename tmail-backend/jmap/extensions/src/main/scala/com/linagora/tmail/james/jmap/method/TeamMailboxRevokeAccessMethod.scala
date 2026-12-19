@@ -29,7 +29,7 @@ import jakarta.inject.Inject
 import org.apache.james.jmap.core.CapabilityIdentifier.{CapabilityIdentifier, JMAP_CORE, JMAP_MAIL}
 import org.apache.james.jmap.core.Invocation.{Arguments, MethodName}
 import org.apache.james.jmap.core.SetError.SetErrorDescription
-import org.apache.james.jmap.core.{Invocation, SessionTranslator, SetError}
+import org.apache.james.jmap.core.{Invocation, JmapRfc8621Configuration, SessionTranslator, SetError}
 import org.apache.james.jmap.method.{InvocationWithContext, MethodRequiringAccountId}
 import org.apache.james.jmap.routes.SessionSupplier
 import org.apache.james.lifecycle.api.Startable
@@ -66,6 +66,7 @@ object TeamMailboxRevokeAccessMethod {
 }
 
 class TeamMailboxRevokeAccessMethod @Inject()(val teamMailboxRepository: TeamMailboxRepository,
+                                              val configuration: JmapRfc8621Configuration,
                                               val metricFactory: MetricFactory,
                                               val sessionTranslator: SessionTranslator,
                                               val sessionSupplier: SessionSupplier) extends MethodRequiringAccountId[TeamMailboxRevokeAccessRequest] with Startable {
@@ -74,7 +75,9 @@ class TeamMailboxRevokeAccessMethod @Inject()(val teamMailboxRepository: TeamMai
   override val methodName: MethodName = MethodName("TeamMailbox/revokeAccess")
 
   override def getRequest(mailboxSession: MailboxSession, invocation: Invocation): Either[Exception, TeamMailboxRevokeAccessRequest] =
-    TeamMailboxRevokeAccessSerializer.deserialize(invocation.arguments.value).asEitherRequest
+    TeamMailboxRevokeAccessSerializer.deserialize(invocation.arguments.value)
+      .asEitherRequest
+      .flatMap(request => request.validate(configuration).map(_ => request))
 
   override def doProcess(capabilities: Set[CapabilityIdentifier], invocation: InvocationWithContext, mailboxSession: MailboxSession, request: TeamMailboxRevokeAccessRequest): Publisher[InvocationWithContext] = {
     DelegatedAccountPrecondition.acceptOnlyOwnerRequest(mailboxSession, request.accountId)

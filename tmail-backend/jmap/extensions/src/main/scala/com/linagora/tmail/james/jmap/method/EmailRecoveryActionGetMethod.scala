@@ -27,7 +27,7 @@ import eu.timepit.refined.auto._
 import org.apache.james.core.Username
 import org.apache.james.jmap.core.CapabilityIdentifier.{CapabilityIdentifier, JMAP_CORE}
 import org.apache.james.jmap.core.Invocation.{Arguments, MethodName}
-import org.apache.james.jmap.core.{Invocation, UnsignedInt}
+import org.apache.james.jmap.core.{Invocation, JmapRfc8621Configuration, UnsignedInt}
 import org.apache.james.jmap.method.{InvocationWithContext, MethodWithoutAccountId}
 import org.apache.james.jmap.routes.SessionSupplier
 import org.apache.james.mailbox.MailboxSession
@@ -40,6 +40,7 @@ import play.api.libs.json.JsObject
 import reactor.core.scala.publisher.{SFlux, SMono}
 
 class EmailRecoveryActionGetMethod @Inject()()(val taskManager: TaskManager,
+                                               val configuration: JmapRfc8621Configuration,
                                                val metricFactory: MetricFactory,
                                                val sessionSupplier: SessionSupplier) extends MethodWithoutAccountId[EmailRecoveryActionGetRequest] {
 
@@ -48,7 +49,9 @@ class EmailRecoveryActionGetMethod @Inject()()(val taskManager: TaskManager,
   override val requiredCapabilities: Set[CapabilityIdentifier] = Set(JMAP_CORE, LINAGORA_MESSAGE_VAULT)
 
   override def getRequest(invocation: Invocation): Either[Exception, EmailRecoveryActionGetRequest] =
-    EmailRecoveryActionSerializer.deserializeGetRequest(invocation.arguments.value).asEitherRequest
+    EmailRecoveryActionSerializer.deserializeGetRequest(invocation.arguments.value)
+      .asEitherRequest
+      .flatMap(request => request.validate(configuration).map(_ => request))
 
   override def doProcess(capabilities: Set[CapabilityIdentifier], invocation: InvocationWithContext, mailboxSession: MailboxSession, request: EmailRecoveryActionGetRequest): Publisher[InvocationWithContext] =
     request.validateProperties

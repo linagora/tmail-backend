@@ -28,7 +28,7 @@ import eu.timepit.refined.auto._
 import org.apache.james.core.Username
 import org.apache.james.jmap.core.CapabilityIdentifier.{CapabilityIdentifier, JMAP_CORE}
 import org.apache.james.jmap.core.Invocation.{Arguments, MethodName}
-import org.apache.james.jmap.core.{Invocation, UnsignedInt}
+import org.apache.james.jmap.core.{Invocation, JmapRfc8621Configuration, UnsignedInt}
 import org.apache.james.jmap.method.{InvocationWithContext, Method, MethodWithoutAccountId}
 import org.apache.james.jmap.routes.SessionSupplier
 import org.apache.james.mailbox.{MailboxManager, MailboxSession}
@@ -53,6 +53,7 @@ class FolderFilteringActionMethodModule extends AbstractModule {
 
 class FolderFilteringActionGetMethod @Inject()()(val taskManager: TaskManager,
                                                  val mailboxManager: MailboxManager,
+                                                 val configuration: JmapRfc8621Configuration,
                                                  val metricFactory: MetricFactory,
                                                  val sessionSupplier: SessionSupplier) extends MethodWithoutAccountId[FolderFilteringActionGetRequest] {
 
@@ -61,7 +62,9 @@ class FolderFilteringActionGetMethod @Inject()()(val taskManager: TaskManager,
   override val requiredCapabilities: Set[CapabilityIdentifier] = Set(JMAP_CORE, LINAGORA_FILTER)
 
   override def getRequest(invocation: Invocation): Either[Exception, FolderFilteringActionGetRequest] =
-    FolderFilteringActionSerializer.deserializeGetRequest(invocation.arguments.value).asEitherRequest
+    FolderFilteringActionSerializer.deserializeGetRequest(invocation.arguments.value)
+      .asEitherRequest
+      .flatMap(request => request.validate(configuration).map(_ => request))
 
   override def doProcess(capabilities: Set[CapabilityIdentifier], invocation: InvocationWithContext, mailboxSession: MailboxSession, request: FolderFilteringActionGetRequest): Publisher[InvocationWithContext] =
     request.validateProperties

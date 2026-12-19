@@ -31,7 +31,7 @@ import org.apache.james.core.{MailAddress, Username}
 import org.apache.james.jmap.core.CapabilityIdentifier.{CapabilityIdentifier, JMAP_CORE}
 import org.apache.james.jmap.core.Invocation.{Arguments, MethodCallId, MethodName}
 import org.apache.james.jmap.core.UuidState.INSTANCE
-import org.apache.james.jmap.core.{AccountId, Capability, CapabilityFactory, CapabilityProperties, ErrorCode, Invocation, MissingCapabilityException, Properties, SessionTranslator, UrlPrefixes}
+import org.apache.james.jmap.core.{AccountId, Capability, CapabilityFactory, CapabilityProperties, ErrorCode, Invocation, JmapRfc8621Configuration, MissingCapabilityException, Properties, SessionTranslator, UrlPrefixes}
 import org.apache.james.jmap.method.{InvocationWithContext, Method, MethodRequiringAccountId}
 import org.apache.james.jmap.routes.SessionSupplier
 import org.apache.james.mailbox.MailboxSession
@@ -95,6 +95,7 @@ case class ForwardGetResult(forwards: Set[Forwards], notFound: ForwardNotFound) 
 }
 
 class ForwardGetMethod @Inject()(recipientRewriteTable: RecipientRewriteTable,
+                                 val configuration: JmapRfc8621Configuration,
                                  val metricFactory: MetricFactory,
                                  val sessionTranslator: SessionTranslator,
                                  val sessionSupplier: SessionSupplier) extends MethodRequiringAccountId[ForwardGetRequest] {
@@ -120,7 +121,9 @@ class ForwardGetMethod @Inject()(recipientRewriteTable: RecipientRewriteTable,
   }
 
   override def getRequest(mailboxSession: MailboxSession, invocation: Invocation): Either[Exception, ForwardGetRequest] =
-    ForwardSerializer.deserializeForwardGetRequest(invocation.arguments.value).asEitherRequest
+    ForwardSerializer.deserializeForwardGetRequest(invocation.arguments.value)
+      .asEitherRequest
+      .flatMap(request => request.validate(configuration).map(_ => request))
 
   private def handleRequestValidationErrors(exception: Exception, methodCallId: MethodCallId): SMono[Invocation] = exception match {
     case _: MissingCapabilityException => SMono.just(Invocation.error(ErrorCode.UnknownMethod, methodCallId))

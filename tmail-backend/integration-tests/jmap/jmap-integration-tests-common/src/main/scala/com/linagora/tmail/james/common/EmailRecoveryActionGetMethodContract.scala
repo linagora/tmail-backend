@@ -37,7 +37,7 @@ import org.apache.james.GuiceJamesServer
 import org.apache.james.core.{MailAddress, MaybeSender, Username}
 import org.apache.james.jmap.core.ResponseObject.SESSION_STATE
 import org.apache.james.jmap.http.UserCredential
-import org.apache.james.jmap.rfc8621.contract.Fixture.{ACCEPT_RFC8621_VERSION_HEADER, ANDRE_PASSWORD, BOB_PASSWORD, DOMAIN, authScheme, baseRequestSpecBuilder}
+import org.apache.james.jmap.rfc8621.contract.Fixture.{ACCEPT_RFC8621_VERSION_HEADER, ACCOUNT_ID, ANDRE_PASSWORD, BOB_PASSWORD, DOMAIN, authScheme, baseRequestSpecBuilder}
 import org.apache.james.jmap.rfc8621.contract.tags.CategoryTags
 import org.apache.james.mailbox.model.{MailboxId, MailboxPath, MessageId, MultimailboxesSearchQuery, SearchQuery}
 import org.apache.james.modules.MailboxProbeImpl
@@ -92,6 +92,10 @@ trait EmailRecoveryActionGetMethodContract {
   }
 
   def randomMessageId: MessageId
+
+  @Test
+  def shouldRejectMoreIdsThanGetMaxSize(): Unit =
+    GetMaxSizeFixture.assertMoreIdsThanGetMaxSizeAreRejected("EmailRecoveryAction/get", "com:linagora:params:jmap:messages:vault", ACCOUNT_ID)
 
   @Test
   def shouldFailWhenOmittingVaultCapability(): Unit = {

@@ -51,7 +51,7 @@ class JmapSettingsSerializerTest {
       .usingRecursiveComparison()
       .isEqualTo(JmapSettingsGet(
         accountId = AccountId.apply("29883977c13473ae7cb7678ef767cbfbaffc8a44a6e463d971d23a65c1dc4af6"),
-        ids = Some(Set(JmapSettingsObject.SETTING_SINGLETON_ID))))
+        ids = Some(List(JmapSettingsObject.SETTING_SINGLETON_ID))))
   }
 
   @Test

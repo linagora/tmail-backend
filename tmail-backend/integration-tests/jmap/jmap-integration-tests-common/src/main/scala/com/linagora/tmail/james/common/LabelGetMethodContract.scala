@@ -85,6 +85,10 @@ trait LabelGetMethodContract {
   }
 
   @Test
+  def shouldRejectMoreIdsThanGetMaxSize(): Unit =
+    GetMaxSizeFixture.assertMoreIdsThanGetMaxSizeAreRejected("Label/get", "com:linagora:params:jmap:labels", bobAccountId)
+
+  @Test
   def shouldReturnLabelCapabilityInSessionRoute(): Unit = {
     val response = `given`()
       .when()

@@ -20,10 +20,12 @@ package com.linagora.tmail.james.jmap.model
 
 import com.linagora.tmail.team.TeamMemberRole
 import org.apache.james.jmap.core.AccountId
-import org.apache.james.jmap.method.WithAccountId
+import org.apache.james.jmap.method.{GetRequest, WithAccountId}
 
 case class TeamMailboxMemberGetRequest(accountId: AccountId,
-                                       ids: Option[Set[String]] = None) extends WithAccountId
+                                       ids: Option[List[String]] = None) extends WithAccountId with GetRequest {
+  override def idCount: Option[Int] = ids.map(_.size)
+}
 
 case class TeamMailboxMemberGetResponse(accountId: AccountId,
                                         list: Seq[TeamMailboxMemberDTO],

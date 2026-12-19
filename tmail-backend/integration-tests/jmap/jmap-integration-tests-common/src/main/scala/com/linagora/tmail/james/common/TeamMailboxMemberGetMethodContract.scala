@@ -78,6 +78,10 @@ trait TeamMailboxMemberGetMethodContract {
   }
 
   @Test
+  def shouldRejectMoreIdsThanGetMaxSize(): Unit =
+    GetMaxSizeFixture.assertMoreIdsThanGetMaxSizeAreRejected("TeamMailboxMember/get", "com:linagora:params:jmap:team:mailboxes", bobAccountId)
+
+  @Test
   def missingTeamMailboxesCapabilityShouldFail(): Unit =
     `given`
       .body(

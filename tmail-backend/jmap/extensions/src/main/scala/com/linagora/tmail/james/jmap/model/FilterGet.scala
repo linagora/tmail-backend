@@ -27,7 +27,7 @@ import org.apache.james.jmap.api.model.{State, TypeName}
 import org.apache.james.jmap.core.AccountId
 import org.apache.james.jmap.core.Id.Id
 import org.apache.james.jmap.mail.{Keyword, MailboxName, Name}
-import org.apache.james.jmap.method.WithAccountId
+import org.apache.james.jmap.method.{GetRequest, WithAccountId}
 import org.apache.james.mailbox.model.MailboxId
 
 import scala.jdk.CollectionConverters._
@@ -35,7 +35,9 @@ import scala.jdk.OptionConverters._
 import scala.util.Try
 
 case class FilterGetRequest(accountId: AccountId,
-                            ids: Option[FilterGetIds]) extends WithAccountId
+                            ids: Option[FilterGetIds]) extends WithAccountId with GetRequest {
+  override def idCount: Option[Int] = ids.map(_.value.size)
+}
 
 case class FilterGetResponse(accountId: AccountId,
                              state: FilterState,

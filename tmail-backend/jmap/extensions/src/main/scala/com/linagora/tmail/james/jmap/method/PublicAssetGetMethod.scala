@@ -29,7 +29,7 @@ import org.apache.james.core.Username
 import org.apache.james.jmap.core.CapabilityIdentifier.{CapabilityIdentifier, JMAP_CORE}
 import org.apache.james.jmap.core.Id.Id
 import org.apache.james.jmap.core.Invocation.{Arguments, MethodName}
-import org.apache.james.jmap.core.{AccountId, Invocation, SessionTranslator, UuidState}
+import org.apache.james.jmap.core.{AccountId, Invocation, JmapRfc8621Configuration, SessionTranslator, UuidState}
 import org.apache.james.jmap.json.ResponseSerializer
 import org.apache.james.jmap.method.{InvocationWithContext, MethodRequiringAccountId}
 import org.apache.james.jmap.routes.SessionSupplier
@@ -42,6 +42,7 @@ import reactor.core.scala.publisher.{SFlux, SMono}
 import scala.collection.immutable.TreeSet
 
 class PublicAssetGetMethod @Inject()(val publicAssetRepository: PublicAssetRepository,
+                                     val configuration: JmapRfc8621Configuration,
                                      val metricFactory: MetricFactory,
                                      val sessionTranslator: SessionTranslator,
                                      val sessionSupplier: SessionSupplier) extends MethodRequiringAccountId[PublicAssetGetRequest] {
@@ -53,6 +54,7 @@ class PublicAssetGetMethod @Inject()(val publicAssetRepository: PublicAssetRepos
   override def getRequest(mailboxSession: MailboxSession, invocation: Invocation): Either[Exception, PublicAssetGetRequest] =
     Serializer.deserializeGetRequest(invocation.arguments.value)
       .asEither.left.map(ResponseSerializer.asException)
+      .flatMap(request => request.validate(configuration).map(_ => request))
 
   override def doProcess(capabilities: Set[CapabilityIdentifier],
                          invocation: InvocationWithContext,
@@ -80,8 +82,8 @@ class PublicAssetGetMethod @Inject()(val publicAssetRepository: PublicAssetRepos
         assets.map(asset => toPublicAssetDTO(asset)),
         Seq.empty))
 
-  private def getSpecificAssets(username: Username, accountId: AccountId, ids: Set[Id]): SMono[PublicAssetGetResponse] = {
-    val parsedIds: Seq[Either[(String, IllegalArgumentException), PublicAssetId]] = ids.toSeq.map(id => PublicAssetIdFactory.from(id))
+  private def getSpecificAssets(username: Username, accountId: AccountId, ids: List[Id]): SMono[PublicAssetGetResponse] = {
+    val parsedIds: Seq[Either[(String, IllegalArgumentException), PublicAssetId]] = ids.distinct.map(id => PublicAssetIdFactory.from(id))
 
     val assetIds: Set[PublicAssetId] = TreeSet.from(parsedIds.flatMap(_.toOption))(Ordering.by(_.value))
 

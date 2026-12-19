@@ -56,6 +56,11 @@ from the blob id of the calendar file (.ics).
  - link:applicativeAccounts.adoc[com:linagora:params:applicative:accounts] tells clients whether a user can create applicative accounts, and where.
  - link:ecosystemDiscovery.adoc[Linagora ecosystem discovery] allows clients to discover Linagora ecosystem service URLs, application metadata, and feature flags.
 
+The `/get` methods of these extensions, as well as `TeamMailbox/revokeAccess`, accept at most `maxObjectsInGet` ids per call,
+as advertised by the `urn:ietf:params:jmap:core` capability: 500 by default, see `get.max.size` in `jmap.properties`.
+Calls with more ids, duplicates included, are rejected with the `requestTooLarge` error. `CalendarEventAttendance/get`,
+`EncryptedEmailFastView/get` and `EncryptedEmailDetailedView/get` have a limit of their own.
+
 === Standard JMAP extensions
 
 We furthermore expose the following JMAP specifications in TMail (implemented in James):

@@ -30,7 +30,7 @@ import org.apache.james.core.Username
 import org.apache.james.jmap.api.filtering.FilteringManagement
 import org.apache.james.jmap.core.CapabilityIdentifier.CapabilityIdentifier
 import org.apache.james.jmap.core.Invocation.{Arguments, MethodName}
-import org.apache.james.jmap.core.{Capability, CapabilityFactory, CapabilityProperties, Invocation, SessionTranslator, UrlPrefixes}
+import org.apache.james.jmap.core.{Capability, CapabilityFactory, CapabilityProperties, Invocation, JmapRfc8621Configuration, SessionTranslator, UrlPrefixes}
 import org.apache.james.jmap.method.{InvocationWithContext, Method, MethodRequiringAccountId}
 import org.apache.james.jmap.routes.SessionSupplier
 import org.apache.james.mailbox.MailboxSession
@@ -73,7 +73,8 @@ class FilterGetMethodModule extends AbstractModule {
   }
 }
 
-class FilterGetMethod @Inject()(val metricFactory: MetricFactory,
+class FilterGetMethod @Inject()(val configuration: JmapRfc8621Configuration,
+                                val metricFactory: MetricFactory,
                                 val sessionSupplier: SessionSupplier,
                                 val mailboxIdFactory: MailboxId.Factory,
                                 val sessionTranslator: SessionTranslator,
@@ -95,6 +96,7 @@ class FilterGetMethod @Inject()(val metricFactory: MetricFactory,
   override def getRequest(mailboxSession: MailboxSession, invocation: Invocation): Either[Exception, FilterGetRequest] =
     FilterSerializer(mailboxIdFactory).deserializeFilterGetRequest(invocation.arguments.value)
       .asEitherRequest
+      .flatMap(request => request.validate(configuration).map(_ => request))
 
   private def retrieveFiltersWithVersion(username: Username) : SMono[FilterWithVersion] =
     SMono.fromPublisher(filteringManagement.listRulesForUser(username))

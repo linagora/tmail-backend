@@ -19,11 +19,13 @@
 package com.linagora.tmail.james.jmap.model
 
 import org.apache.james.jmap.core.{AccountId, Properties, UuidState}
-import org.apache.james.jmap.method.WithAccountId
+import org.apache.james.jmap.method.{GetRequest, WithAccountId}
 
 case class LabelGetRequest(accountId: AccountId,
                            ids: Option[LabelIds],
-                           properties: Option[Properties]) extends WithAccountId {
+                           properties: Option[Properties]) extends WithAccountId with GetRequest {
+  override def idCount: Option[Int] = ids.map(_.list.size)
+
   def validateProperties: Either[IllegalArgumentException, Properties] =
     properties match {
       case None => Right(Label.allProperties)

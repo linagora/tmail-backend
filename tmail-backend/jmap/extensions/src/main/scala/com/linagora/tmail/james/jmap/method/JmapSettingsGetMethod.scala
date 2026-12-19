@@ -32,7 +32,7 @@ import org.apache.james.core.Username
 import org.apache.james.jmap.api.model.TypeName
 import org.apache.james.jmap.core.CapabilityIdentifier.{CapabilityIdentifier, JMAP_CORE}
 import org.apache.james.jmap.core.Invocation.{Arguments, MethodName}
-import org.apache.james.jmap.core.{Capability, CapabilityFactory, CapabilityProperties, Invocation, SessionTranslator, UrlPrefixes}
+import org.apache.james.jmap.core.{Capability, CapabilityFactory, CapabilityProperties, Invocation, JmapRfc8621Configuration, SessionTranslator, UrlPrefixes}
 import org.apache.james.jmap.json.ResponseSerializer
 import org.apache.james.jmap.method.{InvocationWithContext, Method, MethodRequiringAccountId}
 import org.apache.james.jmap.routes.SessionSupplier
@@ -90,6 +90,7 @@ class JmapSettingsMethodModule extends AbstractModule {
 
 class JmapSettingsGetMethod @Inject()(val jmapSettingsRepository: JmapSettingsRepository,
                                       val readOnlyPropertiesProvider: ReadOnlyPropertyProviderAggregator,
+                                      val configuration: JmapRfc8621Configuration,
                                       val metricFactory: MetricFactory,
                                       val sessionTranslator: SessionTranslator,
                                       val sessionSupplier: SessionSupplier) extends MethodRequiringAccountId[JmapSettingsGet] {
@@ -101,6 +102,7 @@ class JmapSettingsGetMethod @Inject()(val jmapSettingsRepository: JmapSettingsRe
   override def getRequest(mailboxSession: MailboxSession, invocation: Invocation): Either[Exception, JmapSettingsGet] =
     Serializer.deserializeGetRequest(invocation.arguments.value)
       .asEither.left.map(ResponseSerializer.asException)
+      .flatMap(request => request.validate(configuration).map(_ => request))
 
   override def doProcess(capabilities: Set[CapabilityIdentifier],
                          invocation: InvocationWithContext,
@@ -118,7 +120,7 @@ class JmapSettingsGetMethod @Inject()(val jmapSettingsRepository: JmapSettingsRe
   private def retrieveJmapSettings(username: Username, request: JmapSettingsGet): SFlux[JmapSettingsGetResult] =
     request.ids match {
       case None => retrieveJmapSettingsSingleton(username).flux()
-      case Some(ids) => SFlux.fromIterable(ids)
+      case Some(ids) => SFlux.fromIterable(ids.distinct)
         .flatMap(id => id match {
           case JmapSettingsObject.SETTING_SINGLETON_ID => retrieveJmapSettingsSingleton(username)
           case _ => SMono.just(JmapSettingsGetResult.notFound(id))

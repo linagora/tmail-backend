@@ -27,7 +27,7 @@ import org.apache.james.jmap.core.SetError.SetErrorDescription
 import org.apache.james.jmap.core.UnsignedInt.UnsignedInt
 import org.apache.james.jmap.core.{Id, Properties, SetError}
 import org.apache.james.jmap.mail.UnparsedMailboxId
-import org.apache.james.jmap.method.WithoutAccountId
+import org.apache.james.jmap.method.{GetRequest, WithoutAccountId}
 import org.apache.james.task.TaskId
 import org.apache.james.task.TaskManager.Status
 import play.api.libs.json.{JsObject, Json}
@@ -69,7 +69,9 @@ object FolderFilteringActionGetRequest {
 }
 
 case class FolderFilteringActionGetRequest(ids: FolderFilteringActionIds,
-                                           properties: Option[Properties]) extends WithoutAccountId {
+                                           properties: Option[Properties]) extends WithoutAccountId with GetRequest {
+  override def idCount: Option[Int] = Some(ids.list.size)
+
   def validateProperties: Either[IllegalArgumentException, Properties] =
     properties match {
       case None => Right(FolderFilteringActionGetRequest.allSupportedProperties)

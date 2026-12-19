@@ -89,6 +89,10 @@ trait TeamMailboxRevokeAccessMethodContract {
   }
 
   @Test
+  def shouldRejectMoreIdsThanGetMaxSize(): Unit =
+    GetMaxSizeFixture.assertMoreIdsThanGetMaxSizeAreRejected("TeamMailbox/revokeAccess", "com:linagora:params:jmap:team:mailboxes", bobAccountId)
+
+  @Test
   def shouldFailWhenMissingTeamMailboxCapability(): Unit = {
     val response = `given`
       .body(

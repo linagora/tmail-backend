@@ -30,7 +30,7 @@ import org.apache.james.jmap.core.Id.Id
 import org.apache.james.jmap.core.SetError.SetErrorDescription
 import org.apache.james.jmap.core.UnsignedInt.UnsignedInt
 import org.apache.james.jmap.core.{Id, Properties, SetError, UTCDate}
-import org.apache.james.jmap.method.WithoutAccountId
+import org.apache.james.jmap.method.{GetRequest, WithoutAccountId}
 import org.apache.james.task.TaskId
 import org.apache.james.task.TaskManager.Status
 import org.apache.james.vault.search.{Criterion, CriterionFactory, Query}
@@ -197,7 +197,9 @@ object EmailRecoveryActionGetRequest {
 }
 
 case class EmailRecoveryActionGetRequest(ids: EmailRecoveryActionIds,
-                                         properties: Option[Properties]) extends WithoutAccountId {
+                                         properties: Option[Properties]) extends WithoutAccountId with GetRequest {
+  override def idCount: Option[Int] = Some(ids.list.size)
+
   def validateProperties: Either[IllegalArgumentException, Properties] =
     properties match {
       case None => Right(EmailRecoveryActionGetRequest.allSupportedProperties)
