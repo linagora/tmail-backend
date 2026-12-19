@@ -26,6 +26,8 @@ import org.apache.james.jmap.api.model.IdentityId
 import org.apache.james.mailbox.MailboxSession
 import reactor.core.scala.publisher.{SFlux, SMono}
 
+import scala.collection.immutable.TreeSet
+
 class PublicAssetSetService @Inject()(val identityRepository: IdentityRepository,
                                       val publicAssetRepository: PublicAssetRepository,
                                       val publicAssetTotalSizeLimit: PublicAssetTotalSizeLimit) {
@@ -60,13 +62,16 @@ class PublicAssetSetService @Inject()(val identityRepository: IdentityRepository
         .`then`(SMono.just(publicAssetMetadata.size.value)), 1)
       .collectSeq().map(_.sum)
 
-  def listPublicAssetNeedToDelete(username: Username, existIdentityIds: Seq[IdentityId], sizeReleaseAsLeast: Long): SMono[Seq[PublicAssetMetadata]] =
+  def listPublicAssetNeedToDelete(username: Username, existIdentityIds: Seq[IdentityId], sizeReleaseAsLeast: Long): SMono[Seq[PublicAssetMetadata]] = {
+    val sortedIdentityIds: TreeSet[IdentityId] = TreeSet.from(existIdentityIds)(Ordering.by(_.id))
+
     SFlux(publicAssetRepository.listPublicAssetMetaDataOrderByIdAsc(username))
-      .filter(publicAssetMetadata => !publicAssetMetadata.identityIds.exists(identityId => existIdentityIds.contains(identityId)))
-      .scan((0L, Seq.empty[PublicAssetMetadata])) { case ((totalSize, acc), metadata) =>
+      .filter(publicAssetMetadata => !publicAssetMetadata.identityIds.exists(identityId => sortedIdentityIds.contains(identityId)))
+      .scan((0L, Vector.empty[PublicAssetMetadata])) { case ((totalSize, acc), metadata) =>
         (totalSize + metadata.size.value, acc :+ metadata)
       }
       .takeUntil { case (totalSize, _) => totalSize >= sizeReleaseAsLeast }
       .map { case (_, assetMetadataList) => assetMetadataList }
       .last()
+  }
 }
