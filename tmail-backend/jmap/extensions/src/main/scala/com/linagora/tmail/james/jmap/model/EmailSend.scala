@@ -38,6 +38,8 @@ import org.apache.james.mailbox.model.MessageId
 import org.apache.james.server.core.MimeMessageSource
 import play.api.libs.json.{JsError, JsObject, JsPath, JsSuccess, JsonValidationError}
 
+import scala.collection.immutable.{TreeMap, TreeSet}
+
 case class EmailSendCreationId(id: Id)
 
 case class EmailSendRequest(accountId: AccountId,
@@ -46,13 +48,13 @@ case class EmailSendRequest(accountId: AccountId,
                             onSuccessDestroyEmail: Option[List[EmailSendCreationId]]) extends WithAccountId {
 
   def validate: Either[IllegalArgumentException, EmailSendRequest] = {
-    val supportedCreationIds: List[EmailSendCreationId] = create.keys.toList
+    val supportedCreationIds: TreeSet[String] = TreeSet.from(create.keys.map(_.id.value))
 
     validateOnSuccessUpdateEmail(supportedCreationIds)
       .flatMap(_ => validateOnSuccessDestroyEmail(supportedCreationIds))
   }
 
-  private def validateOnSuccessUpdateEmail(supportedCreationIds: List[EmailSendCreationId]): Either[IllegalArgumentException, EmailSendRequest] =
+  private def validateOnSuccessUpdateEmail(supportedCreationIds: TreeSet[String]): Either[IllegalArgumentException, EmailSendRequest] =
     onSuccessUpdateEmail.getOrElse(Map())
       .keys
       .toList
@@ -60,19 +62,19 @@ case class EmailSendRequest(accountId: AccountId,
       .sequence
       .map(_ => this)
 
-  private def validateOnSuccessDestroyEmail(supportedCreationIds: List[EmailSendCreationId]): Either[IllegalArgumentException, EmailSendRequest] =
+  private def validateOnSuccessDestroyEmail(supportedCreationIds: TreeSet[String]): Either[IllegalArgumentException, EmailSendRequest] =
     onSuccessDestroyEmail.getOrElse(List())
       .map(id => validate(id, supportedCreationIds))
       .sequence
       .map(_ => this)
 
-  private def validate(creationId: EmailSendCreationId, supportedCreationIds: List[EmailSendCreationId]): Either[IllegalArgumentException, EmailSendCreationId] = {
+  private def validate(creationId: EmailSendCreationId, supportedCreationIds: TreeSet[String]): Either[IllegalArgumentException, EmailSendCreationId] = {
     if (creationId.id.value.startsWith("#")) {
       val realId: String = creationId.id.value.substring(1)
       val validatedId: Either[String, Id] = refineV[IdConstraint](realId)
       validatedId
         .left.map(s => new IllegalArgumentException(s))
-        .flatMap(id => if (supportedCreationIds.contains(EmailSendCreationId(id))) {
+        .flatMap(id => if (supportedCreationIds.contains(id.value)) {
           scala.Right(EmailSendCreationId(id))
         } else {
           Left(new IllegalArgumentException(s"${creationId.id} cannot be referenced in current method call"))
@@ -252,17 +254,16 @@ case class EmailSendResults(created: Option[Map[EmailSendCreationId, EmailSendCr
       val validatedId: Either[IllegalArgumentException, EmailSendCreationId] = Id.validate(realId).map(id => EmailSendCreationId(id))
       validatedId
         .left.map(s => new IllegalArgumentException(s))
-        .flatMap(id => retrieveMessageId(id)
-          .map(id => scala.Right(Some(id))).getOrElse(scala.Right(None)))
+        .map(creationId => createdMessageIds.get(creationId.id.value))
     } else {
       Left(new IllegalArgumentException(s"${creationId.id} cannot be retrieved as storage for EmailSend is not yet implemented"))
     }
 
-  private def retrieveMessageId(creationId: EmailSendCreationId): Option[MessageId] =
-    created.getOrElse(Map.empty).
-      filter(sentResult => sentResult._1.equals(creationId)).keys
-      .headOption
-      .flatMap(creationId => creationIdResolver.get(creationId))
+  private lazy val createdMessageIds: TreeMap[String, MessageId] =
+    TreeMap.from(created.getOrElse(Map.empty)
+      .keys
+      .flatMap(creationId => creationIdResolver.get(creationId)
+        .map(messageId => creationId.id.value -> messageId)))
 }
 
 case class EmailSendResponse(accountId: AccountId,
