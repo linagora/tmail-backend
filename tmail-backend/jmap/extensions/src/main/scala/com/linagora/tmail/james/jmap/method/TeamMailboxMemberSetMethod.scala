@@ -91,7 +91,7 @@ class TeamMailboxMemberSetMethod @Inject()(val teamMailboxRepository: TeamMailbo
     val r: SMono[TeamMailboxMemberSetResult] = for {
       requestWithValidSyntax <- validateSyntax(parsingRequestResult)
       presentMembers <- retrievePresentMembers(requestWithValidSyntax)
-      requestWithAuthorizationValidation <- validateAuthorizations(username, requestWithValidSyntax, presentMembers)
+      requestWithAuthorizationValidation <- validateAuthorizations(username, requestWithValidSyntax)
       requestWithUserExistenceValidation <- validateUsersExist(requestWithAuthorizationValidation)
       validatedRequest <- validateNoChangeToManagers(requestWithUserExistenceValidation, presentMembers)
       result <- updateMembers(validatedRequest)
@@ -127,15 +127,14 @@ class TeamMailboxMemberSetMethod @Inject()(val teamMailboxRepository: TeamMailbo
       .flatMap(usernames => SMono.error(NonExistingUsers(request.teamMailbox, usernames)))
       .defaultIfEmpty(request)
 
-  private def validateAuthorizations(username: Username, request: ParsingRequestSuccess, presentMembers: Map[Username, TeamMailboxMember]): SMono[ParsingRequestSuccess] =
-    presentMembers.get(username) match {
-      case Some(member) =>
-        member.role.value match {
-          case ManagerRole => SMono.just(request)
-          case _ => SMono.error(NotAuthorized(request.teamMailbox))
-        }
-      case None => SMono.error(TeamMailboxNotFoundException(request.teamMailbox))
-    }
+  private def validateAuthorizations(username: Username, request: ParsingRequestSuccess): SMono[ParsingRequestSuccess] =
+    SMono(teamMailboxRepository.memberRole(request.teamMailbox, username))
+      .map(role => role.value)
+      .switchIfEmpty(SMono.error(TeamMailboxNotFoundException(request.teamMailbox)))
+      .flatMap {
+        case ManagerRole => SMono.just(request)
+        case _ => SMono.error(NotAuthorized(request.teamMailbox))
+      }
 
   private def validateNoChangeToManagers(request: ParsingRequestSuccess,
                                          presentMembers: Map[Username, TeamMailboxMember]): SMono[ParsingRequestSuccess] =
