@@ -1166,6 +1166,17 @@ class IMAPTeamMailboxIntegrationTest {
             .isEqualTo(MailboxACL.Rfc4314Rights.of(List.of(MailboxACL.Right.Post)));
     }
 
+    @Test
+    void listMembersShouldNotReturnAUserWithoutAPositiveEntry(GuiceJamesServer server) throws Exception {
+        TestIMAPClient imapClient = managerOfMarketingWithMailReceptionDisabled(server);
+
+        assertThat(imapClient.sendCommand("SETACL #TeamMailbox.marketing -" + OTHER3.asString() + " lrsa"))
+            .contains("OK SETACL completed");
+
+        assertThat(CollectionConverters.asJava(server.getProbe(TeamMailboxProbe.class).listMembers(MARKETING_TEAM_MAILBOX)))
+            .containsOnly(MINISTER, SECRETARY);
+    }
+
     private void awaitToUpdateRightsByListener(TestIMAPClient imapClient, String mailboxPath) {
         calmlyAwait.untilAsserted(() -> assertThat(imapClient
             .sendCommand("MYRIGHTS " + mailboxPath))

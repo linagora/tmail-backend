@@ -36,6 +36,8 @@ import org.apache.james.mailbox.{MailboxManager, MailboxSession, SubscriptionMan
 import org.assertj.core.api.Assertions.{assertThat, assertThatCode, assertThatThrownBy}
 import org.assertj.core.api.SoftAssertions
 import org.junit.jupiter.api.{BeforeEach, Test}
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.{CsvSource, ValueSource}
 import org.reactivestreams.Publisher
 import reactor.core.scala.publisher.{SFlux, SMono}
 import reactor.core.scheduler.Schedulers
@@ -828,6 +830,81 @@ trait TeamMailboxRepositoryContract {
 
     assertThat(SFlux.fromPublisher(testee.listMembers(TEAM_MAILBOX_MARKETING)).collectSeq().block().asJava)
       .containsExactlyInAnyOrder(TeamMailboxMember.asMember(BOB), TeamMailboxMember.asReader(ANDRE))
+  }
+
+  @Test
+  def listMembersShouldNotReturnAUserWithoutAPositiveEntry(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+
+    setRootEntries("-" + BOB.asString -> "lrsa")
+
+    assertThat(SFlux.fromPublisher(testee.listMembers(TEAM_MAILBOX_MARKETING)).collectSeq().block().asJava)
+      .isEmpty()
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = Array(true, false))
+  def listMembersShouldReturnTheRoleGivenToTheMembersWhateverTheirNegativeEntry(negativeFirst: Boolean): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+
+    val entries = Seq(BOB.asString -> TeamMailboxRepositoryImpl.TEAM_MAILBOX_MEMBER_RIGHTS.serialize(), "-" + BOB.asString -> "lrsa")
+    setRootEntries((if (negativeFirst) entries.reverse else entries): _*)
+
+    assertThat(SFlux.fromPublisher(testee.listMembers(TEAM_MAILBOX_MARKETING)).collectSeq().block().asJava)
+      .containsExactly(TeamMailboxMember.asMember(BOB))
+  }
+
+  @ParameterizedTest
+  @CsvSource(value = Array(
+    "lrpstweikxa, , manager",
+    "lrpstweikxa, p, manager",
+    "lrpstweikxa, a, member",
+    "lrpstweikxa, ap, reader",
+    "lrpstweikxa, r, ",
+    "lr, , reader",
+    "p, , ",
+    " , lrsa, "))
+  def memberRoleShouldTellTheRoleFromThePositiveEntryLessTheNegativeOne(positive: String, negative: String, expected: String): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+
+    setRootEntries(Option(positive).map(BOB.asString -> _).toSeq ++ Option(negative).map("-" + BOB.asString -> _): _*)
+
+    assertThat(SMono(testee.memberRole(TEAM_MAILBOX_MARKETING, BOB)).map(_.value.toString).block())
+      .isEqualTo(expected)
+  }
+
+  @Test
+  def memberRoleShouldBeEmptyForTheAccountsOfTheTeamMailbox(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+
+    SoftAssertions.assertSoftly(softly => Seq(TEAM_MAILBOX_MARKETING.self, TEAM_MAILBOX_MARKETING.admin).foreach(account =>
+      softly.assertThat(SMono(testee.memberRole(TEAM_MAILBOX_MARKETING, account)).blockOption().isEmpty).as(account.asString).isTrue))
+  }
+
+  @Test
+  def memberRoleShouldBeEmptyWhenTheTeamMailboxDoesNotExist(): Unit =
+    assertThat(SMono(testee.memberRole(TEAM_MAILBOX_MARKETING, BOB)).blockOption().isEmpty).isTrue
+
+  @Test
+  def removeMemberShouldRevokeTheRightsOfAMemberAlsoHoldingANegativeEntry(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    SMono.fromPublisher(testee.addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asMember(BOB))).block()
+    val session: MailboxSession = mailboxManager.createSystemSession(TEAM_MAILBOX_MARKETING.owner)
+    TEAM_MAILBOX_MARKETING.defaultMailboxPaths.foreach(path => mailboxManager.applyRightsCommand(path,
+      MailboxACL.command.key(EntryKey.createUserEntryKey(BOB, true)).rights(MailboxACL.Rfc4314Rights.deserialize("lr")).asAddition(), session))
+
+    SMono.fromPublisher(testee.removeMember(TEAM_MAILBOX_MARKETING, BOB)).block()
+
+    SoftAssertions.assertSoftly(softly => TEAM_MAILBOX_MARKETING.defaultMailboxPaths.foreach(path =>
+      softly.assertThat(mailboxManager.listRights(path, session).getEntries.get(EntryKey.createUserEntryKey(BOB)))
+        .as(path.asString())
+        .isNull()))
+  }
+
+  private def setRootEntries(entries: (String, String)*): Unit = {
+    val acl: JavaMap[EntryKey, MailboxACL.Rfc4314Rights] = new java.util.LinkedHashMap()
+    entries.foreach { case (key, rights) => acl.put(EntryKey.deserialize(key), MailboxACL.Rfc4314Rights.deserialize(rights)) }
+    mailboxManager.setRights(TEAM_MAILBOX_MARKETING.mailboxPath, new MailboxACL(acl), mailboxManager.createSystemSession(TEAM_MAILBOX_MARKETING.owner))
   }
 
   @Test

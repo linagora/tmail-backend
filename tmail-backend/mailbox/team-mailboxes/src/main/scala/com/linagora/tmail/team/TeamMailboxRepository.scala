@@ -58,7 +58,11 @@ trait TeamMailboxRepository {
 
   def removeMember(teamMailbox: TeamMailbox, removeUser: Username): Publisher[Void]
 
+  /** The members with the role they were given, whatever the negative entries of the ACL. */
   def listMembers(teamMailbox: TeamMailbox): Publisher[TeamMailboxMember]
+
+  /** The role left to the user once the rights of its negative entry are taken off. Empty when it is not a member. */
+  def memberRole(teamMailbox: TeamMailbox, username: Username): Publisher[TeamMemberRole]
 
   def exists(teamMailbox: TeamMailbox): Publisher[Boolean]
 
@@ -297,7 +301,7 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
       .switchIfEmpty(SMono.error(TeamMailboxNotFoundException(teamMailbox)))
       .flatMap(_ => SMono(mailboxManager.listRightsReactive(teamMailbox.mailboxPath, session)))
       .flatMapIterable(mailboxACL => mailboxACL.getEntries.asScala)
-      .filter(entryKeyAndRights => NameType.user.equals(entryKeyAndRights._1.getNameType))
+      .filter(entryKeyAndRights => NameType.user.equals(entryKeyAndRights._1.getNameType) && !entryKeyAndRights._1.isNegative)
       .map(entryKeyAndRights => Username.of(entryKeyAndRights._1.getName) -> entryKeyAndRights._2)
       .distinct(usernameAndRights => usernameAndRights._1)
       .filter(usernameAndRights => !usernameAndRights._1.equals(teamMailbox.admin))
@@ -305,6 +309,25 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
       .filter(usernameAndRights => isMember(usernameAndRights._2))
       .map(usernameAndRights => TeamMailboxMember(username = usernameAndRights._1, role = getTeamMemberRole(usernameAndRights._2)))
   }
+
+  override def memberRole(teamMailbox: TeamMailbox, username: Username): Publisher[TeamMemberRole] =
+    rootACL(teamMailbox)
+      .filter(_ => !username.equals(teamMailbox.admin) && !username.equals(teamMailbox.self))
+      .map(mailboxACL => rightsOf(mailboxACL, EntryKey.createUserEntryKey(username))
+        .except(rightsOf(mailboxACL, EntryKey.createUserEntryKey(username, true))))
+      .filter(isMember)
+      .map(getTeamMemberRole)
+
+  // Empty when the team mailbox was deleted meanwhile
+  private def rootACL(teamMailbox: TeamMailbox): SMono[MailboxACL] =
+    SMono(mailboxManager.listRightsReactive(teamMailbox.mailboxPath, createSession(teamMailbox)))
+      .onErrorResume {
+        case _: MailboxNotFoundException => SMono.empty
+        case e => SMono.error(e)
+      }
+
+  private def rightsOf(mailboxACL: MailboxACL, key: EntryKey): MailboxACL.Rfc4314Rights =
+    mailboxACL.getEntries.getOrDefault(key, MailboxACL.NO_RIGHTS)
 
   private def isMember(rights: MailboxACL.Rfc4314Rights): Boolean =
     rights.list().containsAll(TEAM_MAILBOX_READER_RIGHTS.list())
@@ -318,10 +341,11 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
       TeamMemberRole(ReaderRole)
     }
 
+  // Reads the positive entry of the user only: its rights are revoked whatever its negative entry
   private def isUserInTeamMailbox(teamMailbox: TeamMailbox, checkUser: Username): SMono[Boolean] =
-    SFlux.fromPublisher(listTeamMailboxes(checkUser))
-      .filter(teamMailbox1 => teamMailbox1.equals(teamMailbox))
-      .hasElements
+    rootACL(teamMailbox)
+      .map(mailboxACL => isMember(rightsOf(mailboxACL, EntryKey.createUserEntryKey(checkUser))))
+      .defaultIfEmpty(false)
 
   def exists(teamMailbox: TeamMailbox): SMono[Boolean] =
     SMono.fromPublisher(mailboxManager.mailboxExists(teamMailbox.mailboxPath, createSession(teamMailbox)))

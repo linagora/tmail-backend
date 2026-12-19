@@ -74,6 +74,7 @@ class TeamMailboxMemberSetMethodTest {
 
   private def addUnknownUser(presentMember: TeamMailboxMember): String = {
     when(teamMailboxRepository.listMembers(TEAM_MAILBOX)).thenReturn(SFlux.just(presentMember))
+    when(teamMailboxRepository.memberRole(TEAM_MAILBOX, BOB)).thenReturn(SMono.justOrEmpty(Some(presentMember).filter(_.username.equals(BOB)).map(_.role)))
     when(usersRepository.containsReactive(UNKNOWN)).thenReturn(Mono.just(false))
 
     val request = TeamMailboxMemberSetRequest(AccountId.from(BOB).toOption.get,
