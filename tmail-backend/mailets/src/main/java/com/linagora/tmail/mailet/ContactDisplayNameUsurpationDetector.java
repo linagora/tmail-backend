@@ -71,7 +71,7 @@ public class ContactDisplayNameUsurpationDetector implements DisplayNameUsurpati
     // The contacts autocompleted for the longest token, before keeping the ones bearing the display name
     @VisibleForTesting
     static final int MAX_CANDIDATES = 256;
-    private static final Pattern JOINED_LETTERS = Pattern.compile("\\p{L}+(?:['’.]\\p{L}+)+");
+    private static final Pattern JOINED_LETTERS = Pattern.compile("\\p{L}++(?:['’.]\\p{L}++)++");
 
     private final EmailAddressContactSearchEngine contactSearchEngine;
 
