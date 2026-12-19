@@ -42,6 +42,7 @@ public class TeamMailboxRoutesModule extends AbstractModule {
     protected void configure() {
         Multibinder<Routes> routesMultibinder = Multibinder.newSetBinder(binder(), Routes.class);
         routesMultibinder.addBinding().to(TeamMailboxManagementRoutes.class);
+        routesMultibinder.addBinding().to(TeamMailboxRenameRoutes.class);
         routesMultibinder.addBinding().to(UserTeamMailboxRoutes.class);
         routesMultibinder.addBinding().to(TeamMailboxQuotaRoutes.class);
         routesMultibinder.addBinding().to(RecomputeQuotaTeamMailboxesRoutes.class);

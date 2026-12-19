@@ -29,6 +29,7 @@ import com.linagora.tmail.team.TeamMemberRole.{ManagerRole, MemberRole, ReaderRo
 import jakarta.inject.Inject
 import org.apache.james.UserEntityValidator
 import org.apache.james.core.{Domain, Username}
+import org.apache.james.mailbox.MailboxManager.{MailboxRenamedResult, RenameOption}
 import org.apache.james.mailbox.exception.{MailboxExistsException, MailboxNotFoundException}
 import org.apache.james.mailbox.model.MailboxACL.{EntryKey, NameType, Right}
 import org.apache.james.mailbox.model.search.{MailboxQuery, PrefixedWildcard}
@@ -47,6 +48,9 @@ trait TeamMailboxRepository {
   def createTeamMailbox(teamMailbox: TeamMailbox): Publisher[Void]
 
   def deleteTeamMailbox(teamMailbox: TeamMailbox): Publisher[Void]
+
+  // Within a domain: folders, messages, members and rights are kept. The quota and the JMAP identities are not handled here.
+  def renameTeamMailbox(from: TeamMailbox, to: TeamMailbox): Publisher[Void]
 
   def listTeamMailboxes(domain: Domain): Publisher[TeamMailbox]
 
@@ -160,6 +164,67 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
         case _: MailboxNotFoundException => SMono.empty
         case e => SMono.error(e)
       }
+
+  // Not transactional: the folders are renamed first, as their ids are kept nothing is lost if a following step fails.
+  override def renameTeamMailbox(from: TeamMailbox, to: TeamMailbox): Publisher[Void] = {
+    val session = createSession(from)
+    assertExists(from)
+      .`then`(assertCanBeRenamedTo(to))
+      .`then`(SMono.fromCallable(() => mailboxManager.renameMailbox(from.mailboxPath, to.mailboxPath, RenameOption.NONE, session).asScala.toSeq)
+        .subscribeOn(ReactorUtils.BLOCKING_CALL_WRAPPER))
+      .flatMap(renamedFolders => replaceSelfRights(from, to, renamedFolders, session)
+        .`then`(moveSubscriptions(from, to, renamedFolders, session)))
+      .`then`(SFlux.fromIterable(teamMailboxCallbackSetScala)
+        .flatMap(_.teamMailboxRenamed(from, to), ReactorUtils.DEFAULT_CONCURRENCY)
+        .`then`())
+      .`then`(SMono.empty)
+  }
+
+  private def assertExists(teamMailbox: TeamMailbox): SMono[Unit] =
+    exists(teamMailbox)
+      .filter(teamMailboxExists => teamMailboxExists)
+      .switchIfEmpty(SMono.error(TeamMailboxNotFoundException(teamMailbox)))
+      .`then`()
+
+  private def assertCanBeRenamedTo(to: TeamMailbox): SMono[Unit] =
+    exists(to)
+      .flatMap {
+        case true => SMono.error(TeamMailboxNameConflictException(s"'${to.asString()}' team-mailbox already exists"))
+        case false => SMono.fromCallable(() => teamMailboxEntityValidator.canCreate(to.self, ImmutableSet.of(TEAM_MAILBOX)))
+          .subscribeOn(ReactorUtils.BLOCKING_CALL_WRAPPER)
+          .flatMap(maybeValidationFailure => maybeValidationFailure.toScala
+            .fold(SMono.empty[Unit])(validationFailure => SMono.error(TeamMailboxNameConflictException(validationFailure.errorMessage))))
+      }
+
+  // The rights of the team address on its folders are named after it
+  private def replaceSelfRights(from: TeamMailbox, to: TeamMailbox, renamedFolders: Seq[MailboxRenamedResult], session: MailboxSession): SMono[Unit] =
+    SFlux.fromIterable(renamedFolders)
+      .map(_.getDestinationPath)
+      .concatMap(path => SMono(mailboxManager.applyRightsCommandReactive(path, MailboxACL.command.forUser(to.self).rights(MailboxACL.FULL_RIGHTS).asAddition(), session))
+        .`then`(SMono(mailboxManager.applyRightsCommandReactive(path, MailboxACL.command.forUser(from.self).rights(MailboxACL.FULL_RIGHTS).asRemoval(), session))))
+      .`then`()
+
+  // Members, extra senders and extra ACL users keep their subscriptions, under the new name
+  private def moveSubscriptions(from: TeamMailbox, to: TeamMailbox, renamedFolders: Seq[MailboxRenamedResult], session: MailboxSession): SMono[Unit] = {
+    val newPathByOldPath: Map[MailboxPath, MailboxPath] = renamedFolders.map(folder => folder.getOriginPath -> folder.getDestinationPath).toMap
+    val systemUsers = Set(to.owner, to.admin, from.self, to.self)
+    SFlux.fromIterable(newPathByOldPath.values)
+      .flatMap(path => SMono(mailboxManager.listRightsReactive(path, session)), ReactorUtils.DEFAULT_CONCURRENCY)
+      .flatMapIterable(_.getEntries.keySet().asScala)
+      .filter(entryKey => !entryKey.isNegative && NameType.user.equals(entryKey.getNameType))
+      .map(entryKey => Username.of(entryKey.getName))
+      .filter(user => !systemUsers.contains(user))
+      .distinct()
+      .flatMap(user => moveSubscriptions(mailboxManager.createSystemSession(user), newPathByOldPath), ReactorUtils.DEFAULT_CONCURRENCY)
+      .`then`()
+  }
+
+  private def moveSubscriptions(userSession: MailboxSession, newPathByOldPath: Map[MailboxPath, MailboxPath]): SMono[Unit] =
+    SFlux(subscriptionManager.subscriptionsReactive(userSession))
+      .filter(newPathByOldPath.contains)
+      .concatMap(oldPath => subscribeForMember(newPathByOldPath(oldPath), userSession)
+        .`then`(unSubscribeForMember(oldPath, userSession)))
+      .`then`()
 
   private def createSession(teamMailbox: TeamMailbox): MailboxSession =
     mailboxManager.createSystemSession(teamMailbox.owner)

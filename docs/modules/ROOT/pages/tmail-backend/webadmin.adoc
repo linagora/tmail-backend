@@ -72,6 +72,49 @@ Return codes:
 - `400` invalid alias or name
 - `404` the domain was not found
 
+=== Renaming a Team Mailbox
+
+....
+curl -XPOST http://ip:port/domains/domain.tld/team-mailboxes/marketting/rename/communication
+....
+
+Allows to rename a team mailbox, within its domain. Its email address changes accordingly: `marketting@domain.tld`
+becomes `communication@domain.tld`.
+
+Kept, under the new name:
+
+ - the folders and their messages: the mailbox ids do not change,
+ - the members and their roles, the extra senders, the extra ACL entries, the sub-addressing and mail reception settings,
+ - the subscriptions of the members, extra senders and extra ACL users,
+ - the quota limits and the current quota usage,
+ - the JMAP identities of the users using the team mailbox address, their custom names and signatures included. The
+ identities named after the team mailbox are renamed.
+
+Not handled:
+
+ - the old address is not kept: mails sent to it are rejected. Add an alias from the old address to the new one to keep
+ receiving them.
+ - the messages of the deleted messages vault are not moved: they stay stored under the old address, and the team mailbox
+ vault routes of the new name do not see them.
+
+The renaming is not atomic. The folders are renamed first, then the related data. The JMAP identities keep their ids,
+except the edited server-set identities of the team mailbox address, which get the server-set id of the new address.
+
+The current quota usage is moved along with the folders, then recomputed: a failure of this recomputation is logged and
+does not fail the renaming. Run the team mailbox quota recomputation task to repair the usage. The usage left on the
+quota root of the old name is then released: a failure there is logged too and does not fail the renaming. This usage is
+not read while no team mailbox holds the old name; the recomputation task repairs it once a team mailbox is created with
+this name again.
+
+Return codes:
+
+ - `204` the team mailbox was renamed
+ - `400` invalid name or new name
+ - `404` the team mailbox does not exist
+ - `409` the new name is used by another entity (team mailbox, user, group, or an alias)
+ - `500` the renaming failed and may have been partially applied: see the logs. Check the state of both the old and the
+ new team mailbox before recovering.
+
 === Listing members of a Team Mailbox
 
 ....
