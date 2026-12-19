@@ -26,7 +26,6 @@ import java.util.Optional;
 
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
-import jakarta.mail.internet.MimeUtility;
 
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -115,7 +114,7 @@ public final class ITIPSenderMismatchWarning {
 
     // The fields of a X-TWP-Message are space separated: level:<level> code:<code> <fallback text>
     private static boolean isOwnWarning(String twpMessage) {
-        return Arrays.stream(StringUtils.split(MimeUtility.unfold(twpMessage)))
+        return Arrays.stream(StringUtils.split(HeaderFields.unfold(twpMessage)))
             .limit(2)
             .anyMatch(("code:" + WARNING_CODE)::equalsIgnoreCase);
     }
