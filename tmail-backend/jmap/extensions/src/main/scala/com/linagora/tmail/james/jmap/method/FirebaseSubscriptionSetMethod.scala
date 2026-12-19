@@ -27,7 +27,7 @@ import eu.timepit.refined.auto._
 import jakarta.inject.Inject
 import org.apache.james.jmap.core.CapabilityIdentifier.{CapabilityIdentifier, JMAP_CORE}
 import org.apache.james.jmap.core.Invocation.{Arguments, MethodName}
-import org.apache.james.jmap.core.{ClientId, Invocation, ServerId}
+import org.apache.james.jmap.core.{ClientId, Invocation, JmapRfc8621Configuration, ServerId}
 import org.apache.james.jmap.method.{InvocationWithContext, MethodWithoutAccountId}
 import org.apache.james.jmap.routes.{ProcessingContext, SessionSupplier}
 import org.apache.james.lifecycle.api.Startable
@@ -40,13 +40,15 @@ class FirebaseSubscriptionSetMethod @Inject()(val serializer: FirebaseSubscripti
                                               val updatePerformer: FirebaseSubscriptionSetUpdatePerformer,
                                               val deletePerformer: FirebaseSubscriptionSetDeletePerformer,
                                               val metricFactory: MetricFactory,
-                                              val sessionSupplier: SessionSupplier) extends MethodWithoutAccountId[FirebaseSubscriptionSetRequest] with Startable {
+                                              val sessionSupplier: SessionSupplier,
+                                              val configuration: JmapRfc8621Configuration) extends MethodWithoutAccountId[FirebaseSubscriptionSetRequest] with Startable {
 
   override val requiredCapabilities: Set[CapabilityIdentifier] = Set(JMAP_CORE, LINAGORA_FIREBASE)
   override val methodName: MethodName = MethodName("FirebaseRegistration/set")
 
   override def getRequest(invocation: Invocation): Either[Exception, FirebaseSubscriptionSetRequest] =
     serializer.deserializeFirebaseSubscriptionSetRequest(invocation.arguments.value).asEitherRequest
+      .flatMap(request => request.validate(configuration).map(_ => request))
 
   override def doProcess(capabilities: Set[CapabilityIdentifier], invocation: InvocationWithContext, mailboxSession: MailboxSession, request: FirebaseSubscriptionSetRequest): Publisher[InvocationWithContext] =
     for {

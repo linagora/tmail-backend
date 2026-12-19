@@ -31,7 +31,7 @@ import org.apache.james.core.Username
 import org.apache.james.jmap.core.CapabilityIdentifier.{CapabilityIdentifier, JMAP_CORE, JMAP_MAIL}
 import org.apache.james.jmap.core.Invocation.{Arguments, MethodName}
 import org.apache.james.jmap.core.SetError.SetErrorDescription
-import org.apache.james.jmap.core.{Invocation, SessionTranslator}
+import org.apache.james.jmap.core.{Invocation, JmapRfc8621Configuration, SessionTranslator}
 import org.apache.james.jmap.json.ResponseSerializer
 import org.apache.james.jmap.method.{InvocationWithContext, MethodRequiringAccountId}
 import org.apache.james.jmap.routes.SessionSupplier
@@ -55,7 +55,8 @@ class TeamMailboxMemberSetMethod @Inject()(val teamMailboxRepository: TeamMailbo
                                            val usersRepository: UsersRepository,
                                            val metricFactory: MetricFactory,
                                            val sessionTranslator: SessionTranslator,
-                                           val sessionSupplier: SessionSupplier) extends MethodRequiringAccountId[TeamMailboxMemberSetRequest] {
+                                           val sessionSupplier: SessionSupplier,
+                                           val configuration: JmapRfc8621Configuration) extends MethodRequiringAccountId[TeamMailboxMemberSetRequest] {
 
   override val methodName: Invocation.MethodName = MethodName("TeamMailboxMember/set")
 
@@ -64,6 +65,7 @@ class TeamMailboxMemberSetMethod @Inject()(val teamMailboxRepository: TeamMailbo
   override def getRequest(mailboxSession: MailboxSession, invocation: Invocation): Either[Exception, TeamMailboxMemberSetRequest] =
     Serializer.deserializeSetRequest(invocation.arguments.value)
       .asEither.left.map(ResponseSerializer.asException)
+      .flatMap(request => request.validate(configuration).map(_ => request))
 
   override def doProcess(capabilities: Set[CapabilityIdentifier],
                          invocation: InvocationWithContext,

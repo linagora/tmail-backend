@@ -112,6 +112,11 @@ trait LinagoraForwardSetMethodContract {
   }
 
   @Test
+  def shouldRejectMoreObjectsThanSetMaxSize(): Unit =
+    SetMaxSizeFixture.assertMoreObjectsThanSetMaxSizeAreRejected("Forward/set", "com:linagora:params:jmap:forward",
+      count => s"""{"accountId": "$bobAccountId", "destroy": [${(1 to count).map(i => s""""id$i"""").mkString(",")}]}""")
+
+  @Test
   def forwardSetShouldFailWhenWrongAccountId(): Unit = {
     val request: String =
       """{

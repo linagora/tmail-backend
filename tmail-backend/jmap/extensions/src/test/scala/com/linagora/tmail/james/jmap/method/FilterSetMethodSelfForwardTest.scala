@@ -33,7 +33,7 @@ class FilterSetMethodSelfForwardTest {
   private val serializer = new FilterSerializer(idFactory)
   private val session = MailboxSessionUtil.create(Username.of("bob@domain.tld"))
   // validateRules only reads the session user
-  private val method = new FilterSetMethod(null, null, null, null, idFactory, null)
+  private val method = new FilterSetMethod(null, null, null, null, idFactory, null, null)
 
   private def updateForwardingTo(address: String): Update =
     serializer.deserializeFilterSetRequest(Json.parse(

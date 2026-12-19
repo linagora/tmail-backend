@@ -27,7 +27,7 @@ import org.apache.james.jmap.core.AccountId
 import org.apache.james.jmap.core.Id.Id
 import org.apache.james.jmap.core.SetError.{SetErrorDescription, SetErrorType, forbiddenValue, invalidArgumentValue, serverFailValue, stateMismatchValue}
 import org.apache.james.jmap.mail.Name
-import org.apache.james.jmap.method.WithAccountId
+import org.apache.james.jmap.method.{SetRequest, WithAccountId}
 import play.api.libs.json.{JsArray, JsObject}
 
 import scala.jdk.CollectionConverters._
@@ -38,7 +38,9 @@ case class FilterSetRequest(accountId: AccountId,
                             ifInState: Option[FilterState],
                             update: Option[Map[String, Update]],
                             create: Option[Map[String, JsArray]],
-                            destroy: Option[Seq[String]]) extends WithAccountId {
+                            destroy: Option[Seq[String]]) extends WithAccountId with SetRequest {
+  override def idCount: Int = create.fold(0)(_.size) + update.fold(0)(_.size) + destroy.fold(0)(_.size)
+
   def parseUpdate(): Map[String, Either[IllegalArgumentException, Update]] =
   update.getOrElse(Map())
     .map({

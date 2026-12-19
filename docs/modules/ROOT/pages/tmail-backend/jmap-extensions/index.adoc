@@ -61,6 +61,10 @@ as advertised by the `urn:ietf:params:jmap:core` capability: 500 by default, see
 Calls with more ids, duplicates included, are rejected with the `requestTooLarge` error. `CalendarEventAttendance/get`,
 `EncryptedEmailFastView/get` and `EncryptedEmailDetailedView/get` have a limit of their own.
 
+Likewise, `FirebaseRegistration/set`, `TeamMailboxMember/set`, `Filter/set` and `Forward/set` accept at most `maxObjectsInSet`
+objects per call, creations, updates and destructions together: 500 by default, see `set.max.size` in `jmap.properties`.
+`TeamMailboxMember/set` counts the team mailboxes, not their members.
+
 === Standard JMAP extensions
 
 We furthermore expose the following JMAP specifications in TMail (implemented in James):

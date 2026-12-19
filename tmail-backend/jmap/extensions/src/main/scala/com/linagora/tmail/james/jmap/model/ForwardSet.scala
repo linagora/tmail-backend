@@ -22,14 +22,15 @@ import com.linagora.tmail.james.jmap.json.ForwardSerializer
 import com.linagora.tmail.james.jmap.method.AsEitherRequest
 import org.apache.james.jmap.core.SetError.{SetErrorDescription, SetErrorType, invalidArgumentValue, invalidPatchValue, serverFailValue}
 import org.apache.james.jmap.core.{AccountId, UuidState}
-import org.apache.james.jmap.method.WithAccountId
+import org.apache.james.jmap.method.{SetRequest, WithAccountId}
 import org.apache.james.rrt.api.RecipientRewriteTableException
 import play.api.libs.json.JsObject
 
 case class ForwardSetRequest(accountId: AccountId,
                              update: Option[Map[String, ForwardSetPatchObject]],
                              create: Option[Map[String, JsObject]],
-                             destroy: Option[Seq[String]]) extends WithAccountId {
+                             destroy: Option[Seq[String]]) extends WithAccountId with SetRequest {
+  override def idCount: Int = create.fold(0)(_.size) + update.fold(0)(_.size) + destroy.fold(0)(_.size)
 
   def parseUpdateRequest(): Map[String, Either[IllegalArgumentException, ForwardSetPatchObject]] =
     update.getOrElse(Map())
