@@ -23,7 +23,7 @@ import java.util.{Set => JavaSet}
 import com.google.common.collect.ImmutableSet
 import com.linagora.tmail.team.TeamMailbox.TEAM_MAILBOX_ADMIN_LOCAL_PART
 import com.linagora.tmail.team.TeamMailboxNameSpace.TEAM_MAILBOX_NAMESPACE
-import com.linagora.tmail.team.TeamMailboxRepositoryImpl.{BASIC_TEAM_MAILBOX_RIGHTS, TEAM_MAILBOX_MANAGER_RIGHTS, TEAM_MAILBOX_MEMBER_RIGHTS, TEAM_MAILBOX_MEMBER_RIGHTS_DELETE, TEAM_MAILBOX_QUERY, TEAM_MAILBOX_READER_RIGHTS}
+import com.linagora.tmail.team.TeamMailboxRepositoryImpl.{BASIC_TEAM_MAILBOX_RIGHTS, TEAM_MAILBOX_MANAGER_RIGHTS, TEAM_MAILBOX_MEMBER_RIGHTS, TEAM_MAILBOX_MEMBER_RIGHTS_DELETE, TEAM_MAILBOX_QUERY, TEAM_MAILBOX_READER_RIGHTS, rightsOf}
 import com.linagora.tmail.team.TeamMailboxUserEntityValidator.TEAM_MAILBOX
 import com.linagora.tmail.team.TeamMemberRole.{ManagerRole, MemberRole, ReaderRole}
 import jakarta.inject.Inject
@@ -102,6 +102,14 @@ object TeamMailboxRepositoryImpl {
 
   val TEAM_MAILBOX_MEMBER_RIGHTS_DELETE: MailboxACL.Rfc4314Rights =
     TEAM_MAILBOX_MANAGER_RIGHTS.union(new MailboxACL.Rfc4314Rights(Right.DeleteMailbox))
+
+  // The rights of the positive entry of a user, less the ones of its negative entry
+  def rightsOf(mailboxACL: MailboxACL, username: Username): MailboxACL.Rfc4314Rights =
+    rightsOf(mailboxACL, username.asString)
+
+  def rightsOf(mailboxACL: MailboxACL, name: String): MailboxACL.Rfc4314Rights =
+    mailboxACL.getEntries.getOrDefault(EntryKey.createUserEntryKey(name), MailboxACL.NO_RIGHTS)
+      .except(mailboxACL.getEntries.getOrDefault(EntryKey.createUserEntryKey(name, true), MailboxACL.NO_RIGHTS))
 
   // A bare name prefix also matches the folders of `teamX` when listing `team`
   def belongsTo(path: MailboxPath, teamMailbox: TeamMailbox): Boolean =
@@ -378,8 +386,7 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
   override def memberRole(teamMailbox: TeamMailbox, username: Username): Publisher[TeamMemberRole] =
     rootACL(teamMailbox)
       .filter(_ => !username.equals(teamMailbox.admin) && !username.equals(teamMailbox.self))
-      .map(mailboxACL => rightsOf(mailboxACL, EntryKey.createUserEntryKey(username))
-        .except(rightsOf(mailboxACL, EntryKey.createUserEntryKey(username, true))))
+      .map(mailboxACL => rightsOf(mailboxACL, username))
       .filter(isMember)
       .map(getTeamMemberRole)
 
@@ -390,9 +397,6 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
         case _: MailboxNotFoundException => SMono.empty
         case e => SMono.error(e)
       }
-
-  private def rightsOf(mailboxACL: MailboxACL, key: EntryKey): MailboxACL.Rfc4314Rights =
-    mailboxACL.getEntries.getOrDefault(key, MailboxACL.NO_RIGHTS)
 
   private def isMember(rights: MailboxACL.Rfc4314Rights): Boolean =
     rights.list().containsAll(TEAM_MAILBOX_READER_RIGHTS.list())
@@ -409,7 +413,7 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
   // Reads the positive entry of the user only: its rights are revoked whatever its negative entry
   private def isUserInTeamMailbox(teamMailbox: TeamMailbox, checkUser: Username): SMono[Boolean] =
     rootACL(teamMailbox)
-      .map(mailboxACL => isMember(rightsOf(mailboxACL, EntryKey.createUserEntryKey(checkUser))))
+      .map(mailboxACL => Option(mailboxACL.getEntries.get(EntryKey.createUserEntryKey(checkUser))).exists(isMember))
       .defaultIfEmpty(false)
 
   def exists(teamMailbox: TeamMailbox): SMono[Boolean] =

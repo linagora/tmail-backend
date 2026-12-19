@@ -23,7 +23,6 @@ import java.lang
 import jakarta.inject.{Inject, Named}
 import org.apache.james.core.{MailAddress, Username}
 import org.apache.james.mailbox.MailboxManager
-import org.apache.james.mailbox.model.MailboxACL
 import org.apache.james.mailbox.model.MailboxACL.Right
 import org.apache.james.rrt.api.AliasReverseResolver
 import org.apache.james.rrt.lib.CanSendFromImpl
@@ -39,9 +38,8 @@ class TMailCanSendFrom @Inject()(aliasReverseResolver: AliasReverseResolver,
                                  @Named("mailboxmanager") mailboxManager: MailboxManager) extends CanSendFromImpl(aliasReverseResolver) {
   private def hasPostRight(user: Username, teamMailbox: TeamMailbox): SMono[Boolean] = {
     val session = mailboxManager.createSystemSession(teamMailbox.admin)
-    val userKey = MailboxACL.EntryKey.createUserEntryKey(user)
     SMono.fromPublisher(mailboxManager.listRightsReactive(teamMailbox.mailboxPath, session))
-      .map(acl => Option(acl.getEntries.get(userKey)).exists(_.contains(Right.Post)))
+      .map(acl => TeamMailboxRepositoryImpl.rightsOf(acl, user).contains(Right.Post))
       .onErrorResume(_ => SMono.just(false))
   }
 

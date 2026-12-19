@@ -59,6 +59,7 @@ import org.apache.james.mailbox.inmemory.manager.InMemoryIntegrationResources;
 import org.apache.james.mailbox.model.MailboxACL;
 import org.apache.james.mailbox.model.MailboxPath;
 import org.apache.james.mailbox.store.StoreSubscriptionManager;
+import org.apache.james.mailbox.store.mail.MailboxMapper;
 import org.apache.james.metrics.api.NoopGaugeRegistry;
 import org.apache.james.metrics.tests.RecordingMetricFactory;
 import org.apache.james.rrt.api.CanSendFrom;
@@ -519,6 +520,81 @@ public class IdentityProvisionListenerTest {
             .block();
 
         assertThat(identities).hasSize(1);
+    }
+
+    @Test
+    void shouldProvisionTeamMailboxIdentityOnceTheNegativePostEntryIsRemoved() throws Exception {
+        TeamMailbox teamMailbox = TeamMailbox.asTeamMailbox(new MailAddress("marketing@james.org")).get();
+        Mono.from(teamMailboxRepository.createTeamMailbox(teamMailbox)).block();
+        apply(teamMailbox, negativePostEntry().asAddition());
+
+        addMember(teamMailbox, TeamMailboxMember.asMember(USER1));
+        assertThat(teamMailboxIdentities(USER1, teamMailbox)).isEmpty();
+
+        apply(teamMailbox, negativePostEntry().asRemoval());
+        assertThat(teamMailboxIdentities(USER1, teamMailbox))
+            .filteredOn(Identity::mayDelete)
+            .hasSize(1);
+    }
+
+    @Test
+    void shouldRemoveTeamMailboxIdentityWhenANegativePostEntryIsAdded() throws Exception {
+        TeamMailbox teamMailbox = TeamMailbox.asTeamMailbox(new MailAddress("marketing@james.org")).get();
+        Mono.from(teamMailboxRepository.createTeamMailbox(teamMailbox)).block();
+        addMember(teamMailbox, TeamMailboxMember.asMember(USER1));
+
+        apply(teamMailbox, negativePostEntry().asAddition());
+
+        assertThat(teamMailboxIdentities(USER1, teamMailbox)).isEmpty();
+    }
+
+    @Test
+    void shouldProvisionTheOtherUsersAddedAlongAUserWithANegativePostEntry() throws Exception {
+        TeamMailbox teamMailbox = TeamMailbox.asTeamMailbox(new MailAddress("marketing@james.org")).get();
+        Mono.from(teamMailboxRepository.createTeamMailbox(teamMailbox)).block();
+        apply(teamMailbox, negativePostEntry().asAddition());
+        MailboxSession session = mailboxManager.createSystemSession(teamMailbox.owner());
+        MailboxACL.Rfc4314Rights post = new MailboxACL.Rfc4314Rights(MailboxACL.Right.Post);
+
+        mailboxManager.setRights(teamMailbox.mailboxPath(),
+            mailboxManager.listRights(teamMailbox.mailboxPath(), session)
+                .union(MailboxACL.EntryKey.createUserEntryKey(USER1), post)
+                .union(MailboxACL.EntryKey.createUserEntryKey(USER2), post),
+            session);
+
+        assertThat(teamMailboxIdentities(USER1, teamMailbox)).isEmpty();
+        assertThat(teamMailboxIdentities(USER2, teamMailbox))
+            .filteredOn(Identity::mayDelete)
+            .hasSize(1);
+    }
+
+    @Test
+    void shouldProvisionTeamMailboxIdentityWhenAnotherEntryIsNotAUsername() throws Exception {
+        TeamMailbox teamMailbox = TeamMailbox.asTeamMailbox(new MailAddress("marketing@james.org")).get();
+        Mono.from(teamMailboxRepository.createTeamMailbox(teamMailbox)).block();
+        MailboxMapper mapper = mailboxManager.getMapperFactory().getMailboxMapper(mailboxManager.createSystemSession(teamMailbox.owner()));
+        mapper.findMailboxByPath(teamMailbox.mailboxPath())
+            .flatMap(mailbox -> mapper.updateACL(mailbox, MailboxACL.command()
+                .key(MailboxACL.EntryKey.createUserEntryKey("a@b@c"))
+                .rights(new MailboxACL.Rfc4314Rights(MailboxACL.Right.Post))
+                .asAddition()))
+            .block();
+
+        addMember(teamMailbox, TeamMailboxMember.asMember(USER1));
+
+        assertThat(teamMailboxIdentities(USER1, teamMailbox))
+            .filteredOn(Identity::mayDelete)
+            .hasSize(1);
+    }
+
+    private MailboxACL.ACLCommand.Builder negativePostEntry() throws Exception {
+        return MailboxACL.command()
+            .key(MailboxACL.EntryKey.createUserEntryKey(USER1, true))
+            .rights(MailboxACL.Right.Post);
+    }
+
+    private void apply(TeamMailbox teamMailbox, MailboxACL.ACLCommand command) throws Exception {
+        mailboxManager.applyRightsCommand(teamMailbox.mailboxPath(), command, mailboxManager.createSystemSession(teamMailbox.admin()));
     }
 
     @Test
