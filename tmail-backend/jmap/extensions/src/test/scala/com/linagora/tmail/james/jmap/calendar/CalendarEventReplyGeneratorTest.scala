@@ -20,6 +20,7 @@ package com.linagora.tmail.james.jmap.calendar
 
 import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
+import java.time.Duration
 import java.time.temporal.Temporal
 import java.util.stream.Stream
 
@@ -32,6 +33,7 @@ import org.apache.james.core.MailAddress
 import org.assertj.core.api.Assertions.{assertThat, assertThatCode, assertThatThrownBy}
 import org.assertj.core.api.SoftAssertions.assertSoftly
 import org.assertj.core.api.ThrowableAssert
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.{Arguments, MethodSource, ValueSource}
@@ -503,6 +505,17 @@ class CalendarEventReplyGeneratorTest {
       AttendeeReply(new MailAddress("bob@james.org"), PartStat.ACCEPTED))
 
     assertThat(organizerParameter(reparse(reply), Parameter.CN).toJava).contains("Alice \"Al\" Smith")
+  }
+
+  @Test
+  def replyShouldStripSurroundingDoubleQuotesOfOrganizerCnInLinearTime(): Unit = {
+    val innerDoubleQuotes: String = "^'" * 100000
+    val request: Calendar = requestWithOrganizer("ORGANIZER;CN=\"^'x" + innerDoubleQuotes + "x^'\":mailto:alice@example.com")
+
+    val reply: Calendar = assertTimeoutPreemptively(Duration.ofSeconds(5),
+      () => testee.generate(request, AttendeeReply(new MailAddress("bob@james.org"), PartStat.ACCEPTED)))
+
+    assertThat(organizerParameter(reply, Parameter.CN).toJava).contains("x" + "\"" * 100000 + "x")
   }
 
   @Test
