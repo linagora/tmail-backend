@@ -36,6 +36,7 @@ import org.apache.james.metrics.api.MetricFactory
 import org.apache.james.mime4j.dom.Message
 import org.apache.james.mime4j.message.DefaultMessageBuilder
 import org.apache.james.mime4j.stream.MimeConfig
+import org.apache.james.util.ReactorUtils
 import org.apache.james.util.mime.MessageContentExtractor
 import org.reactivestreams.Publisher
 import play.api.libs.json._
@@ -127,5 +128,5 @@ class AiSuggestionMethod @Inject()(val aiBotService: AIRedactionalHelper,
       val mimeMessage: Message = messageBuilder.parseMessage(messageResult.getFullContent.getInputStream)
       val extractor = new MessageContentExtractor().extract(mimeMessage)
       extractor.getTextBody
-    })
+    }).subscribeOn(ReactorUtils.BLOCKING_CALL_WRAPPER)
 }
