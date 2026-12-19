@@ -31,6 +31,8 @@ import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
 
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
@@ -56,6 +58,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import com.linagora.tmail.james.jmap.contact.ContactFields;
 import com.linagora.tmail.james.jmap.contact.InMemoryEmailAddressContactSearchEngine;
 
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 class ContactSuspiciousDisplayNameTest {
@@ -84,6 +87,21 @@ class ContactSuspiciousDisplayNameTest {
         Collection<MailAddress> matched = testee.match(mail("John Doe", ATTACKER, BOB));
 
         assertThat(matched).isEmpty();
+    }
+
+    @Test
+    void detectorShouldSupportALongWordOfJoinedLetters() {
+        personalContact(BOB, EXTERNAL_JOHN, "John", "Doe");
+        List<String> tokens = List.of("John", "Doe");
+        List<String> rawWords = List.of("John", "Doe", "a" + ".a".repeat(50_000));
+        DisplayNameUsurpationDetector.Sender sender = new DisplayNameUsurpationDetector.Sender(tokens, tokens, rawWords,
+            Optional.of(ATTACKER), new DisplayNameUsurpationDetector.Origin.External());
+
+        List<MailAddress> suspicious = Flux.from(new ContactDisplayNameUsurpationDetector(contacts).suspiciousRecipients(sender, List.of(BOB)))
+            .collectList()
+            .block();
+
+        assertThat(suspicious).containsOnly(BOB);
     }
 
     @Test
