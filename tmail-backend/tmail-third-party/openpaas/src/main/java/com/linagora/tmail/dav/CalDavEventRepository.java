@@ -24,21 +24,16 @@ import static org.apache.james.util.ReactorUtils.DEFAULT_CONCURRENCY;
 import java.io.ByteArrayInputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
 
 import jakarta.inject.Inject;
-import jakarta.mail.internet.AddressException;
-import jakarta.mail.internet.InternetAddress;
-import jakarta.mail.internet.MimeUtility;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.apache.james.core.MailAddress;
-import org.apache.james.core.MaybeSender;
 import org.apache.james.core.Username;
 import org.apache.james.jmap.mail.BlobId;
 import org.apache.james.mailbox.MailboxSession;
@@ -350,15 +345,7 @@ public class CalDavEventRepository implements CalendarEventRepository {
         return Streams.stream(message.getHeaders().headers())
             .filter(header -> header.getName().equalsIgnoreCase("From"))
             .findFirst()
-            .flatMap(header -> {
-                try {
-                    return Arrays.stream(InternetAddress.parseHeader(MimeUtility.unfold(header.getValue()), false))
-                        .findFirst()
-                        .flatMap(address -> MaybeSender.getMailSender(address.getAddress()).asOptional());
-                } catch (AddressException e) {
-                    return Optional.empty();
-                }
-            });
+            .flatMap(header -> FromField.firstAddress(header.getValue()));
     }
 
     // Signals, from within the calendar object updater, that the fetched version is cancelled and must not be written

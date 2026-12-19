@@ -1180,7 +1180,8 @@ class CalDavEventRepositoryTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"", "not-an-email", "broken <address"})
+    @ValueSource(strings = {"", "not-an-email", "broken <address", "organizer@open-paas.org <organizer@open-paas.org>",
+        "Organizer (team <organizer@open-paas.org>", "Organizer \"team <organizer@open-paas.org>"})
     void setAttendanceStatusShouldNotImportWhenTheMailHasAnInvalidFrom(String from) {
         String uid = UUID.randomUUID().toString();
         setupCalendarResolver(uid);
