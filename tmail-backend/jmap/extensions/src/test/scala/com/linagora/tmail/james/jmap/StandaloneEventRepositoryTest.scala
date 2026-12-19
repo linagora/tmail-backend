@@ -21,9 +21,17 @@ package com.linagora.tmail.james.jmap
 import java.util
 
 import com.google.common.collect.ImmutableList
+import com.linagora.tmail.james.jmap.method.{CalendarEventAttendanceGetMethod, CalendarEventAttendanceGetRequest}
 import com.linagora.tmail.james.jmap.model.{CalendarEventAttendanceResults, EventAttendanceStatusEntry}
+import eu.timepit.refined.api.Refined
+import eu.timepit.refined.types.string.NonEmptyString
 import jakarta.mail.Flags
-import org.apache.james.jmap.mail.{BlobId, PartId}
+import org.apache.james.jmap.core.Invocation.{Arguments, MethodCallId, MethodName}
+import org.apache.james.jmap.core.{AccountId, Invocation}
+import org.apache.james.jmap.mail.MDNParse.UnparsedBlobId
+import org.apache.james.jmap.mail.{BlobId, BlobIds, PartId}
+import org.apache.james.jmap.method.InvocationWithContext
+import org.apache.james.jmap.routes.ProcessingContext
 import org.apache.james.mailbox.exception.MailboxException
 import org.apache.james.mailbox.fixture.MailboxFixture
 import org.apache.james.mailbox.fixture.MailboxFixture.ALICE
@@ -32,9 +40,12 @@ import org.apache.james.mailbox.model.{FetchGroup, Mailbox, MessageId, TestMessa
 import org.apache.james.mailbox.store.MessageIdManagerTestSystem
 import org.apache.james.mailbox.{MailboxSession, MailboxSessionUtil, MessageUid}
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.SoftAssertions
 import org.junit.jupiter.api.{BeforeEach, Test}
+import play.api.libs.json.Json
 import reactor.core.publisher.Mono
 
+import scala.jdk.CollectionConverters._
 import scala.util.Random
 
 class StandaloneEventRepositoryTest {
@@ -104,6 +115,37 @@ class StandaloneEventRepositoryTest {
 
     assertThat(Mono.from(testee.getAttendanceStatus(mailbox.getUser, blobIds)).block())
       .isEqualTo(done(blobId, AttendanceStatus.NeedsAction))
+  }
+
+  @Test
+  def getAttendanceStatusShouldReturnEachNotFoundAndNotDoneBlob(): Unit = {
+    val accepted = createFakeCalendaerEventBlobId(createMessage(new Flags("$accepted")))
+    val notFound = Seq(createFakeCalendaerEventBlobId(TestMessageId.of(1000001)), createFakeCalendaerEventBlobId(TestMessageId.of(1000002)))
+    val notDone = Seq(BlobId.of("invalid1_1").get, BlobId.of("invalid2_1").get)
+
+    val results = Mono.from(testee.getAttendanceStatus(mailbox.getUser,
+      util.List.of(notFound.head, notDone.head, accepted, notFound(1), notDone(1)))).block()
+
+    SoftAssertions.assertSoftly(softly => {
+      softly.assertThat(results.done.asJava).isEqualTo(done(accepted, AttendanceStatus.Accepted).done.asJava)
+      softly.assertThat(results.notFound.get.value.asJava).containsExactlyInAnyOrder(notFound.map(_.value): _*)
+      softly.assertThat(results.notDone.get.value.keySet.asJava).containsExactlyInAnyOrder(notDone.map(_.value): _*)
+    })
+  }
+
+  @Test
+  def attendanceGetShouldReturnTheBlobIdsItCanNotParseAlongTheNotDoneOnes(): Unit = {
+    val notParsable: UnparsedBlobId = Refined.unsafeApply("not parsable")
+    val notDone: UnparsedBlobId = BlobId.of("invalid_1").get.value
+    val name: NonEmptyString = NonEmptyString.unsafeFrom("CalendarEventAttendance/get")
+    val method = new CalendarEventAttendanceGetMethod(testee, null, null, null)
+
+    val response = Mono.from(method.doProcess(Set(),
+      InvocationWithContext(Invocation(MethodName(name), Arguments(Json.obj()), MethodCallId(name)), ProcessingContext(Map(), Map())),
+      session, CalendarEventAttendanceGetRequest(AccountId.from(ALICE).toOption.get, BlobIds(Seq(notParsable, notDone))))).block()
+
+    assertThat(Json.stringify((response.invocation.arguments.value \ "notDone").get))
+      .contains("not parsable", "invalid_1")
   }
 
   @Test
