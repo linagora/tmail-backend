@@ -40,6 +40,9 @@ class KeystoreSerializer {
   private implicit val keystoreMapSetErrorForCreationWrites: Writes[Map[KeystoreCreationId, SetError]] =
     mapWrites[KeystoreCreationId, SetError](_.id.value, setErrorWrites)
 
+  private implicit val keystoreMapSetErrorForDestructionWrites: Writes[Map[KeyId, SetError]] =
+    mapWrites[KeyId, SetError](_.value, setErrorWrites)
+
   private implicit val keystoreMapCreationResponseWrites: Writes[Map[KeystoreCreationId, KeystoreCreationResponse]] =
     mapWrites[KeystoreCreationId, KeystoreCreationResponse](_.id.value, keystoreCreationResponseWrites)
 

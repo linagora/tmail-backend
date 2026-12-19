@@ -104,7 +104,8 @@ class KeystoreSetMethod @Inject()(serializer: KeystoreSerializer,
           accountId = request.accountId,
           created = Some(created.retrieveCreated).filter(_.nonEmpty),
           notCreated = Some(created.retrieveErrors).filter(_.nonEmpty),
-          destroyed = Some(destroyed.retrieveDestroyed.map(_.id)).filter(_.nonEmpty))).as[JsObject]),
+          destroyed = Some(destroyed.retrieveDestroyed).filter(_.nonEmpty),
+          notDestroyed = Some(destroyed.retrieveNotDestroyed).filter(_.nonEmpty))).as[JsObject]),
         methodCallId = invocation.invocation.methodCallId),
       processingContext = Some(created.retrieveCreated).getOrElse(Map())
         .foldLeft(invocation.processingContext)({

@@ -69,6 +69,7 @@ case class KeystoreCreationRequest(key: Key)
 case class KeystoreSetResponse(accountId: AccountId,
                                created: Option[Map[KeystoreCreationId, KeystoreCreationResponse]],
                                notCreated: Option[Map[KeystoreCreationId, SetError]],
-                               destroyed: Option[List[KeyId]])
+                               destroyed: Option[List[KeyId]],
+                               notDestroyed: Option[Map[KeyId, SetError]])
 
 case class KeystoreCreationResponse(id: KeyId)
