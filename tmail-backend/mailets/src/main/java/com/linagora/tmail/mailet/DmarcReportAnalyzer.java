@@ -23,6 +23,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.ZipEntry;
@@ -45,8 +46,12 @@ import org.slf4j.LoggerFactory;
 class DmarcReportAnalyzer {
     private static final Logger LOGGER = LoggerFactory.getLogger(DmarcReportAnalyzer.class);
 
-    private static final Pattern DMARC_SUBJECT_PATTERN = Pattern.compile(
-        "(?i)Report\\s+Domain:[^\\r\\n]+Submitter:");
+    // A subject matching "Report\s+Domain:[^\r\n]+Submitter:" ignoring case. A single regex looks for "Submitter:" up to
+    // the end of the line after each "Report Domain:": quadratic. The first "Report Domain:" of a line leaves the most room,
+    // so only the first one of each line is followed by a lookup of "Submitter:".
+    private static final Pattern LINE_BREAK = Pattern.compile("[\\r\\n]");
+    private static final Pattern REPORT_DOMAIN_PATTERN = Pattern.compile("(?i)Report\\s+Domain:");
+    private static final Pattern SUBMITTER_PATTERN = Pattern.compile("(?i)Submitter:");
 
     private static final long MAX_UNCOMPRESSED_BYTES = 50L * 1024 * 1024;
 
@@ -66,6 +71,16 @@ class DmarcReportAnalyzer {
         XML_INPUT_FACTORY.setProperty(XMLInputFactory.SUPPORT_DTD, false);
     }
 
+    static boolean isDmarcSubject(String subject) {
+        return LINE_BREAK.splitAsStream(subject)
+            .anyMatch(line -> {
+                Matcher reportDomain = REPORT_DOMAIN_PATTERN.matcher(line);
+                return reportDomain.find()
+                    && reportDomain.end() < line.length()
+                    && SUBMITTER_PATTERN.matcher(line).region(reportDomain.end() + 1, line.length()).find();
+            });
+    }
+
     /**
      * Analyzes a mail to determine if it is a DMARC aggregate report with authentication failures.
      *
@@ -75,7 +90,7 @@ class DmarcReportAnalyzer {
      */
     static Optional<Boolean> analyze(Mail mail) throws MessagingException {
         String subject = mail.getMessage().getSubject();
-        if (subject == null || !DMARC_SUBJECT_PATTERN.matcher(subject).find()) {
+        if (subject == null || !isDmarcSubject(subject)) {
             return Optional.empty();
         }
 
