@@ -625,6 +625,21 @@ trait TeamMailboxRepositoryContract {
   }
 
   @Test
+  def listUsersWithRightsShouldIncludeAManagerWithoutLookupAndSkipTheExtraSenders(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    SMono.fromPublisher(testee.addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asManager(BOB))).block()
+    SMono.fromPublisher(testee.addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asMember(ANDRE))).block()
+    val session = mailboxManager.createSystemSession(TEAM_MAILBOX_MARKETING.admin)
+    mailboxManager.applyRightsCommand(TEAM_MAILBOX_MARKETING.mailboxPath,
+      MailboxACL.command().forUser(BOB).rights(MailboxACL.Rfc4314Rights.deserialize("l")).asRemoval(), session)
+    mailboxManager.applyRightsCommand(TEAM_MAILBOX_MARKETING.mailboxPath,
+      MailboxACL.command().forUser(Username.of("cedric@linagora.com")).rights(MailboxACL.Rfc4314Rights.deserialize("p")).asAddition(), session)
+
+    assertThat(SFlux.fromPublisher(testee.listUsersWithRights(TEAM_MAILBOX_MARKETING)).collectSeq().block().asJava)
+      .containsExactlyInAnyOrder(BOB, ANDRE)
+  }
+
+  @Test
   def removeMemberShouldNotRevokeThePostRightOfAnExtraSender(): Unit = {
     SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
     val session = mailboxManager.createSystemSession(TEAM_MAILBOX_MARKETING.admin)

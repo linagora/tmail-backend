@@ -61,6 +61,9 @@ trait TeamMailboxRepository {
   /** The members with the role they were given, whatever the negative entries of the ACL. */
   def listMembers(teamMailbox: TeamMailbox): Publisher[TeamMailboxMember]
 
+  /** The users with rights on the team mailbox folder, members or not, but its admin, its own address and its extra senders. */
+  def listUsersWithRights(teamMailbox: TeamMailbox): Publisher[Username]
+
   /** The role left to the user once the rights of its negative entry are taken off. Empty when it is not a member. */
   def memberRole(teamMailbox: TeamMailbox, username: Username): Publisher[TeamMemberRole]
 
@@ -319,6 +322,20 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
       .filter(usernameAndRights => !usernameAndRights._1.equals(teamMailbox.self))
       .filter(usernameAndRights => isMember(usernameAndRights._2))
       .map(usernameAndRights => TeamMailboxMember(username = usernameAndRights._1, role = getTeamMemberRole(usernameAndRights._2)))
+  }
+
+  // A manager deprived of the Lookup or Read right is no member any more, but still holds its other rights
+  override def listUsersWithRights(teamMailbox: TeamMailbox): Publisher[Username] = {
+    val session: MailboxSession = createSession(teamMailbox)
+    SMono.fromPublisher(exists(teamMailbox))
+      .filter(b => b)
+      .switchIfEmpty(SMono.error(TeamMailboxNotFoundException(teamMailbox)))
+      .flatMap(_ => SMono(mailboxManager.listRightsReactive(teamMailbox.mailboxPath, session)))
+      .flatMapIterable(mailboxACL => mailboxACL.getEntries.asScala)
+      .filter(entryKeyAndRights => NameType.user.equals(entryKeyAndRights._1.getNameType) && !entryKeyAndRights._1.isNegative)
+      .filter(entryKeyAndRights => !entryKeyAndRights._2.isEmpty && !entryKeyAndRights._2.equals(TEAM_MAILBOX_EXTRA_SENDER_RIGHTS))
+      .map(entryKeyAndRights => Username.of(entryKeyAndRights._1.getName))
+      .filter(username => !username.equals(teamMailbox.admin) && !username.equals(teamMailbox.self))
   }
 
   override def memberRole(teamMailbox: TeamMailbox, username: Username): Publisher[TeamMemberRole] =
