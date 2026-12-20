@@ -48,11 +48,16 @@ class FromField {
         // LenientAddressParser::parseAddressList(CharSequence) stops after field.length() bytes of the encoded field,
         // leaving the end of a field holding non-ASCII characters unread
         ByteSequence raw = ContentUtil.encode(unfolded);
-        return LenientAddressParser.DEFAULT.parseAddressList(raw, new ParserCursor(0, raw.length()))
-            .flatten()
-            .stream()
-            .findFirst()
-            .map(Mailbox::getAddress)
-            .flatMap(address -> MaybeSender.getMailSender(address).asOptional());
+        try {
+            return LenientAddressParser.DEFAULT.parseAddressList(raw, new ParserCursor(0, raw.length()))
+                .flatten()
+                .stream()
+                .findFirst()
+                .map(Mailbox::getAddress)
+                .flatMap(address -> MaybeSender.getMailSender(address).asOptional());
+        } catch (RuntimeException e) {
+            // As AddressFields of James: a field mime4j can not read holds no usable address
+            return Optional.empty();
+        }
     }
 }
