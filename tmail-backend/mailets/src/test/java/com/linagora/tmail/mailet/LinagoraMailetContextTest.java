@@ -186,7 +186,7 @@ public class LinagoraMailetContextTest implements JamesMailetContextContract {
         Mono.from(teamMailboxRepository.createTeamMailbox(TEAM_MAILBOX)).block();
         // A user and a team mailbox can have the same address
         Mono.from(teamMailboxRepository.createTeamMailbox(TeamMailbox.asTeamMailbox(mailAddress).get())).block();
-        MailAddress upperCaseUser = new MailAddress(mailAddress.getLocalPart().toUpperCase(Locale.US), mailAddress.getDomain());
+        MailAddress upperCaseUser = new MailAddress(mailAddress.getLocalPart().toUpperCase(Locale.US), mailAddress.getDomain().asString());
         MailAddress teamMailboxDetails = new MailAddress(TEAM_MAILBOX.asMailAddress().getLocalPart() + "+test@" + DOMAIN_COM.asString());
         MailAddress unknown = new MailAddress("unknown@" + DOMAIN_COM.asString());
 
