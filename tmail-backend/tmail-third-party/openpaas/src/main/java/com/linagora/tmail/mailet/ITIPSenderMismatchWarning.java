@@ -30,6 +30,7 @@ import jakarta.mail.internet.MimeMessage;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.james.core.MailAddress;
+import org.apache.james.mime4j.util.MimeUtil;
 import org.apache.mailet.AttributeName;
 import org.apache.mailet.AttributeUtils;
 import org.apache.mailet.AttributeValue;
@@ -114,7 +115,7 @@ public final class ITIPSenderMismatchWarning {
 
     // The fields of a X-TWP-Message are space separated: level:<level> code:<code> <fallback text>
     private static boolean isOwnWarning(String twpMessage) {
-        return Arrays.stream(StringUtils.split(HeaderFields.unfold(twpMessage)))
+        return Arrays.stream(StringUtils.split(MimeUtil.unfold(twpMessage)))
             .limit(2)
             .anyMatch(("code:" + WARNING_CODE)::equalsIgnoreCase);
     }
