@@ -45,8 +45,9 @@ object FirebaseSubscriptionGetResponse {
     requestIds match {
       case None => FirebaseSubscriptionGetResponse(list.toList)
       case Some(value) =>
+        val requested: Set[UnparsedFirebaseSubscriptionId] = TreeSet.from(value.list)(Ordering.by(_.id.value))
         FirebaseSubscriptionGetResponse(
-          list = list.filter(subscription => value.list.contains(subscription.id.asUnparsedFirebaseSubscriptionId)),
+          list = list.filter(subscription => requested.contains(subscription.id.asUnparsedFirebaseSubscriptionId)),
           notFound = TreeSet.from(value.list.diff(list.map(_.id.asUnparsedFirebaseSubscriptionId)))(Ordering.by(_.id.value)))
     }
 }

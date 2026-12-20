@@ -84,10 +84,12 @@ case class FolderFilteringActionGetRequest(ids: FolderFilteringActionIds,
 }
 
 object FolderFilteringActionGetResponse {
-  def from(list: Seq[FolderFilteringAction], requestIds: FolderFilteringActionIds): FolderFilteringActionGetResponse =
+  def from(list: Seq[FolderFilteringAction], requestIds: FolderFilteringActionIds): FolderFilteringActionGetResponse = {
+    val requested: Set[UnparsedFolderFilteringActionId] = TreeSet.from(requestIds.list)(Ordering.by(_.id.value))
     FolderFilteringActionGetResponse(
-      list = list.filter(action => requestIds.list.contains(FolderFilteringTaskIdUtil.asUnparsedFolderFilteringActionId(action.id))),
+      list = list.filter(action => requested.contains(FolderFilteringTaskIdUtil.asUnparsedFolderFilteringActionId(action.id))),
       notFound = TreeSet.from(requestIds.list.diff(list.map(action => FolderFilteringTaskIdUtil.asUnparsedFolderFilteringActionId(action.id))))(Ordering.by(_.id.value)))
+  }
 }
 
 case class FolderFilteringActionGetResponse(list: Seq[FolderFilteringAction],
