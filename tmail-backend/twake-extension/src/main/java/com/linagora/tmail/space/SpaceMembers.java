@@ -60,18 +60,22 @@ public class SpaceMembers {
         this.teamMailboxRepository = teamMailboxRepository;
     }
 
-    /** Makes the members of the team mailbox those of the space, removing anyone else. */
+    /**
+     * Makes the members of the team mailbox those of the space, removing anyone else: the users holding rights on the
+     * team mailbox without being listed as members, such as a manager deprived of the Lookup right, included.
+     */
     public Mono<Void> set(TeamMailbox teamMailbox, Collection<SpaceSnapshot.Member> members) {
         Map<Username, TeamMemberRole> wanted = wanted(teamMailbox, members);
-        return Flux.from(teamMailboxRepository.listMembers(teamMailbox))
+        Mono<Map<Username, TeamMailboxMember>> currentMembers = Flux.from(teamMailboxRepository.listMembers(teamMailbox))
             .filter(member -> !isSystemAccount(teamMailbox, member.username()))
-            .collectMap(member -> normalize(member.username()))
+            .collectMap(member -> normalize(member.username()));
+        return Mono.zip(currentMembers, usersWithRights(teamMailbox))
             .flatMap(current -> Flux.concat(
-                    Flux.fromIterable(current.entrySet())
-                        .filter(entry -> !wanted.containsKey(entry.getKey()))
-                        .concatMap(entry -> remove(teamMailbox, entry.getValue().username())),
+                    Flux.fromIterable(current.getT2())
+                        .filter(username -> !wanted.containsKey(normalize(username)))
+                        .concatMap(username -> remove(teamMailbox, username)),
                     Flux.fromIterable(wanted.entrySet())
-                        .filter(entry -> !hasRole(current.get(entry.getKey()), entry.getValue()))
+                        .filter(entry -> !hasRole(current.getT1().get(entry.getKey()), entry.getValue()))
                         .concatMap(entry -> add(teamMailbox, entry.getKey(), entry.getValue())))
                 .then());
     }
@@ -99,11 +103,18 @@ public class SpaceMembers {
             .then();
     }
 
+    /** Revokes the rights of every user on the team mailbox, members or not, but its system accounts and extra senders. */
     public Mono<Void> removeAll(TeamMailbox teamMailbox) {
-        return Flux.from(teamMailboxRepository.listMembers(teamMailbox))
-            .filter(member -> !isSystemAccount(teamMailbox, member.username()))
-            .concatMap(member -> remove(teamMailbox, member.username()))
+        return usersWithRights(teamMailbox)
+            .flatMapMany(Flux::fromIterable)
+            .concatMap(username -> remove(teamMailbox, username))
             .then();
+    }
+
+    private Mono<List<Username>> usersWithRights(TeamMailbox teamMailbox) {
+        return Flux.from(teamMailboxRepository.listUsersWithRights(teamMailbox))
+            .filter(username -> !isSystemAccount(teamMailbox, username))
+            .collectList();
     }
 
     private Mono<Void> add(TeamMailbox teamMailbox, Username username, TeamMemberRole role) {

@@ -484,6 +484,41 @@ class SpaceEventsConsumerTest {
     }
 
     @Test
+    void syncedShouldRevokeAManagerDeprivedOfTheLookupRight() throws Exception {
+        handle("twake.space.created", created(SPACE, "Sales", member(ALICE, "admin"), member(BOB, "admin")));
+        TeamMailbox sales = teamMailbox("sales");
+        revokeLookupAndRead(sales, BOB);
+
+        handle("twake.space.synced", created(SPACE, "Sales", member(ALICE, "admin")));
+
+        assertThat(rootEntry(sales, BOB)).isNull();
+    }
+
+    @Test
+    void aClosedSpaceShouldRevokeAManagerDeprivedOfTheLookupRight() throws Exception {
+        handle("twake.space.created", created(SPACE, "Sales", member(ALICE, "admin"), member(BOB, "admin")));
+        TeamMailbox sales = teamMailbox("sales");
+        revokeLookupAndRead(sales, BOB);
+
+        handle("twake.space.deleted", """
+            {"organizationId": "org-1", "organizationDomain": "acme.com", "id": "%s"}
+            """.formatted(SPACE));
+
+        assertThat(rootEntry(sales, BOB)).isNull();
+    }
+
+    private void revokeLookupAndRead(TeamMailbox teamMailbox, Username username) throws Exception {
+        mailboxManager.applyRightsCommand(teamMailbox.mailboxPath(),
+            MailboxACL.command().forUser(username).rights(MailboxACL.Right.Lookup, MailboxACL.Right.Read).asRemoval(),
+            mailboxManager.createSystemSession(teamMailbox.owner()));
+    }
+
+    private MailboxACL.Rfc4314Rights rootEntry(TeamMailbox teamMailbox, Username username) throws Exception {
+        return mailboxManager.listRights(teamMailbox.mailboxPath(), mailboxManager.createSystemSession(teamMailbox.owner()))
+            .getEntries().get(MailboxACL.EntryKey.createUserEntryKey(username));
+    }
+
+    @Test
     void aClosedSpaceShouldNotKeepTheTeamMailboxOwnerAsMember() {
         handle("twake.space.synced", created(SPACE, "Sales", member(Username.of("team-mailbox@acme.com"), "viewer"), member(BOB, "admin")));
 
