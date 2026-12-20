@@ -214,10 +214,12 @@ case class EmailRecoveryActionGetRequest(ids: EmailRecoveryActionIds,
 }
 
 object EmailRecoveryActionGetResponse {
-  def from(list: Seq[EmailRecoveryAction], requestIds: EmailRecoveryActionIds): EmailRecoveryActionGetResponse =
+  def from(list: Seq[EmailRecoveryAction], requestIds: EmailRecoveryActionIds): EmailRecoveryActionGetResponse = {
+    val requested: Set[UnparsedEmailRecoveryActionId] = TreeSet.from(requestIds.list)(Ordering.by(_.id.value))
     EmailRecoveryActionGetResponse(
-      list = list.filter(emailRecoveryAction => requestIds.list.contains(TaskIdUtil.asUnparsedEmailRecoveryActionId(emailRecoveryAction.id))),
+      list = list.filter(emailRecoveryAction => requested.contains(TaskIdUtil.asUnparsedEmailRecoveryActionId(emailRecoveryAction.id))),
       notFound = TreeSet.from(requestIds.list.diff(list.map(emailRecoveryAction => TaskIdUtil.asUnparsedEmailRecoveryActionId(emailRecoveryAction.id))))(Ordering.by(_.id.value)))
+  }
 }
 
 case class EmailRecoveryActionGetResponse(list: Seq[EmailRecoveryAction],
