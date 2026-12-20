@@ -18,6 +18,8 @@
 
 package com.linagora.tmail.team
 
+import java.util
+
 import jakarta.inject.Inject
 import org.apache.james.core.Username
 import org.apache.james.events.EventBus
@@ -114,16 +116,22 @@ class TMailStoreRightManager @Inject()(mailboxSessionMapperFactory: MailboxSessi
     val mailbox: Mailbox = SMono(mapper.findMailboxByPath(mailboxPath)).blockOption()
       .getOrElse(throw new MailboxNotFoundException(mailboxPath))
     assertCanAdminister(mailbox, session)
-    val requested = requestedACL.getEntries.asScala.view.filterKeys(key => !receptionKeys.contains(key)).toMap
-    val stored = mailbox.getACL.getEntries.asScala.toMap
+    // The entry keys are names chosen by the writer: they are looked up in Java maps, whose buckets are ordered
+    val requested = new util.HashMap[EntryKey, Rfc4314Rights](requestedACL.getEntries)
+    receptionKeys.foreach(requested.remove)
+    val stored = new util.HashMap[EntryKey, Rfc4314Rights](mailbox.getACL.getEntries)
     assertGrantsAllowed(mailboxPath.getUser, requested, stored)
 
-    val current = stored.view.filterKeys(key => !receptionKeys.contains(key)).toMap
-    val updates = requested
-      .filter { case (key, rights) => !current.get(key).contains(rights) }
+    val current = new util.HashMap[EntryKey, Rfc4314Rights](stored)
+    receptionKeys.foreach(current.remove)
+    val updates = requested.asScala.iterator
+      .filter { case (key, rights) => !rights.equals(current.get(key)) }
       .map { case (key, rights) => MailboxACL.command().key(key).rights(rights).asReplacement() }
-    val removals = current.keySet.diff(requested.keySet)
+      .toList
+    val removals = current.keySet.asScala.iterator
+      .filter(key => !requested.containsKey(key))
       .map(key => MailboxACL.command().key(key).noRights().asReplacement())
+      .toList
     // Read again for each command, as StoreRightManager does: the ACL diff of the event is computed from it
     (updates ++ removals).foreach(command => SMono(mapper.findMailboxById(mailbox.getMailboxId))
       .flatMap(currentMailbox => SMono(mapper.updateACL(currentMailbox, command))
@@ -150,12 +158,13 @@ class TMailStoreRightManager @Inject()(mailboxSessionMapperFactory: MailboxSessi
 
   // The rules of StoreRightManager on the rights an ACL write grants over the stored ACL: a user of the domain of the
   // mailbox owner only, and only Post to anyone and authenticated.
-  private def assertGrantsAllowed(owner: Username, requested: Map[EntryKey, Rfc4314Rights], stored: Map[EntryKey, Rfc4314Rights]): Unit =
+  private def assertGrantsAllowed(owner: Username, requested: util.Map[EntryKey, Rfc4314Rights], stored: util.Map[EntryKey, Rfc4314Rights]): Unit =
     if (!TMailStoreRightManager.CROSS_DOMAIN_ACCESS_ALLOWED) {
-      val grants: Map[EntryKey, Rfc4314Rights] = requested
-        .map { case (key, rights) => key -> rights.except(stored.getOrElse(key, MailboxACL.NO_RIGHTS)) }
+      val grants: List[(EntryKey, Rfc4314Rights)] = requested.asScala.iterator
+        .map { case (key, rights) => key -> rights.except(stored.getOrDefault(key, MailboxACL.NO_RIGHTS)) }
         .filter { case (_, rights) => !rights.isEmpty }
-      if (grants.keys.exists(key => !key.getNameType.equals(NameType.special) && !Username.of(key.getName).getDomainPart.equals(owner.getDomainPart))) {
+        .toList
+      if (grants.map(_._1).exists(key => !key.getNameType.equals(NameType.special) && !Username.of(key.getName).getDomainPart.equals(owner.getDomainPart))) {
         throw new DifferentDomainException()
       }
       if (grants.exists { case (key, rights) => isAnyoneOrAuthenticated(key) && rights.list().asScala.exists(right => right != Right.Post) }) {
