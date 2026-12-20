@@ -23,8 +23,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -51,7 +53,6 @@ import org.apache.james.mailbox.model.MessageId;
 import org.apache.james.mailbox.model.MessageResult;
 import org.apache.james.mailbox.model.ThreadId;
 import org.apache.james.mailbox.store.mail.ThreadIdGuessingAlgorithm;
-import org.apache.james.mime4j.dom.Body;
 import org.apache.james.mime4j.dom.Entity;
 import org.apache.james.mime4j.dom.Message;
 import org.apache.james.mime4j.dom.Multipart;
@@ -317,18 +318,20 @@ public class RagListener implements EventListener.ReactiveGroupEventListener {
             .filter(Boolean::booleanValue);
     }
 
-    private List<String> findAttachmentNames(Entity entity) {
+    // Walked with an explicit stack: the nesting of the parts of an incoming mail is not bounded
+    static List<String> findAttachmentNames(Entity entity) {
         List<String> attachmentNames = new ArrayList<>();
-        Body body = entity.getBody();
-
-        if (body instanceof Multipart multipart) {
-            for (Entity part : multipart.getBodyParts()) {
-                attachmentNames.addAll(findAttachmentNames(part));
-            }
-        } else {
-            String dispositionType = entity.getDispositionType();
-            if ("attachment".equalsIgnoreCase(dispositionType)) {
-                String fileName = entity.getFilename();
+        Deque<Entity> toVisit = new ArrayDeque<>();
+        toVisit.push(entity);
+        while (!toVisit.isEmpty()) {
+            Entity current = toVisit.pop();
+            if (current.getBody() instanceof Multipart multipart) {
+                List<Entity> parts = multipart.getBodyParts();
+                for (int i = parts.size() - 1; i >= 0; i--) {
+                    toVisit.push(parts.get(i));
+                }
+            } else if ("attachment".equalsIgnoreCase(current.getDispositionType())) {
+                String fileName = current.getFilename();
                 if (fileName != null && !fileName.trim().isEmpty()) {
                     attachmentNames.add(fileName);
                 }
