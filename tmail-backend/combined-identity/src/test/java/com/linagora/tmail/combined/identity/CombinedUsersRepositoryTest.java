@@ -49,6 +49,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
 import com.linagora.tmail.combined.identity.CombinedUsersRepositoryContract.CombinedTestSystem;
+import com.unboundid.ldap.sdk.LDAPConnectionPool;
 
 public class CombinedUsersRepositoryTest {
 
@@ -77,6 +78,7 @@ public class CombinedUsersRepositoryTest {
         private CombinedUsersRepository combinedUsersRepository;
         private ReadOnlyLDAPUsersDAO readOnlyLDAPUsersDAO;
         private CassandraUsersDAO cassandraUsersDAO;
+        private CombinedUserDAO combinedUserDAO;
         private CombinedTestSystem testSystem;
 
         @BeforeEach
@@ -84,13 +86,16 @@ public class CombinedUsersRepositoryTest {
             this.testSystem = testSystem;
             HierarchicalConfiguration<ImmutableNode> config = ldapRepositoryConfiguration(ldapContainer, true);
             LdapRepositoryConfiguration ldapConfiguration = LdapRepositoryConfiguration.from(config);
-            readOnlyLDAPUsersDAO = new ReadOnlyLDAPUsersDAO(new NoopGaugeRegistry(), new LDAPConnectionFactory(ldapConfiguration).getLdapConnectionPool(),
+            LDAPConnectionPool ldapConnectionPool = new LDAPConnectionFactory(ldapConfiguration).getLdapConnectionPool();
+            readOnlyLDAPUsersDAO = new ReadOnlyLDAPUsersDAO(new NoopGaugeRegistry(), ldapConnectionPool,
                 ldapConfiguration);
             readOnlyLDAPUsersDAO.configure(config);
             readOnlyLDAPUsersDAO.init();
 
             cassandraUsersDAO = new CassandraUsersDAO(cassandraCluster.getCassandraCluster().getConf(), CassandraRepositoryConfiguration.DEFAULT);
-            combinedUsersRepository = getUsersRepository(new CombinedUserDAO(readOnlyLDAPUsersDAO, cassandraUsersDAO), testSystem.getDomainList(), true, Optional.empty());
+
+            combinedUserDAO = new CombinedUserDAO(readOnlyLDAPUsersDAO, cassandraUsersDAO, ldapConnectionPool, ldapConfiguration);
+            combinedUsersRepository = getUsersRepository(combinedUserDAO, testSystem.getDomainList(), true, Optional.empty());
         }
 
         @Override
@@ -100,12 +105,12 @@ public class CombinedUsersRepositoryTest {
 
         @Override
         public UsersRepository testee(Optional<Username> administrator) throws Exception {
-            return getUsersRepository(new CombinedUserDAO(readOnlyLDAPUsersDAO, cassandraUsersDAO), testSystem.getDomainList(), extension.isSupportVirtualHosting(), administrator);
+            return getUsersRepository(combinedUserDAO, testSystem.getDomainList(), extension.isSupportVirtualHosting(), administrator);
         }
 
         @Override
         public UsersRepository testee(Set<Username> administrators) throws Exception {
-            return getUsersRepository(new CombinedUserDAO(readOnlyLDAPUsersDAO, cassandraUsersDAO), testSystem.getDomainList(), extension.isSupportVirtualHosting(), administrators);
+            return getUsersRepository(combinedUserDAO, testSystem.getDomainList(), extension.isSupportVirtualHosting(), administrators);
         }
 
         @Override
@@ -124,6 +129,7 @@ public class CombinedUsersRepositoryTest {
         private CombinedUsersRepository combinedUsersRepository;
         private ReadOnlyLDAPUsersDAO readOnlyLDAPUsersDAO;
         private CassandraUsersDAO cassandraUsersDAO;
+        private CombinedUserDAO combinedUserDAO;
         private CombinedTestSystem testSystem;
 
         @BeforeEach
@@ -131,14 +137,17 @@ public class CombinedUsersRepositoryTest {
             this.testSystem = testSystem;
             HierarchicalConfiguration<ImmutableNode> config = ldapRepositoryConfiguration(ldapContainer, false);
             LdapRepositoryConfiguration ldapConfiguration = LdapRepositoryConfiguration.from(config);
-            readOnlyLDAPUsersDAO = new ReadOnlyLDAPUsersDAO(new NoopGaugeRegistry(), new LDAPConnectionFactory(ldapConfiguration).getLdapConnectionPool(),
+            LDAPConnectionPool ldapConnectionPool = new LDAPConnectionFactory(ldapConfiguration).getLdapConnectionPool();
+            readOnlyLDAPUsersDAO = new ReadOnlyLDAPUsersDAO(new NoopGaugeRegistry(), ldapConnectionPool,
                 ldapConfiguration);
             readOnlyLDAPUsersDAO.configure(config);
             readOnlyLDAPUsersDAO.init();
 
             cassandraUsersDAO = new CassandraUsersDAO(cassandraCluster.getCassandraCluster().getConf(), CassandraRepositoryConfiguration.DEFAULT);
 
-            combinedUsersRepository = getUsersRepository(new CombinedUserDAO(readOnlyLDAPUsersDAO, cassandraUsersDAO), testSystem.getDomainList(), false, Optional.empty());
+            combinedUserDAO = new CombinedUserDAO(readOnlyLDAPUsersDAO, cassandraUsersDAO, ldapConnectionPool, ldapConfiguration);
+
+            combinedUsersRepository = getUsersRepository(combinedUserDAO, testSystem.getDomainList(), false, Optional.empty());
         }
 
         @Override
@@ -148,12 +157,12 @@ public class CombinedUsersRepositoryTest {
 
         @Override
         public UsersRepository testee(Optional<Username> administrator) throws Exception {
-            return getUsersRepository(new CombinedUserDAO(readOnlyLDAPUsersDAO, cassandraUsersDAO), testSystem.getDomainList(), extension.isSupportVirtualHosting(), administrator);
+            return getUsersRepository(combinedUserDAO, testSystem.getDomainList(), extension.isSupportVirtualHosting(), administrator);
         }
 
         @Override
         public UsersRepository testee(Set<Username> administrators) throws Exception {
-            return getUsersRepository(new CombinedUserDAO(readOnlyLDAPUsersDAO, cassandraUsersDAO), testSystem.getDomainList(), extension.isSupportVirtualHosting(), administrators);
+            return getUsersRepository(combinedUserDAO, testSystem.getDomainList(), extension.isSupportVirtualHosting(), administrators);
         }
 
         @Override

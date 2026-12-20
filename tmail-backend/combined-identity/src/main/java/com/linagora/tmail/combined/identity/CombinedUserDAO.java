@@ -20,6 +20,7 @@ package com.linagora.tmail.combined.identity;
 
 import java.util.Iterator;
 import java.util.Optional;
+import java.util.UUID;
 
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
@@ -28,10 +29,17 @@ import jakarta.inject.Singleton;
 import org.apache.james.core.Username;
 import org.apache.james.user.api.UsersRepositoryException;
 import org.apache.james.user.api.model.User;
+import org.apache.james.user.ldap.LdapRepositoryConfiguration;
+import org.apache.james.user.ldap.ReadOnlyLDAPUser;
 import org.apache.james.user.ldap.ReadOnlyLDAPUsersDAO;
 import org.apache.james.user.lib.UsersDAO;
 import org.reactivestreams.Publisher;
 import org.slf4j.LoggerFactory;
+
+import com.unboundid.ldap.sdk.DN;
+import com.unboundid.ldap.sdk.LDAPConnectionPool;
+import com.unboundid.ldap.sdk.LDAPException;
+import com.unboundid.ldap.sdk.RDN;
 
 public class CombinedUserDAO implements UsersDAO {
     public static final org.slf4j.Logger LOGGER = LoggerFactory.getLogger(CombinedUserDAO.class);
@@ -39,13 +47,21 @@ public class CombinedUserDAO implements UsersDAO {
 
     private final ReadOnlyLDAPUsersDAO readOnlyLDAPUsersDAO;
     private final UsersDAO usersDAO;
+    private final LDAPConnectionPool ldapConnectionPool;
+    // No entry has this DN: binding it for an unknown user costs the LDAP round trip the bind of a known user costs
+    private final DN unknownUserDN;
 
     @Inject
     @Singleton
     public CombinedUserDAO(ReadOnlyLDAPUsersDAO readOnlyLDAPUsersDAO,
-                           @Named(DATABASE_INJECT_NAME) UsersDAO usersDAO) {
+                           @Named(DATABASE_INJECT_NAME) UsersDAO usersDAO,
+                           LDAPConnectionPool ldapConnectionPool,
+                           LdapRepositoryConfiguration ldapConfiguration) throws LDAPException {
         this.readOnlyLDAPUsersDAO = readOnlyLDAPUsersDAO;
         this.usersDAO = usersDAO;
+        this.ldapConnectionPool = ldapConnectionPool;
+        this.unknownUserDN = new DN(new RDN(ldapConfiguration.getUserIdAttribute(), "tmail-unknown-user-" + UUID.randomUUID()),
+            new DN(ldapConfiguration.getUserBase()));
     }
 
     @Override
@@ -102,12 +118,15 @@ public class CombinedUserDAO implements UsersDAO {
     }
 
     public Optional<Username> test(Username name, String password) throws UsersRepositoryException {
-        return readOnlyLDAPUsersDAO.getUserByName(name)
-                .filter(user -> user.verifyPassword(password))
-                .map(User::getUserName)
-                .or(() -> {
-                    LOGGER.info("Could not retrieve user {}. Password is unverified.", name);
-                    return Optional.empty();
-                });
+        // The password is checked by a bind to LDAP for an unknown user too: the response time does not reveal whether
+        // the account exists
+        Optional<ReadOnlyLDAPUser> user = readOnlyLDAPUsersDAO.getUserByName(name);
+        boolean verified = user.orElseGet(() -> new ReadOnlyLDAPUser(name, unknownUserDN, ldapConnectionPool))
+            .verifyPassword(password);
+        if (user.isPresent() && verified) {
+            return Optional.of(user.get().getUserName());
+        }
+        LOGGER.info("Could not retrieve user {}. Password is unverified.", name);
+        return Optional.empty();
     }
 }
