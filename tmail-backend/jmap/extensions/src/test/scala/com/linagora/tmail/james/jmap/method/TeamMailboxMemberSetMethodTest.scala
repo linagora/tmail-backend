@@ -21,7 +21,6 @@ package com.linagora.tmail.james.jmap.method
 import com.linagora.tmail.james.jmap.CheckedRefined.given
 import com.linagora.tmail.james.jmap.model.{TeamMailboxMemberName, TeamMailboxMemberRoleDTO, TeamMailboxMemberSetRequest, TeamMailboxNameDTO}
 import com.linagora.tmail.team.{TeamMailbox, TeamMailboxMember, TeamMailboxName, TeamMailboxRepository}
-import com.linagora.tmail.team.TeamMailboxNameLiterals.given
 import eu.timepit.refined.auto._
 import org.apache.james.core.{Domain, Username}
 import org.apache.james.jmap.core.Invocation.{Arguments, MethodCallId, MethodName}
@@ -42,7 +41,7 @@ class TeamMailboxMemberSetMethodTest {
   private val BOB: Username = Username.of("bob@domain.tld")
   private val ANDRE: Username = Username.of("andre@domain.tld")
   private val UNKNOWN: Username = Username.of("unknown@domain.tld")
-  private val TEAM_MAILBOX: TeamMailbox = TeamMailbox(Domain.of("domain.tld"), TeamMailboxName("hiring"))
+  private val TEAM_MAILBOX: TeamMailbox = TeamMailbox(Domain.of("domain.tld"), TeamMailboxName(TeamMailboxName.validate("hiring").fold(throw _, identity)))
 
   private val teamMailboxRepository: TeamMailboxRepository = mock(classOf[TeamMailboxRepository])
   private val usersRepository: UsersRepository = mock(classOf[UsersRepository])
