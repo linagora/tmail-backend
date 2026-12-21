@@ -169,6 +169,10 @@ public class AIBotMailet extends GenericMailet {
                 .sendMail(botAddress, evaluateRecipients(mail), replyMimeMessage);
         } catch (ExecutionException e) {
             replyQuotaExceededOrFail(mail, sender, e);
+        } catch (InterruptedException e) {
+            // The thread processing the mail is asked to stop (eg the server shuts down): let it know
+            Thread.currentThread().interrupt();
+            throw new RuntimeException(e);
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
