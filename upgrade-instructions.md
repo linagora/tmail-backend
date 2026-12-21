@@ -59,6 +59,58 @@ The James `opensearch.accent.folding` option of `opensearch.properties` makes th
 Disabled by default: nothing changes when the option is not set. Only indexes created while the option is enabled fold
 accents: to apply it to existing emails, create a new index, reindex the emails into it, then switch the aliases.
 
+### TLS client authentication requires a truststore
+
+Concerned product: all TMail products with client certificate authentication enabled (`clientAuth` on a TLS-enabled server, such as IMAP or SMTP)
+
+A server configured with `clientAuth` but no truststore used to verify client certificates against the JVM default truststore. Any certificate issued by a public CA then passed mutual TLS. This configuration is now rejected.
+
+Before upgrading, give every server using `clientAuth` its own truststore. To keep the previous, unsafe behaviour, add this JVM system property in `jvm.properties`:
+
+- `james.tls.clientauth.jvm.truststore.allow=true`
+
+### Deleted message vault: upgrade all nodes together
+
+Concerned product: Distributed TMail, Postgres TMail with the deleted message vault enabled
+
+The deletion of a message's blobs is now coordinated with the deleted message vault. The `MessageContentDeletionEvent` is emitted after the reference check, and the vault takes over the deletion of the header and body blobs. This fixes messages removed from two mailboxes at about the same time being left out of the vault.
+
+With the vault enabled, do not run old and new nodes side by side. Stop all nodes and upgrade them together, rather than doing a rolling upgrade.
+
+### Rspamd 4.3.3 and per user Bayes statistics
+
+Concerned product: TMail with Rspamd
+
+The Rspamd version used by James moves from 3.14.3 to 4.3.3. Check that your Rspamd configuration works with 4.3.3 before upgrading.
+
+The WebAdmin route `GET /rspamd/users/{user}` now returns the per user Bayes statistics in a `bayes` section. The deletion and rename of a user also delete or move their Bayes data. This relies on the `tmail` controller plugin of Rspamd, shipped in the image `linagora/rspamd:4.3.3-lngplugin1` (built from `tmail-third-party/rspamd/docker`). The plugin is needed only if James runs with `perUserBayes=true`. To use it, deploy that image, or install the plugin in your own Rspamd.
+
+Without the plugin, or when `perUserBayes=false`, the Bayes steps of user deletion and rename do nothing. With per user Bayes enabled and the plugin present, those steps fail if Rspamd cannot be reached, and the steps after them are aborted.
+
+### Limits on the size of JMAP `/get` and `/set` calls
+
+Concerned product: all TMail products
+
+The Twake Mail JMAP methods now apply the same limits as the James ones:
+- `get.max.size` applies to the `/get` methods of Label, FirebaseRegistration, Keystore, EmailRecoveryAction, FolderFilteringAction, PublicAsset, Settings, Filter, Forward and TeamMailboxMember, and to `TeamMailbox/revokeAccess`.
+- `set.max.size` applies to the `/set` methods of the same objects, and to the ids of `onSuccessUpdateEmail` and `onSuccessDestroyEmail` of `Email/send`.
+
+Calls above the limit are rejected with `requestTooLarge`. The limits are the `maxObjectsInGet` and `maxObjectsInSet` values advertised in the JMAP session (500 by default). Check that no client or integration sends larger calls, or raise the limits in `jmap.properties`.
+
+### Sabre contacts: at most 50 indexed addresses per card
+
+Concerned product: all TMail products using the Sabre contacts integration
+
+Only the first 50 addresses of a card received from Sabre are now indexed, for users and for domains, and a warning is logged when a card has more. The other addresses are no longer suggested by the contact auto-complete.
+
+To change the limit, set the JVM system property `tmail.sabre.contact.max.indexed.addresses` in `jvm.properties`. A negative value fails the startup of the server.
+
+### WebAdmin: `limit=0` is refused for mail reprocessing and event redelivery
+
+Concerned product: all TMail products
+
+`PATCH /mailRepositories/{path}/mails?action=reprocess&limit=0` and the dead-letter event redelivery used to treat `limit=0` as unlimited. They now answer `400`. Update scripts that pass `limit=0`: omit `limit` to process everything, or pass a positive value.
+
 ## 1.0.24
 
 ### space.properties becomes twp.properties
