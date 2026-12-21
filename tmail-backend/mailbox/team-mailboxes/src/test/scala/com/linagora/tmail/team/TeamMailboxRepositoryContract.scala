@@ -625,6 +625,35 @@ trait TeamMailboxRepositoryContract {
   }
 
   @Test
+  def removeMemberShouldKeepThePostRightOfAnExtraSenderHoldingOtherRights(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    val session = mailboxManager.createSystemSession(TEAM_MAILBOX_MARKETING.admin)
+    mailboxManager.applyRightsCommand(TEAM_MAILBOX_MARKETING.mailboxPath,
+      MailboxACL.command().forUser(BOB).rights(MailboxACL.Rfc4314Rights.deserialize("lp")).asAddition(), session)
+
+    SMono.fromPublisher(testee.removeMember(TEAM_MAILBOX_MARKETING, BOB)).block()
+
+    assertThat(mailboxManager.listRights(TEAM_MAILBOX_MARKETING.mailboxPath, session)
+        .getEntries.get(EntryKey.createUserEntryKey(BOB)))
+      .isEqualTo(new MailboxACL.Rfc4314Rights(MailboxACL.Right.Post))
+  }
+
+  @Test
+  def removeMemberShouldRevokeAllTheRootRightsOfAMember(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    SMono.fromPublisher(testee.addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asReader(BOB))).block()
+    val session = mailboxManager.createSystemSession(TEAM_MAILBOX_MARKETING.admin)
+    mailboxManager.applyRightsCommand(TEAM_MAILBOX_MARKETING.mailboxPath,
+      MailboxACL.command().forUser(BOB).rights(MailboxACL.Right.Post).asAddition(), session)
+
+    SMono.fromPublisher(testee.removeMember(TEAM_MAILBOX_MARKETING, BOB)).block()
+
+    assertThat(mailboxManager.listRights(TEAM_MAILBOX_MARKETING.mailboxPath, session)
+        .getEntries.get(EntryKey.createUserEntryKey(BOB)))
+      .isNull()
+  }
+
+  @Test
   def listUsersWithRightsShouldIncludeAManagerWithoutLookupAndSkipTheExtraSenders(): Unit = {
     SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
     SMono.fromPublisher(testee.addMember(TEAM_MAILBOX_MARKETING, TeamMailboxMember.asManager(BOB))).block()

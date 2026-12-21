@@ -507,6 +507,36 @@ class SpaceEventsConsumerTest {
         assertThat(rootEntry(sales, BOB)).isNull();
     }
 
+    @Test
+    void syncedShouldKeepThePostRightOfAnExtraSenderHoldingOtherRights() throws Exception {
+        handle("twake.space.created", created(SPACE, "Sales", member(ALICE, "admin")));
+        TeamMailbox sales = teamMailbox("sales");
+        grantLookupAndPost(sales, CAROL);
+
+        handle("twake.space.synced", created(SPACE, "Sales", member(ALICE, "admin")));
+
+        assertThat(rootEntry(sales, CAROL)).isEqualTo(new MailboxACL.Rfc4314Rights(MailboxACL.Right.Post));
+    }
+
+    @Test
+    void aClosedSpaceShouldKeepThePostRightOfAnExtraSenderHoldingOtherRights() throws Exception {
+        handle("twake.space.created", created(SPACE, "Sales", member(ALICE, "admin")));
+        TeamMailbox sales = teamMailbox("sales");
+        grantLookupAndPost(sales, CAROL);
+
+        handle("twake.space.deleted", """
+            {"organizationId": "org-1", "organizationDomain": "acme.com", "id": "%s"}
+            """.formatted(SPACE));
+
+        assertThat(rootEntry(sales, CAROL)).isEqualTo(new MailboxACL.Rfc4314Rights(MailboxACL.Right.Post));
+    }
+
+    private void grantLookupAndPost(TeamMailbox teamMailbox, Username username) throws Exception {
+        mailboxManager.applyRightsCommand(teamMailbox.mailboxPath(),
+            MailboxACL.command().forUser(username).rights(MailboxACL.Right.Lookup, MailboxACL.Right.Post).asAddition(),
+            mailboxManager.createSystemSession(teamMailbox.owner()));
+    }
+
     private void revokeLookupAndRead(TeamMailbox teamMailbox, Username username) throws Exception {
         mailboxManager.applyRightsCommand(teamMailbox.mailboxPath(),
             MailboxACL.command().forUser(username).rights(MailboxACL.Right.Lookup, MailboxACL.Right.Read).asRemoval(),
