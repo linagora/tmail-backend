@@ -84,13 +84,10 @@ public record SabreContactMessage(Owner owner,
     private static final Pattern NEWLINE = Pattern.compile("\\r\\n|\\r|\\n");
     private static final Pattern FOLDING = Pattern.compile("(\\r\\n|\\r|\\n)[ \\t]");
 
-    // A negative limit would fail every card: no address is indexed then, as with 0
+    // A negative limit would fail every card: it is refused when read, which SabreContactsConsumer does at startup
     @VisibleForTesting
     static int maxIndexedAddresses(int configured) {
-        if (configured < 0) {
-            LOGGER.warn("{} is {}, a negative value: no address of a card is indexed", MAX_INDEXED_ADDRESSES_PROPERTY, configured);
-            return 0;
-        }
+        Preconditions.checkArgument(configured >= 0, "%s must be positive or zero, got %s", MAX_INDEXED_ADDRESSES_PROPERTY, configured);
         return configured;
     }
 

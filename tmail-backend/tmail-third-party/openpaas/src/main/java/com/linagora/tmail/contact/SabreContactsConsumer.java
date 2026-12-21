@@ -114,6 +114,8 @@ public class SabreContactsConsumer implements Closeable {
     }
 
     public void start() {
+        // Reads the limits of the cards now: a wrong value fails the startup rather than every card
+        LOGGER.info("At most {} addresses of a card are indexed", MAX_INDEXED_ADDRESSES);
         consumeAddedContactsDisposable = doConsumeContactMessages(QUEUE_NAME_ADD, SabreContactMessage::addition, this::handleAddContact, this::handleAddDomainContact);
         consumeUpdatedContactsDisposable = doConsumeContactMessages(QUEUE_NAME_UPDATE, SabreContactMessage::update, this::handleUpdateContact, this::handleUpdateDomainContact);
         consumeDeletedContactsDisposable = doConsumeContactMessages(QUEUE_NAME_DELETE, SabreContactMessage::deletion, this::handleDeleteContact, this::handleDeleteDomainContact);

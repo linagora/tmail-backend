@@ -20,6 +20,7 @@ package com.linagora.tmail.contact;
 
 import static com.linagora.tmail.contact.SabreContactMessage.MAX_INDEXED_ADDRESSES;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.atMost;
@@ -295,8 +296,14 @@ class SabreContactsConsumerIndexingTest {
     }
 
     @Test
-    void aNegativeMaximumOfIndexedAddressesShouldIndexNoAddress() {
-        assertThat(SabreContactMessage.maxIndexedAddresses(-1)).isZero();
+    void aNegativeMaximumOfIndexedAddressesShouldBeRefused() {
+        assertThatThrownBy(() -> SabreContactMessage.maxIndexedAddresses(-1))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void aMaximumOfZeroIndexedAddressesShouldBeKept() {
+        assertThat(SabreContactMessage.maxIndexedAddresses(0)).isZero();
     }
 
     @Test
