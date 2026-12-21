@@ -38,6 +38,7 @@ import org.apache.james.backends.cassandra.CassandraCluster;
 import org.apache.james.backends.cassandra.CassandraClusterExtension;
 import org.apache.james.blob.api.BlobId;
 import org.apache.james.blob.api.BlobStore;
+import org.apache.james.blob.api.BucketName;
 import org.apache.james.blob.api.ObjectNotFoundException;
 import org.apache.james.blob.api.PlainBlobId;
 import org.apache.james.blob.memory.MemoryBlobStoreDAO;
@@ -83,6 +84,8 @@ class TmailCassandraDeletedMessageMetadataVaultTest {
 
     private final PlainBlobId.Factory blobIdFactory = new PlainBlobId.Factory();
     private TmailBlobStoreDeletedMessageVault vault;
+    private MemoryBlobStoreDAO vaultBlobStoreDAO;
+    private TmailStorageInformationDAO storageInformationDAO;
     private BlobStore mailboxBlobStore;
     private DeletedMessageVaultDeletionListener listener;
     private BlobId headerBlobId;
@@ -93,9 +96,10 @@ class TmailCassandraDeletedMessageMetadataVaultTest {
         InMemoryMessageId.Factory messageIdFactory = new InMemoryMessageId.Factory();
         TmailMetadataSerializer metadataSerializer = new TmailMetadataSerializer(
             new TmailDeletedMessageWithStorageInformationConverter(messageIdFactory, new InMemoryId.Factory()));
+        storageInformationDAO = new TmailStorageInformationDAO(cassandra.getConf());
         TmailCassandraDeletedMessageMetadataVault metadataVault = new TmailCassandraDeletedMessageMetadataVault(
             new TmailMetadataDAO(cassandra.getConf(), messageIdFactory, metadataSerializer),
-            new TmailStorageInformationDAO(cassandra.getConf()),
+            storageInformationDAO,
             new TmailUserPerBucketDAO(cassandra.getConf()));
 
         DomainList domainList = mock(DomainList.class);
@@ -104,7 +108,8 @@ class TmailCassandraDeletedMessageMetadataVaultTest {
         usersRepository.addUser(BOB, "secret");
 
         Clock clock = Clock.systemUTC();
-        vault = new TmailBlobStoreDeletedMessageVault(new RecordingMetricFactory(), metadataVault, new MemoryBlobStoreDAO(),
+        vaultBlobStoreDAO = new MemoryBlobStoreDAO();
+        vault = new TmailBlobStoreDeletedMessageVault(new RecordingMetricFactory(), metadataVault, vaultBlobStoreDAO,
             new BucketNameGenerator(clock), clock, VaultConfiguration.ENABLED_DEFAULT, usersRepository);
 
         mailboxBlobStore = BlobStoreFactory.builder()
@@ -155,6 +160,24 @@ class TmailCassandraDeletedMessageMetadataVaultTest {
         }
 
         assertThat(Mono.from(vault.contains(BOB, MESSAGE_ID)).block()).isFalse();
+    }
+
+    @Test
+    void vaultDeletionShouldDeleteTheBlobAndTheStorageInformationOfAHalfWrittenEntry(CassandraCluster cassandra) {
+        cassandra.getConf()
+            .registerScenario(fail()
+                .times(1)
+                .whenQueryStartsWith(INSERT_METADATA));
+        try {
+            Mono.from(listener.reactiveEvent(unreferencedEvent())).block();
+        } catch (Exception e) {
+            // ignored
+        }
+
+        Mono.from(vault.delete(BOB, MESSAGE_ID)).block();
+
+        assertThat(storageInformationDAO.retrieveStorageInformation(BOB, MESSAGE_ID).blockOptional()).isEmpty();
+        assertThat(Flux.from(vaultBlobStoreDAO.listBlobs(BucketName.of("tmail-deleted-message-vault"))).collectList().block()).isEmpty();
     }
 
     private MessageContentDeletionEvent unreferencedEvent() {
