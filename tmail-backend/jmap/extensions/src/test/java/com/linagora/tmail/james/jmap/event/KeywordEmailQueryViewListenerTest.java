@@ -20,6 +20,11 @@ package com.linagora.tmail.james.jmap.event;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Durations.ONE_HUNDRED_MILLISECONDS;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import java.time.Instant;
 import java.util.Date;
@@ -752,6 +757,29 @@ class KeywordEmailQueryViewListenerTest {
 
     @Nested
     class MessageContentDeletionEvent {
+        @Test
+        void shouldDeleteConcernedKeywordViewOnceWhenBothContentDeletionEventsAreHandled() throws Exception {
+            MemoryKeywordEmailQueryView countingView = spy(new MemoryKeywordEmailQueryView());
+            KeywordEmailQueryViewListener listener = new KeywordEmailQueryViewListener(countingView, mailboxManager, resources.getMessageIdManager(),
+                new MailboxReadRightsResolver(new UnionMailboxACLResolver()),
+                new ConcernedKeywordsExtractor());
+            MessageManager.AppendResult appendResult = appendMessage(asFlags(USER_NEW_KEYWORD));
+            MessageId messageId = appendResult.getId().getMessageId();
+            ownerInbox().setFlags(new Flags(Flags.Flag.DELETED), MessageManager.FlagsUpdateMode.ADD, MessageRange.one(appendResult.getId().getUid()), ownerSession);
+            ownerInbox().expunge(MessageRange.one(appendResult.getId().getUid()), ownerSession);
+
+            Mono.from(listener.reactiveEvent(contentDeletionEvent(messageId, true))).block();
+            Mono.from(listener.reactiveEvent(contentDeletionEvent(messageId, false))).block();
+
+            verify(countingView, times(1)).delete(eq(OWNER), eq(USER_NEW_KEYWORD), any(), eq(messageId));
+        }
+
+        private MailboxEvents.MessageContentDeletionEvent contentDeletionEvent(MessageId messageId, boolean hasAdditionalReferences) {
+            return new MailboxEvents.MessageContentDeletionEvent(Event.EventId.random(), OWNER, mailboxId, MailboxACL.EMPTY, messageId, 12L,
+                INTERNAL_DATE, asFlags(USER_NEW_KEYWORD), false, Optional.empty(), Optional.empty(), "bodyBlobId",
+                Optional.empty(), hasAdditionalReferences);
+        }
+
         @Test
         void shouldDeleteConcernedKeywordViews() throws Exception {
             MessageManager.AppendResult appendResult = appendMessage(asFlags(List.of(Flags.Flag.FLAGGED), USER_NEW_KEYWORD));

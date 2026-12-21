@@ -150,6 +150,25 @@ public class RagDeletionListenerTest {
     }
 
     @Test
+    void shouldDeleteRagDocumentOnceWhenBothContentDeletionEventsAreHandled() {
+        wireMockRagServerExtension.setRagIndexerDeleteResponse(204, "");
+
+        Username username = Username.of("bob@domain.tld");
+        jmapSettingsRepositoryUtils.reset(username, ImmutableMap.of("ai.rag.enabled", "true"));
+
+        eventBus.dispatch(contentDeletionEvent(username), Set.of()).block();
+        eventBus.dispatch(unreferencedContentDeletionEvent(username), Set.of()).block();
+
+        Awaitility.await()
+            .atMost(10, TimeUnit.SECONDS)
+            .untilAsserted(() -> verify(1, deleteRequestedFor(urlMatching("/indexer/partition/.*/file/.*"))));
+        Awaitility.await()
+            .during(2, TimeUnit.SECONDS)
+            .atMost(3, TimeUnit.SECONDS)
+            .untilAsserted(() -> verify(1, deleteRequestedFor(urlMatching("/indexer/partition/.*/file/.*"))));
+    }
+
+    @Test
     void shouldNotDeleteRagDocumentWhenAiRagSettingIsDisabled() {
         wireMockRagServerExtension.setRagIndexerDeleteResponse(204, "");
 
@@ -336,6 +355,24 @@ public class RagDeletionListenerTest {
         Partition.Factory sharedWorkspacePartitionFactory = Partition.Factory.fromWorkspacePattern("{workspace}", "{localPart}.twake.{domainName}",
             any -> Mono.justOrEmpty(Workspace.fromAttributeValue("https://workplace.domain.tld/")));
         return new RagDeletionListener(jmapSettingsRepository, sessionProvider, mapperFactory, sharedWorkspacePartitionFactory, openRagClient);
+    }
+
+    private static MailboxEvents.MessageContentDeletionEvent unreferencedContentDeletionEvent(Username username) {
+        return new MailboxEvents.MessageContentDeletionEvent(
+            Event.EventId.random(),
+            username,
+            InMemoryId.of(1),
+            MailboxACL.EMPTY,
+            TestMessageId.of(1),
+            123L,
+            Instant.now(),
+            new Flags(),
+            false,
+            Optional.of("headerBlobId"),
+            Optional.empty(),
+            "bodyBlobId",
+            Optional.empty(),
+            false);
     }
 
     private static MailboxEvents.MessageContentDeletionEvent contentDeletionEvent(Username username) {
