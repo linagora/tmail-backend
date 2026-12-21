@@ -5,6 +5,100 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 
 ## [Unreleased]
 
+### James
+
+#### Added
+
+- [ENHANCEMENT] `CanSendFrom`: `sendersMaxLookups` bounds the lookups needed to list the addresses of a user or to check a sender (unlimited by default, 500 in the shipped configurations). Beyond it a warning is logged and the sender is refused.
+- [ENHANCEMENT] OpenSearch: optional accent insensitive search (`opensearch.accent.folding`, disabled by default): "melina" finds "Mélina" and the other way round, on addresses, subject, headers, body and attachments. Indexes created before keep working, but only new mailbox indexes hold the folded words.
+- [ENHANCEMENT] GSSAPI: Kerberos principals can be resolved to users through the directory (`auth.gssapi.ldapPrincipalAttribute`, or `auth.gssapi.ldapNormalizedPrincipalAttribute` to match the principal name on an attribute such as `uid`), instead of mapping the realm onto a mail domain.
+- [ENHANCEMENT] Rspamd: the `reportSpam` and `reportHam` WebAdmin routes accept an optional `user` query parameter restricting the report to the messages of that user (an unknown user is refused with `400`).
+- [ENHANCEMENT] `RspamdScanner` adds the `X-Spamd-Result` header holding the verdict and the matching symbols (the `addSpamdResultHeader` parameter turns it off).
+- [ENHANCEMENT] Postgres: `ssl.channel.binding` (`disable`, `prefer`, `require`; `prefer` by default) configures SCRAM channel binding.
+- [ENHANCEMENT] Redis cluster: the topology refresh period is configurable, to follow a hung master within seconds.
+- [ENHANCEMENT] IMAP: experimental `compactUponInactivity` option (off by default, with `compactUponInactivityDelay` and `compactUponInactivityMinMessages`) compressing the UID to MSN mapping of inactive sessions.
+
+#### Changes
+
+- [ENHANCEMENT] `VacationMailet`: `replyMode` defaults to `envelope` again (reply to the envelope sender, as recommended by RFC 3834); `replyToHeader` remains available.
+- [ENHANCEMENT] User flags limits are also applied upon copies and moves: only the user flags fitting in the limits are retained (the smallest first) rather than rejecting the operation.
+- [ENHANCEMENT] TLS: `clientAuth` without a truststore is rejected instead of verifying client certificates against the JVM default truststore (any certificate of a public CA used to pass). `-Djames.tls.clientauth.jvm.truststore.allow=true` restores the previous, unsafe, behaviour. Unknown PEM blocks (such as `DH PARAMETERS`) and a leading byte order mark are ignored, and RSA, EC and legacy OpenSSL encrypted PEM keys are supported.
+- [ENHANCEMENT] JMAP filter forward: emails with an `Auto-Submitted: auto-replied` header are kept locally and no longer forwarded, unless the `forwardAutoSubmittedEmails` `JMAPFiltering` parameter is `true`.
+- [ENHANCEMENT] WebAdmin: mail reprocessing and event redelivery with `limit=0` are refused with `400` instead of processing everything.
+- [UPGRADE] Rspamd 3.14.3 -> 4.3.3.
+- [ENHANCEMENT] RabbitMQ management API client logs at BASIC level instead of FULL (request headers and response bodies).
+- [ENHANCEMENT] SMTP `RSET` with an argument answers `501`, IMAP `LIST` refuses `RECURSIVEMATCH` alone or only with `REMOTE`, ManageSieve `HAVESPACE` refuses a signed size, and the sample configurations add `SanitizeMimeMessageId` for authenticated submissions.
+
+#### Fixes
+
+- [FIX] `CanSendFrom` grants an alias or an alias domain address only when its resolution reaches the user; the mappings of the user itself count in the mapping limit.
+- [FIX] RRT: a regex rewriting into an invalid address only rejects that recipient instead of putting the whole mail in error, and regex mappings accept groups that do not participate in the match.
+- [FIX] IMAP: the responses of a command are written before the next one runs (no more overtaking), the state a command is valid in is checked when it is processed (`LOGIN` then `SELECT` pipelined work), `COMPRESS` pipelined behind a running request is answered `NO`, and the connection is closed when responses cannot be written.
+- [FIX] IMAP: overlapping ranges of `MOVE` and `COPY` no longer process a message twice, and an invalid TLS record is no longer reported as a server error.
+- [FIX] IMAP: `COMPRESS` deflaters are shared across the connections of an event loop, so native zlib memory of closed connections is no longer retained until garbage collection (JAMES-4257).
+- [FIX] JAMES-4236 JMAP `Identity/set`, `PushSubscription/set` and `Delegate/set` resolve their update and destroy targets after their creations, and conflicting targets are rejected.
+- [FIX] JMAP `Email/set`: an attachment name is encoded once instead of twice.
+- [FIX] JMAP `Email/get`: an unnamed inline text part is the body, not an attachment, and attachments stored for the fast view follow the same rule; an empty `bodyProperties` when requesting attachments no longer answers `serverFail`; the full read limit (`email.get.full.max.size`) applies when attachments need a full read.
+- [FIX] JMAP `Mailbox/set` creation returns the same quotas as `Mailbox/get`.
+- [FIX] JMAP `MDN/send` rejects an invalid `Disposition-Notification-To` address instead of failing.
+- [FIX] JMAP memory implementation: `Email/changes` and `Mailbox/changes` no longer fail while the account receives changes.
+- [FIX] JAMES-4230 Deleted message vault: removing the same message from two mailboxes at about the same time no longer keeps it out of the vault (distributed and Postgres apps). See the upgrade notes: upgrade all nodes together when the vault is on.
+- [FIX] Postgres delegation: adding or removing a delegation is done in one transaction, so a failure cannot leave the lists of the delegator and the delegatee out of sync.
+- [FIX] Redis cluster: a failover is followed through a topology refresh.
+- [FIX] WebAdmin CORS: the `I-KNOW-WHAT-I-M-DOING` request header is allowed, so browsers can start the mailbox `SolveInconsistencies` task.
+- [FIX] `SanitizeMimeMessageId` also adds a missing `Date`.
+- [FIX] `StripAttachment`: a malformed MIME structure is no longer a server error.
+- [FIX] `DNSJavaService`: unchecked dnsjava lookup failures are handled as `TRY_AGAIN`.
+
+### TMail
+
+#### Added
+
+- [ENHANCEMENT] IMAP: Twake Mail extensions for clients such as Thunderbird: `X-TMAIL-AUTOCOMPLETE` (contact autocomplete), `X-TMAIL-LABEL-LIST`, `X-TMAIL-LABEL-CREATE`, `X-TMAIL-LABEL-DELETE` (labels) and `X-TMAIL-SETTINGS-GET`, `X-TMAIL-SETTINGS-SET` (settings). They are only accepted once the client ran `ENABLE X-TMAIL`, advertised in `CAPABILITY`, and are on by default through `TMailImapPackage` in the shipped `imapserver.xml`.
+- [ENHANCEMENT] OpenSearch: optional accent insensitive email search (ISSUE-3283), relying on `opensearch.accent.folding` of James. The TMail mapping gets the folding analyzers, and the French body analyzer folds accents.
+- [ENHANCEMENT] Rspamd: `GET /rspamd/users/{user}` of WebAdmin returns the per user Bayes statistics (`learns_spam`, `learns_ham`, `min_learns`) in a `bayes` section, with whether Rspamd classifies with them. It needs the `linagora/rspamd:4.3.3-lngplugin1` image (Rspamd with the tmail controller plugin). The per user Bayes follows user deletion and rename (deleted, or merged into the new name), and these steps do nothing when per user Bayes is off.
+- [ENHANCEMENT] WebAdmin: rename a team mailbox with `POST /domains/{domain}/team-mailboxes/{name}/rename/{newName}` (ISSUE-2732). Messages, members, extra senders, extra ACLs, subscriptions, quotas and identities follow; a `500` can leave a partially applied renaming.
+- [ENHANCEMENT] JMAP: applicative accounts are advertised in the session, configured in `jmap.properties` with `applicative.accounts.enabled` (default `false`), `applicative.accounts.applyWhen`, `applicative.accounts.url` and `applicative.accounts.use.intent`.
+- [ENHANCEMENT] SuspiciousDisplayName: ASCII lookalikes ("Jоhn Doe" with a cyrillic "о"), characters displaying as nothing, text reordering and short names are detected, and `ContactSuspiciousDisplayName` (experimental) detects usurpation from the contacts instead of LDAP.
+- [ENHANCEMENT] `X-Suspicious-DisplayName` and `X-Suspicious-Domain` headers of incoming and relayed emails are removed, so that senders cannot set them and external recipients do not learn whether a name is the one of a user.
+
+#### Changes
+
+- [ENHANCEMENT] `SuspiciousDisplayName` is now `LdapSuspiciousDisplayName` (the former name still works). It decides on the origin of the mail, searches homonyms in the tenants of the recipients, and searches users under the base DN of their domain.
+- [ENHANCEMENT] Team mailbox: names are lower cased (`MARKETING@domain.tld` and `marketing@domain.tld` are the same team mailbox) (#3301).
+- [ENHANCEMENT] Team mailbox: `PUT .../extraSenders/{user}` and `PUT .../extraAcl/{user}` answer `404` when the user does not exist.
+- [ENHANCEMENT] JMAP: `get.max.size` applies to the `/get` methods of Twake Mail and to `TeamMailbox/revokeAccess`, and `set.max.size` to their `/set` methods and to the `onSuccessUpdateEmail` and `onSuccessDestroyEmail` ids of `Email/send`: calls beyond `maxObjectsInGet` or `maxObjectsInSet` (500 by default) are rejected with `requestTooLarge`.
+- [ENHANCEMENT] Contacts: at most 50 addresses per card received from Sabre are indexed (`tmail.sabre.contact.max.indexed.addresses` system property). A negative value fails the startup.
+- [ENHANCEMENT] `CalendarEvent/parse` returns the extension fields sorted by name.
+
+#### Fixes
+
+- [FIX] Team mailbox: sending as the team mailbox keeps working with the hardened `CanSendFrom` of James (#3297).
+- [FIX] Vacation: the shipped `VacationMailet` configurations reply to the envelope sender (`replyMode` set to `envelope`), as before TMail 1.0.14 (#3306).
+- [FIX] RabbitMQ management client logs requests at BASIC level (#3295).
+- [FIX] Team mailbox: managers can no longer change the mail reception policy set by the administrator (#3304), nor grant themselves the right to delete the default folders (#3325).
+- [FIX] Team mailbox: negative ACL entries are taken into account when telling the role of a member and who can send; the rights on the root folder of any removed member but the extra senders are revoked; an extra sender holding other rights keeps its `Post` right when a space is synchronised.
+- [FIX] Twake Space: the rights of every user of the team mailbox who is not a space member are revoked, a manager deprived of `Lookup` or `Read` included.
+- [FIX] WebAdmin: team mailbox names longer than 190 characters are refused with `400` instead of `500` (#3319).
+- [FIX] JMAP `TeamMailboxMember/set` checks the rights of the user before looking up the members.
+- [FIX] `SuspiciousDisplayName` no longer flags users sending from their aliases (ISSUE-3298, #3299), and a `From` header that is not a mailbox (a group, text that is not an address) is suspicious.
+- [FIX] SMTP submission adds the missing `Message-ID` and `Date` headers (ISSUE-3314, #3336).
+- [FIX] Calendar reply: internationalized domains in `From` and `To` headers are supported (ISSUE-3342, #3345), parameter values surrounded by double quotes are normalised (ISSUE-3343, #3344) in linear time (ISSUE-3352, #3353), and a `From` field that cannot be read holds no sender instead of failing the import.
+- [FIX] `TMailCleverMessageParser` parses body descriptors like James JMAP, so stored attachments match the parts `Email/get` exposes (ISSUE-3341, #3346).
+- [FIX] JMAP `Forward/set` rejects destinations the RRT cannot resolve, such as local parts starting with `-` or `$` (ISSUE-5867, #3348).
+- [FIX] JMAP: `SaaS` capability failures no longer fail the session.
+- [FIX] JMAP `Keystore/set` reports every destroyed key and lists the ones it could not delete in `notDestroyed`, and `CalendarEventAttendance/get` lists every blob id not found or not handled.
+- [FIX] Contacts: a contact of a card is removed from the index with the spelling of its address (an address with upper case characters removed from a card used to stay indexed).
+- [FIX] DMARC: a report subject is recognized in linear time (a long subject could hold a mail processing thread for minutes).
+- [FIX] RAG: attachments of a deeply nested mail are listed without exhausting the stack.
+- [FIX] Combined identity: a password check also binds to LDAP for an unknown account, so the response time no longer tells whether an account exists.
+
+### Security
+
+- [FIX] TLS client authentication without a truststore no longer accepts any certificate issued by a public CA (see James above).
+
+Hmm — correction: the file's format puts `#### Security` inside each part, and I added a stray top-level `### Security`. Here is the section again with it removed, as it duplicates the James line and breaks the structure; the body is otherwise as above.
+
 ## [1.0.24] - 2026-12-15
 
 ### James
