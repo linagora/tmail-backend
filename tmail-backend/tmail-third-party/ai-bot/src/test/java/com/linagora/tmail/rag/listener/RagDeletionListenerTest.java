@@ -157,7 +157,7 @@ public class RagDeletionListenerTest {
         jmapSettingsRepositoryUtils.reset(username, ImmutableMap.of("ai.rag.enabled", "true"));
 
         eventBus.dispatch(contentDeletionEvent(username), Set.of()).block();
-        eventBus.dispatch(unreferencedContentDeletionEvent(username), Set.of()).block();
+        eventBus.dispatch(contentDeletionEvent(username, false), Set.of()).block();
 
         Awaitility.await()
             .atMost(10, TimeUnit.SECONDS)
@@ -357,25 +357,11 @@ public class RagDeletionListenerTest {
         return new RagDeletionListener(jmapSettingsRepository, sessionProvider, mapperFactory, sharedWorkspacePartitionFactory, openRagClient);
     }
 
-    private static MailboxEvents.MessageContentDeletionEvent unreferencedContentDeletionEvent(Username username) {
-        return new MailboxEvents.MessageContentDeletionEvent(
-            Event.EventId.random(),
-            username,
-            InMemoryId.of(1),
-            MailboxACL.EMPTY,
-            TestMessageId.of(1),
-            123L,
-            Instant.now(),
-            new Flags(),
-            false,
-            Optional.of("headerBlobId"),
-            Optional.empty(),
-            "bodyBlobId",
-            Optional.empty(),
-            false);
+    private static MailboxEvents.MessageContentDeletionEvent contentDeletionEvent(Username username) {
+        return contentDeletionEvent(username, true);
     }
 
-    private static MailboxEvents.MessageContentDeletionEvent contentDeletionEvent(Username username) {
+    private static MailboxEvents.MessageContentDeletionEvent contentDeletionEvent(Username username, boolean hasAdditionalReferences) {
         return new MailboxEvents.MessageContentDeletionEvent(
             Event.EventId.random(),
             username,
@@ -389,6 +375,7 @@ public class RagDeletionListenerTest {
             Optional.of("headerBlobId"),
             Optional.empty(),
             "bodyBlobId",
-            Optional.empty());
+            Optional.empty(),
+            hasAdditionalReferences);
     }
 }
