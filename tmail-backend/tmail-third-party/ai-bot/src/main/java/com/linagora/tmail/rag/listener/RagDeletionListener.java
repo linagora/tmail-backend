@@ -83,7 +83,8 @@ public class RagDeletionListener implements EventListener.ReactiveGroupEventList
 
     @Override
     public Publisher<Void> reactiveEvent(Event event) {
-        if (event instanceof MailboxEvents.MessageContentDeletionEvent contentDeletionEvent) {
+        // The event sent once the mailbox deleted the message metadata repeats the first one, already handled
+        if (event instanceof MailboxEvents.MessageContentDeletionEvent contentDeletionEvent && contentDeletionEvent.hasAdditionalReferences()) {
             return aiRagSettingEnabled(contentDeletionEvent.getUsername())
                 .flatMapMany(any -> partitionFactory.candidatesForUsername(contentDeletionEvent.getUsername()))
                 .filterWhen(partition -> isUnreferencedInPartition(contentDeletionEvent, partition))
