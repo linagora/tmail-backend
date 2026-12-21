@@ -63,6 +63,7 @@ public record SabreContactMessage(Owner owner,
                                   Optional<VCard> previousVcard) {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(SabreContactMessage.class);
+    private static final String MAX_INDEXED_ADDRESSES_PROPERTY = "tmail.sabre.contact.max.indexed.addresses";
     /**
      * Cards are written by users through CardDAV and published as is by Sabre. Real cards, embedded photo included,
      * stay below it.
@@ -79,9 +80,19 @@ public record SabreContactMessage(Owner owner,
      * The other addresses of the card are not indexed: indexing one takes a search and a write. Real cards hold a handful of them.
      */
     @VisibleForTesting
-    static final int MAX_INDEXED_ADDRESSES = Integer.getInteger("tmail.sabre.contact.max.indexed.addresses", 50);
+    static final int MAX_INDEXED_ADDRESSES = maxIndexedAddresses(Integer.getInteger(MAX_INDEXED_ADDRESSES_PROPERTY, 50));
     private static final Pattern NEWLINE = Pattern.compile("\\r\\n|\\r|\\n");
     private static final Pattern FOLDING = Pattern.compile("(\\r\\n|\\r|\\n)[ \\t]");
+
+    // A negative limit would fail every card: no address is indexed then, as with 0
+    @VisibleForTesting
+    static int maxIndexedAddresses(int configured) {
+        if (configured < 0) {
+            LOGGER.warn("{} is {}, a negative value: no address of a card is indexed", MAX_INDEXED_ADDRESSES_PROPERTY, configured);
+            return 0;
+        }
+        return configured;
+    }
 
     public sealed interface Owner permits Owner.UserOwner, Owner.DomainOwner {
         String id();
