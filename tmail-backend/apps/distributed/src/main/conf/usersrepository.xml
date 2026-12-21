@@ -35,6 +35,8 @@
                  credentials="secret"
                  userBase="ou=people,dc=james,dc=org"
                  userIdAttribute="mail"
-                 userObjectClass="person">
+                 userObjectClass="person"
+                 connectionTimeout="2000"
+                 readTimeout="2000">
     <enableVirtualHosting>true</enableVirtualHosting>
 </usersrepository>-->
