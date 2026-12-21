@@ -18,24 +18,30 @@
 
 package com.linagora.tmail.vault.blob;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.ZonedDateTime;
 import java.util.UUID;
 
-import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.james.blob.api.BlobId;
 import org.apache.james.blob.api.PlainBlobId;
+import org.apache.james.core.Username;
+import org.apache.james.mailbox.model.MessageId;
 
 public class BlobIdTimeGenerator {
     public static final String BLOB_ID_GENERATING_FORMAT = "%d/%02d/%s/%s/%s";
+    private static final String ALPHANUMERIC = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
-    static BlobId currentBlobId(Clock clock) {
+    // Derived from the owner and the message id: a second copy of the same message, or a retried one, overwrites the same blob
+    static BlobId blobId(Clock clock, Username owner, MessageId messageId) {
         ZonedDateTime now = ZonedDateTime.now(clock);
-        int month = now.getMonthValue();
-        int year = now.getYear();
-        String randomizerA = RandomStringUtils.insecure().nextAlphanumeric(1);
-        String randomizerB = RandomStringUtils.insecure().nextAlphanumeric(1);
+        UUID uuid = UUID.nameUUIDFromBytes((owner.asString() + "/" + messageId.serialize()).getBytes(StandardCharsets.UTF_8));
 
-        return new PlainBlobId(String.format(BLOB_ID_GENERATING_FORMAT, year, month, randomizerA, randomizerB, UUID.randomUUID()));
+        return new PlainBlobId(String.format(BLOB_ID_GENERATING_FORMAT, now.getYear(), now.getMonthValue(),
+            alphanumeric(uuid.getMostSignificantBits()), alphanumeric(uuid.getLeastSignificantBits()), uuid));
+    }
+
+    private static char alphanumeric(long bits) {
+        return ALPHANUMERIC.charAt((int) Math.floorMod(bits, (long) ALPHANUMERIC.length()));
     }
 }

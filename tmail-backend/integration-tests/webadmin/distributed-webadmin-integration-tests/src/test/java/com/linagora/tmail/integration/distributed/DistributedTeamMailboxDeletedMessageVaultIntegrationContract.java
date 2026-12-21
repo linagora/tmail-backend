@@ -124,11 +124,17 @@ abstract class DistributedTeamMailboxDeletedMessageVaultIntegrationContract {
         }
     }
 
+    private record CopiedTeamMessage(ComposedMessageId teamMessage, MessageUid personalCopyUid) {
+    }
+
     private TestContext context;
     private Username andre;
     private Username bob;
     private TeamMailbox teamMailbox;
     private String teamMailboxAddress;
+    private GuiceJamesServer server;
+    private MailboxProbeImpl mailboxProbe;
+    private TmailBlobStoreDeletedMessageVaultProbe vaultProbe;
 
     @BeforeEach
     void setUp(GuiceJamesServer server) throws Exception {
@@ -137,6 +143,9 @@ abstract class DistributedTeamMailboxDeletedMessageVaultIntegrationContract {
         bob = context.bob;
         teamMailbox = context.teamMailbox;
         teamMailboxAddress = context.teamMailboxAddress;
+        this.server = server;
+        mailboxProbe = server.getProbe(MailboxProbeImpl.class);
+        vaultProbe = server.getProbe(TmailBlobStoreDeletedMessageVaultProbe.class);
         server.getProbe(DataProbeImpl.class).addDomain(context.domain.asString());
         server.getProbe(DataProbeImpl.class).addUser(context.andre.asString(), PASSWORD);
         server.getProbe(DataProbeImpl.class).addUser(context.bob.asString(), PASSWORD);
@@ -166,27 +175,16 @@ abstract class DistributedTeamMailboxDeletedMessageVaultIntegrationContract {
     }
 
     @Test
-    void restoreTaskShouldRestoreVaultedMessagesToTeamMailboxRestoreFolder(GuiceJamesServer server) throws Exception {
-        MailboxProbeImpl mailboxProbe = server.getProbe(MailboxProbeImpl.class);
-
-        ComposedMessageId composedMessageId = mailboxProbe.appendMessage(
-            teamMailbox.owner().asString(),
-            teamMailbox.inboxPath(),
-            new ByteArrayInputStream(MESSAGE_CONTENT),
-            new Date(),
-            false,
-            new Flags());
+    void restoreTaskShouldRestoreVaultedMessagesToTeamMailboxRestoreFolder() throws Exception {
+        ComposedMessageId composedMessageId = appendMessage(teamMailbox.inboxPath(), MESSAGE_CONTENT);
 
         mailboxProbe.deleteMessage(
             ImmutableList.of(composedMessageId.getUid()),
             teamMailbox.inboxPath(),
             teamMailbox.owner());
 
-        TmailBlobStoreDeletedMessageVaultProbe vaultProbe = server.getProbe(TmailBlobStoreDeletedMessageVaultProbe.class);
         WAIT_AT_MOST_ONE_MINUTE
-            .until(() -> Flux.from(vaultProbe.getVault().search(teamMailbox.self(), Query.ALL))
-                .count()
-                .block() > 0);
+            .until(() -> vaultCount(teamMailbox.self()) > 0);
 
         String taskId = given()
             .queryParam("action", "restore")
@@ -212,191 +210,130 @@ abstract class DistributedTeamMailboxDeletedMessageVaultIntegrationContract {
     }
 
     @Test
-    void expungeMessageShouldAppendToTeamMailboxVaultWhenMemberStillHasAnotherReference(GuiceJamesServer server) throws Exception {
-        MailboxProbeImpl mailboxProbe = server.getProbe(MailboxProbeImpl.class);
-        TmailBlobStoreDeletedMessageVaultProbe vaultProbe = server.getProbe(TmailBlobStoreDeletedMessageVaultProbe.class);
-
-        // GIVEN a team mailbox member
-        addMember(server, bob);
-
-        // AND a personal mailbox for that member
-        mailboxProbe.createMailbox(MailboxPath.forUser(bob, PERSONAL_BOX));
-
-        // AND a team mailbox message copied into the member personal mailbox
-        ComposedMessageId teamMessage = appendMessage(mailboxProbe, teamMailbox.inboxPath(), MESSAGE_CONTENT);
-        mailboxProbe.copy(bob, teamMailbox.inboxPath(), MailboxPath.forUser(bob, PERSONAL_BOX), teamMessage.getUid());
+    void expungeMessageShouldAppendToTeamMailboxVaultWhenMemberStillHasAnotherReference() throws Exception {
+        // GIVEN a team mailbox member holding a copy of a team mailbox message in a personal mailbox
+        CopiedTeamMessage copiedMessage = givenMemberWithPersonalCopyOfTeamMessage(teamMailbox.inboxPath());
 
         // WHEN the member expunges the message from the team mailbox
-        mailboxProbe.deleteMessage(ImmutableList.of(teamMessage.getUid()), teamMailbox.inboxPath(), bob);
+        mailboxProbe.deleteMessage(ImmutableList.of(copiedMessage.teamMessage().getUid()), teamMailbox.inboxPath(), bob);
 
         // THEN the message is appended to the team mailbox vault and not to the member personal vault
-        awaitVaultCount(vaultProbe, teamMailbox.self(), 1);
-        assertThat(vaultCount(vaultProbe, bob)).isZero();
+        awaitVaultCount(teamMailbox.self(), 1);
+        assertThat(vaultCount(bob)).isZero();
     }
 
     @Test
-    void expungeMessageShouldNotAppendToMemberPersonalVault(GuiceJamesServer server) throws Exception {
-        MailboxProbeImpl mailboxProbe = server.getProbe(MailboxProbeImpl.class);
-        TmailBlobStoreDeletedMessageVaultProbe vaultProbe = server.getProbe(TmailBlobStoreDeletedMessageVaultProbe.class);
-
+    void expungeMessageShouldNotAppendToMemberPersonalVault() throws Exception {
         // GIVEN a team mailbox member
-        addMember(server, bob);
+        addMember(bob);
 
         // AND a team mailbox message
-        ComposedMessageId teamMessage = appendMessage(mailboxProbe, teamMailbox.inboxPath(), MESSAGE_CONTENT);
+        ComposedMessageId teamMessage = appendMessage(teamMailbox.inboxPath(), MESSAGE_CONTENT);
 
         // WHEN the member expunges the message from the team mailbox
         mailboxProbe.deleteMessage(ImmutableList.of(teamMessage.getUid()), teamMailbox.inboxPath(), bob);
 
         // THEN the message is not appended to the member personal vault
-        awaitVaultCount(vaultProbe, teamMailbox.self(), 1);
-        assertThat(vaultCount(vaultProbe, bob)).isZero();
+        awaitVaultCount(teamMailbox.self(), 1);
+        assertThat(vaultCount(bob)).isZero();
     }
 
     @Test
-    void mailboxDeletionShouldAppendDeletedMessagesToTeamMailboxVault(GuiceJamesServer server) throws Exception {
-        MailboxProbeImpl mailboxProbe = server.getProbe(MailboxProbeImpl.class);
-        TmailBlobStoreDeletedMessageVaultProbe vaultProbe = server.getProbe(TmailBlobStoreDeletedMessageVaultProbe.class);
+    void mailboxDeletionShouldAppendDeletedMessagesToTeamMailboxVault() throws Exception {
         MailboxPath teamFolderPath = teamMailbox.mailboxPath(TEAM_FOLDER);
 
         // GIVEN a team mailbox folder
         mailboxProbe.createMailbox(teamFolderPath);
 
         // AND two messages in that folder
-        appendMessage(mailboxProbe, teamFolderPath, MESSAGE_CONTENT);
-        appendMessage(mailboxProbe, teamFolderPath, SECOND_MESSAGE_CONTENT);
+        appendMessage(teamFolderPath, MESSAGE_CONTENT);
+        appendMessage(teamFolderPath, SECOND_MESSAGE_CONTENT);
 
         // WHEN the team mailbox folder is deleted
-        mailboxProbe.deleteMailbox(teamFolderPath.getNamespace(), teamFolderPath.getUser().asString(), teamFolderPath.getName());
+        deleteMailbox(teamFolderPath);
 
         // THEN both messages are appended to the team mailbox vault
-        awaitVaultCount(vaultProbe, teamMailbox.self(), 2);
+        awaitVaultCount(teamMailbox.self(), 2);
     }
 
     @Test
-    void mailboxDeletionShouldAppendToTeamMailboxVaultWhenMemberStillHasAnotherReference(GuiceJamesServer server) throws Exception {
-        MailboxProbeImpl mailboxProbe = server.getProbe(MailboxProbeImpl.class);
-        TmailBlobStoreDeletedMessageVaultProbe vaultProbe = server.getProbe(TmailBlobStoreDeletedMessageVaultProbe.class);
+    void mailboxDeletionShouldAppendToTeamMailboxVaultWhenMemberStillHasAnotherReference() throws Exception {
         MailboxPath teamFolderPath = teamMailbox.mailboxPath(TEAM_FOLDER);
 
-        // GIVEN a team mailbox member
-        addMember(server, bob);
-
-        // AND a team mailbox folder
+        // GIVEN a team mailbox folder
         mailboxProbe.createMailbox(teamFolderPath);
 
-        // AND a personal mailbox for that member
-        mailboxProbe.createMailbox(MailboxPath.forUser(bob, PERSONAL_BOX));
-
-        // AND a team mailbox folder message copied into the member personal mailbox
-        ComposedMessageId teamMessage = appendMessage(mailboxProbe, teamFolderPath, MESSAGE_CONTENT);
-        mailboxProbe.copy(bob, teamFolderPath, MailboxPath.forUser(bob, PERSONAL_BOX), teamMessage.getUid());
+        // AND a team mailbox member holding a copy of a team mailbox folder message in a personal mailbox
+        givenMemberWithPersonalCopyOfTeamMessage(teamFolderPath);
 
         // WHEN the team mailbox folder is deleted
-        mailboxProbe.deleteMailbox(teamFolderPath.getNamespace(), teamFolderPath.getUser().asString(), teamFolderPath.getName());
+        deleteMailbox(teamFolderPath);
 
         // THEN the message is appended to the team mailbox vault and not to the member personal vault
-        awaitVaultCount(vaultProbe, teamMailbox.self(), 1);
-        assertThat(vaultCount(vaultProbe, bob)).isZero();
+        awaitVaultCount(teamMailbox.self(), 1);
+        assertThat(vaultCount(bob)).isZero();
     }
 
     @Test
-    void personalDeleteShouldNotAppendToMemberVaultWhileTeamMailboxReferenceStillExists(GuiceJamesServer server) throws Exception {
-        MailboxProbeImpl mailboxProbe = server.getProbe(MailboxProbeImpl.class);
-        TmailBlobStoreDeletedMessageVaultProbe vaultProbe = server.getProbe(TmailBlobStoreDeletedMessageVaultProbe.class);
-        MailboxPath personalBox = MailboxPath.forUser(bob, PERSONAL_BOX);
-
-        // GIVEN a team mailbox member
-        addMember(server, bob);
-
-        // AND a personal mailbox for that member
-        mailboxProbe.createMailbox(personalBox);
-
-        // AND a team mailbox message copied into the member personal mailbox
-        ComposedMessageId teamMessage = appendMessage(mailboxProbe, teamMailbox.inboxPath(), MESSAGE_CONTENT);
-        mailboxProbe.copy(bob, teamMailbox.inboxPath(), personalBox, teamMessage.getUid());
-        MessageUid copiedUid = findFirstMessageUid(server.getProbe(DistributedPopulateKeywordEmailQueryViewTaskIntegrationTest.MailboxManagerProbe.class).getMailboxManager(), bob, personalBox);
+    void personalDeleteShouldNotAppendToMemberVaultWhileTeamMailboxReferenceStillExists() throws Exception {
+        // GIVEN a team mailbox member holding a copy of a team mailbox message in a personal mailbox
+        CopiedTeamMessage copiedMessage = givenMemberWithPersonalCopyOfTeamMessage(teamMailbox.inboxPath());
 
         // WHEN the member deletes the copied personal message while the team mailbox still contains it
-        mailboxProbe.deleteMessage(ImmutableList.of(copiedUid), personalBox, bob);
+        deletePersonalCopy(copiedMessage);
 
         // THEN the member personal vault remains empty
-        awaitVaultCount(vaultProbe, bob, 0);
+        awaitVaultCount(bob, 0);
 
         // AND the team mailbox vault remains empty
-        awaitVaultCount(vaultProbe, teamMailbox.self(), 0);
+        awaitVaultCount(teamMailbox.self(), 0);
     }
 
     @Test
-    void personalDeleteShouldAppendToMemberVaultWhenTeamMailboxReferenceNoLongerExists(GuiceJamesServer server) throws Exception {
-        MailboxProbeImpl mailboxProbe = server.getProbe(MailboxProbeImpl.class);
-        TmailBlobStoreDeletedMessageVaultProbe vaultProbe = server.getProbe(TmailBlobStoreDeletedMessageVaultProbe.class);
-        MailboxPath personalBox = MailboxPath.forUser(bob, PERSONAL_BOX);
-
-        // GIVEN a team mailbox member
-        addMember(server, bob);
-
-        // AND a personal mailbox for that member
-        mailboxProbe.createMailbox(personalBox);
-
-        // AND a team mailbox message copied into the member personal mailbox
-        ComposedMessageId teamMessage = appendMessage(mailboxProbe, teamMailbox.inboxPath(), MESSAGE_CONTENT);
-        mailboxProbe.copy(bob, teamMailbox.inboxPath(), personalBox, teamMessage.getUid());
-        MessageUid copiedUid = findFirstMessageUid(server.getProbe(DistributedPopulateKeywordEmailQueryViewTaskIntegrationTest.MailboxManagerProbe.class).getMailboxManager(), bob, personalBox);
+    void personalDeleteShouldAppendToMemberVaultWhenTeamMailboxReferenceNoLongerExists() throws Exception {
+        // GIVEN a team mailbox member holding a copy of a team mailbox message in a personal mailbox
+        CopiedTeamMessage copiedMessage = givenMemberWithPersonalCopyOfTeamMessage(teamMailbox.inboxPath());
 
         // AND the team mailbox reference is deleted first
-        mailboxProbe.deleteMessage(ImmutableList.of(teamMessage.getUid()), teamMailbox.inboxPath(), teamMailbox.owner());
-        awaitVaultCount(vaultProbe, teamMailbox.self(), 1);
+        mailboxProbe.deleteMessage(ImmutableList.of(copiedMessage.teamMessage().getUid()), teamMailbox.inboxPath(), teamMailbox.owner());
+        awaitVaultCount(teamMailbox.self(), 1);
 
         // WHEN the member deletes the copied personal message later
-        mailboxProbe.deleteMessage(ImmutableList.of(copiedUid), personalBox, bob);
+        deletePersonalCopy(copiedMessage);
 
         // THEN the copied message is appended to the member personal vault
-        awaitVaultCount(vaultProbe, teamMailbox.self(), 1);
+        awaitVaultCount(teamMailbox.self(), 1);
         // AND team mailbox vault remains the same
-        awaitVaultCount(vaultProbe, bob, 1);
+        awaitVaultCount(bob, 1);
     }
 
     @Test
-    void personalDeleteShouldAppendToMemberVaultAfterMembershipRevocationWhileTeamMailboxMessageStillExists(GuiceJamesServer server) throws Exception {
-        MailboxProbeImpl mailboxProbe = server.getProbe(MailboxProbeImpl.class);
-        TmailBlobStoreDeletedMessageVaultProbe vaultProbe = server.getProbe(TmailBlobStoreDeletedMessageVaultProbe.class);
-        MailboxPath personalBox = MailboxPath.forUser(bob, PERSONAL_BOX);
-
-        // AND a team mailbox member owning a personal mailbox
-        addMember(server, bob);
-        mailboxProbe.createMailbox(personalBox);
-
-        // AND a team mailbox message copied into the member personal mailbox
-        ComposedMessageId teamMessage = appendMessage(mailboxProbe, teamMailbox.inboxPath(), MESSAGE_CONTENT);
-        mailboxProbe.copy(bob, teamMailbox.inboxPath(), personalBox, teamMessage.getUid());
-        MessageUid copiedUid = findFirstMessageUid(server.getProbe(DistributedPopulateKeywordEmailQueryViewTaskIntegrationTest.MailboxManagerProbe.class).getMailboxManager(), bob, personalBox);
+    void personalDeleteShouldAppendToMemberVaultAfterMembershipRevocationWhileTeamMailboxMessageStillExists() throws Exception {
+        // GIVEN a team mailbox member holding a copy of a team mailbox message in a personal mailbox
+        CopiedTeamMessage copiedMessage = givenMemberWithPersonalCopyOfTeamMessage(teamMailbox.inboxPath());
 
         // AND the copied-message owner is removed from the team mailbox membership while the team mailbox still keeps the message
-        removeMember(server, bob);
+        server.getProbe(TeamMailboxProbe.class).removeMember(teamMailbox, bob);
 
         // WHEN that user deletes the copied personal message
-        mailboxProbe.deleteMessage(ImmutableList.of(copiedUid), personalBox, bob);
+        deletePersonalCopy(copiedMessage);
 
         // THEN the user personal DMV contains the message
-        awaitVaultCount(vaultProbe, bob, 1);
+        awaitVaultCount(bob, 1);
 
         // AND the team mailbox vault remains empty because the team mailbox message still exists
-        awaitVaultCount(vaultProbe, teamMailbox.self(), 0);
+        awaitVaultCount(teamMailbox.self(), 0);
     }
 
     @Test
-    void managerAndMemberShouldBehaveTheSameForTeamMailboxDmvRouting(GuiceJamesServer server) throws Exception {
-        MailboxProbeImpl mailboxProbe = server.getProbe(MailboxProbeImpl.class);
-        TmailBlobStoreDeletedMessageVaultProbe vaultProbe = server.getProbe(TmailBlobStoreDeletedMessageVaultProbe.class);
-
+    void managerAndMemberShouldBehaveTheSameForTeamMailboxDmvRouting() throws Exception {
         // GIVEN a team mailbox manager and a regular member
-        addManager(server, andre);
-        addMember(server, bob);
+        server.getProbe(TeamMailboxProbe.class).addManager(teamMailbox, andre);
+        addMember(bob);
 
         // AND two messages in the team mailbox
-        ComposedMessageId message1 = appendMessage(mailboxProbe, teamMailbox.inboxPath(), MESSAGE_CONTENT);
-        ComposedMessageId message2 = appendMessage(mailboxProbe, teamMailbox.inboxPath(), SECOND_MESSAGE_CONTENT);
+        ComposedMessageId message1 = appendMessage(teamMailbox.inboxPath(), MESSAGE_CONTENT);
+        ComposedMessageId message2 = appendMessage(teamMailbox.inboxPath(), SECOND_MESSAGE_CONTENT);
 
         // WHEN the manager deletes one message from the team mailbox
         mailboxProbe.deleteMessage(ImmutableList.of(message1.getUid()), teamMailbox.inboxPath(), andre);
@@ -405,26 +342,37 @@ abstract class DistributedTeamMailboxDeletedMessageVaultIntegrationContract {
         mailboxProbe.deleteMessage(ImmutableList.of(message2.getUid()), teamMailbox.inboxPath(), bob);
 
         // THEN both deleted messages are appended under the team mailbox identity
-        awaitVaultCount(vaultProbe, teamMailbox.self(), 2);
+        awaitVaultCount(teamMailbox.self(), 2);
 
         // AND neither personal DMV contains the deleted messages
-        awaitVaultCount(vaultProbe, andre, 0);
-        awaitVaultCount(vaultProbe, bob, 0);
+        awaitVaultCount(andre, 0);
+        awaitVaultCount(bob, 0);
     }
 
-    private void addMember(GuiceJamesServer server, Username username) {
+    private CopiedTeamMessage givenMemberWithPersonalCopyOfTeamMessage(MailboxPath teamPath) throws Exception {
+        MailboxPath personalBox = MailboxPath.forUser(bob, PERSONAL_BOX);
+        addMember(bob);
+        mailboxProbe.createMailbox(personalBox);
+
+        ComposedMessageId teamMessage = appendMessage(teamPath, MESSAGE_CONTENT);
+        mailboxProbe.copy(bob, teamPath, personalBox, teamMessage.getUid());
+        MailboxManager mailboxManager = server.getProbe(DistributedPopulateKeywordEmailQueryViewTaskIntegrationTest.MailboxManagerProbe.class).getMailboxManager();
+        return new CopiedTeamMessage(teamMessage, findFirstMessageUid(mailboxManager, bob, personalBox));
+    }
+
+    private void deletePersonalCopy(CopiedTeamMessage copiedMessage) throws Exception {
+        mailboxProbe.deleteMessage(ImmutableList.of(copiedMessage.personalCopyUid()), MailboxPath.forUser(bob, PERSONAL_BOX), bob);
+    }
+
+    private void deleteMailbox(MailboxPath mailboxPath) {
+        mailboxProbe.deleteMailbox(mailboxPath.getNamespace(), mailboxPath.getUser().asString(), mailboxPath.getName());
+    }
+
+    private void addMember(Username username) {
         server.getProbe(TeamMailboxProbe.class).addMember(teamMailbox, username);
     }
 
-    private void addManager(GuiceJamesServer server, Username username) {
-        server.getProbe(TeamMailboxProbe.class).addManager(teamMailbox, username);
-    }
-
-    private void removeMember(GuiceJamesServer server, Username username) {
-        server.getProbe(TeamMailboxProbe.class).removeMember(teamMailbox, username);
-    }
-
-    private ComposedMessageId appendMessage(MailboxProbeImpl mailboxProbe, MailboxPath mailboxPath, byte[] content) throws Exception {
+    private ComposedMessageId appendMessage(MailboxPath mailboxPath, byte[] content) throws Exception {
         return mailboxProbe.appendMessage(
             teamMailbox.owner().asString(),
             mailboxPath,
@@ -434,15 +382,15 @@ abstract class DistributedTeamMailboxDeletedMessageVaultIntegrationContract {
             new Flags());
     }
 
-    private long vaultCount(TmailBlobStoreDeletedMessageVaultProbe vaultProbe, Username username) {
+    private long vaultCount(Username username) {
         return Flux.from(vaultProbe.getVault().search(username, Query.ALL))
             .count()
             .block();
     }
 
-    private void awaitVaultCount(TmailBlobStoreDeletedMessageVaultProbe vaultProbe, Username username, long expectedCount) {
+    private void awaitVaultCount(Username username, long expectedCount) {
         WAIT_AT_MOST_ONE_MINUTE
-            .untilAsserted(() -> assertThat(vaultCount(vaultProbe, username)).isEqualTo(expectedCount));
+            .untilAsserted(() -> assertThat(vaultCount(username)).isEqualTo(expectedCount));
     }
 
     private MessageUid findFirstMessageUid(MailboxManager mailboxManager, Username username, MailboxPath mailboxPath) throws Exception {
