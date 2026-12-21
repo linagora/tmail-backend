@@ -120,7 +120,8 @@ public class KeywordEmailQueryViewListener implements ReactiveGroupEventListener
         if (event instanceof MailboxACLUpdated mailboxACLUpdated) {
             return handleMailboxACLUpdated(mailboxACLUpdated);
         }
-        if (event instanceof MessageContentDeletionEvent messageContentDeletionEvent) {
+        // The event sent once the mailbox deleted the message metadata repeats the first one, already handled
+        if (event instanceof MessageContentDeletionEvent messageContentDeletionEvent && messageContentDeletionEvent.hasAdditionalReferences()) {
             return handleMessageContentDeletion(messageContentDeletionEvent);
         }
         return Mono.empty();
