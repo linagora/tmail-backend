@@ -118,15 +118,20 @@ public class CombinedUserDAO implements UsersDAO {
     }
 
     public Optional<Username> test(Username name, String password) throws UsersRepositoryException {
-        // The password is checked by a bind to LDAP for an unknown user too: the response time does not reveal whether
-        // the account exists
+        // The password is checked by a bind to LDAP for an unknown user too, so that both cost an LDAP round trip. This
+        // narrows the gap in response time between an existing account and an unknown one, it does not close it: the
+        // server may refuse the bind to a DN no entry has without checking a password hash.
         Optional<ReadOnlyLDAPUser> user = readOnlyLDAPUsersDAO.getUserByName(name);
         boolean verified = user.orElseGet(() -> new ReadOnlyLDAPUser(name, unknownUserDN, ldapConnectionPool))
             .verifyPassword(password);
-        if (user.isPresent() && verified) {
-            return Optional.of(user.get().getUserName());
+        if (user.isEmpty()) {
+            LOGGER.info("Could not retrieve user {}. Password is unverified.", name);
+            return Optional.empty();
         }
-        LOGGER.info("Could not retrieve user {}. Password is unverified.", name);
-        return Optional.empty();
+        if (!verified) {
+            LOGGER.info("Password check failed for user {}", name);
+            return Optional.empty();
+        }
+        return Optional.of(user.get().getUserName());
     }
 }
