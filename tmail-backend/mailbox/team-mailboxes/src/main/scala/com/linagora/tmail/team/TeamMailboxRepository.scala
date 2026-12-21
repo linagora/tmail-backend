@@ -61,7 +61,10 @@ trait TeamMailboxRepository {
   /** The members with the role they were given, whatever the negative entries of the ACL. */
   def listMembers(teamMailbox: TeamMailbox): Publisher[TeamMailboxMember]
 
-  /** The users with rights on the team mailbox folder, members or not, but its admin, its own address and its extra senders. */
+  /**
+   * The users holding rights on the team mailbox folder that removing them would revoke, members or not, but its admin and
+   * its own address: an extra sender holding only the Post right, which a removal keeps, is left out.
+   */
   def listUsersWithRights(teamMailbox: TeamMailbox): Publisher[Username]
 
   /** The role left to the user once the rights of its negative entry are taken off. Empty when it is not a member. */
@@ -262,12 +265,12 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
   private def subscribeForMember(path: MailboxPath, memberSession: MailboxSession): SMono[Unit] =
     SMono(subscriptionManager.subscribeReactive(path, memberSession)).`then`()
 
-  private def removeRightForMember(path: MailboxPath, user: Username, session: MailboxSession): SMono[Unit] =
+  private def removeRightForMember(path: MailboxPath, user: Username, rights: MailboxACL.Rfc4314Rights, session: MailboxSession): SMono[Unit] =
     SMono(mailboxManager.applyRightsCommandReactive(
       path,
       MailboxACL.command
         .forUser(user)
-        .rights(TEAM_MAILBOX_MEMBER_RIGHTS_DELETE)
+        .rights(rights)
         .asRemoval(),
       session))
       .`then`()
@@ -276,8 +279,8 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
     SMono(subscriptionManager.unsubscribeReactive(path, memberSession)).`then`()
 
   // Every folder is visited, member or not: rights left on sub folders by a removal that failed half way, once the root
-  // rights were gone, are revoked by the next one. The root folder is left as is for an extra sender, so that its Post
-  // right stays.
+  // rights were gone, are revoked by the next one. On the root folder an extra sender keeps its Post right, its other
+  // rights are revoked: the root folder is left as is when it holds no other.
   // One folder at a time, the deepest first, the root last: until a removal completes the user is still a member, and
   // removing it again finishes the job.
   override def removeMember(teamMailbox: TeamMailbox, user: Username): Publisher[Void] = {
@@ -286,15 +289,23 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
     SMono.fromPublisher(exists(teamMailbox))
       .filter(mailboxExists => mailboxExists)
       .switchIfEmpty(SMono.error(TeamMailboxNotFoundException(teamMailbox)))
-      .flatMap(_ => SMono.fromPublisher(holdsMoreThanExtraSenderRights(teamMailbox, user)))
-      .flatMapMany(revokeOnRoot => listMailboxPaths(teamMailbox)
-        .filter(mailboxPath => revokeOnRoot || !mailboxPath.equals(teamMailbox.mailboxPath))
+      .flatMapMany(_ => listMailboxPaths(teamMailbox)
         .collectSeq()
         .flatMapIterable(mailboxPaths => deepestFirst(mailboxPaths, session.getPathDelimiter)))
-      .concatMap(mailboxPath => removeRightForMember(mailboxPath, user, session)
-        .`then`(unSubscribeForMember(mailboxPath, memberSession)))
+      .concatMap(mailboxPath => rightsToRevoke(teamMailbox, mailboxPath, user)
+        .flatMap(rights => removeRightForMember(mailboxPath, user, rights, session)
+          .`then`(unSubscribeForMember(mailboxPath, memberSession))))
       .thenMany(SMono.empty)
   }
+
+  // The root entry is read when the root folder is reached, last: what an extra sender keeps there follows its rights at
+  // that time, not before the other folders were visited. Empty to leave the root folder as is.
+  private def rightsToRevoke(teamMailbox: TeamMailbox, mailboxPath: MailboxPath, user: Username): SMono[MailboxACL.Rfc4314Rights] =
+    if (mailboxPath.equals(teamMailbox.mailboxPath)) {
+      rightsToRevokeOnRoot(teamMailbox, user).filter(rights => !rights.isEmpty)
+    } else {
+      SMono.just(TEAM_MAILBOX_MEMBER_RIGHTS_DELETE)
+    }
 
   private def deepestFirst(mailboxPaths: Seq[MailboxPath], delimiter: Char): Seq[MailboxPath] =
     mailboxPaths.sortBy(mailboxPath => (-mailboxPath.getName.count(_ == delimiter), mailboxPath.getName))
@@ -324,7 +335,8 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
       .map(usernameAndRights => TeamMailboxMember(username = usernameAndRights._1, role = getTeamMemberRole(usernameAndRights._2)))
   }
 
-  // A manager deprived of the Lookup or Read right is no member any more, but still holds its other rights
+  // A manager deprived of the Lookup or Read right is no member any more, but still holds its other rights. An extra sender
+  // is listed when it holds rights besides Post.
   override def listUsersWithRights(teamMailbox: TeamMailbox): Publisher[Username] = {
     val session: MailboxSession = createSession(teamMailbox)
     SMono.fromPublisher(exists(teamMailbox))
@@ -333,7 +345,7 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
       .flatMap(_ => SMono(mailboxManager.listRightsReactive(teamMailbox.mailboxPath, session)))
       .flatMapIterable(mailboxACL => mailboxACL.getEntries.asScala)
       .filter(entryKeyAndRights => NameType.user.equals(entryKeyAndRights._1.getNameType) && !entryKeyAndRights._1.isNegative)
-      .filter(entryKeyAndRights => !entryKeyAndRights._2.isEmpty && !entryKeyAndRights._2.equals(TEAM_MAILBOX_EXTRA_SENDER_RIGHTS))
+      .filter(entryKeyAndRights => !entryKeyAndRights._2.except(rightsKeptOnRoot(entryKeyAndRights._2)).isEmpty)
       .map(entryKeyAndRights => Username.of(entryKeyAndRights._1.getName))
       .filter(username => !username.equals(teamMailbox.admin) && !username.equals(teamMailbox.self))
   }
@@ -365,12 +377,25 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
       TeamMemberRole(ReaderRole)
     }
 
-  // Reads the positive entry of the user only: its rights are revoked whatever its negative entry
-  private def holdsMoreThanExtraSenderRights(teamMailbox: TeamMailbox, user: Username): SMono[Boolean] =
+  // A user holding the Post right on the team mailbox folder without being a member, and no other right than Lookup or
+  // Read, is an extra sender: removing it keeps that Post right. A member deprived of the Lookup or Read right still holds
+  // the other rights of its role, the Post right among them: removing it revokes them all.
+  private def rightsKeptOnRoot(rights: MailboxACL.Rfc4314Rights): MailboxACL.Rfc4314Rights =
+    if (!isMember(rights) && rights.except(TEAM_MAILBOX_READER_RIGHTS).equals(TEAM_MAILBOX_EXTRA_SENDER_RIGHTS)) {
+      TEAM_MAILBOX_EXTRA_SENDER_RIGHTS
+    } else {
+      MailboxACL.NO_RIGHTS
+    }
+
+  // Reads the positive entry of the user only: its rights are revoked whatever its negative entry. Empty when the root
+  // folder is to be left as is.
+  private def rightsToRevokeOnRoot(teamMailbox: TeamMailbox, user: Username): SMono[MailboxACL.Rfc4314Rights] =
     rootACL(teamMailbox)
       .map(mailboxACL => Option(mailboxACL.getEntries.get(EntryKey.createUserEntryKey(user)))
-        .exists(rights => !rights.equals(TEAM_MAILBOX_EXTRA_SENDER_RIGHTS)))
-      .defaultIfEmpty(false)
+        .filter(rights => !rights.except(rightsKeptOnRoot(rights)).isEmpty)
+        .map(rights => TEAM_MAILBOX_MEMBER_RIGHTS_DELETE.except(rightsKeptOnRoot(rights)))
+        .getOrElse(MailboxACL.NO_RIGHTS))
+      .defaultIfEmpty(MailboxACL.NO_RIGHTS)
 
   def exists(teamMailbox: TeamMailbox): SMono[Boolean] =
     SMono.fromPublisher(mailboxManager.mailboxExists(teamMailbox.mailboxPath, createSession(teamMailbox)))

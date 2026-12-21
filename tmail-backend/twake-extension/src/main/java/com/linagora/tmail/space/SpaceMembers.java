@@ -62,7 +62,8 @@ public class SpaceMembers {
 
     /**
      * Makes the members of the team mailbox those of the space, removing anyone else: the users holding rights on the
-     * team mailbox without being listed as members, such as a manager deprived of the Lookup right, included.
+     * team mailbox without being listed as members, such as a manager deprived of the Lookup right, included. The extra
+     * senders keep their Post right.
      */
     public Mono<Void> set(TeamMailbox teamMailbox, Collection<SpaceSnapshot.Member> members) {
         Map<Username, TeamMemberRole> wanted = wanted(teamMailbox, members);
@@ -103,7 +104,10 @@ public class SpaceMembers {
             .then();
     }
 
-    /** Revokes the rights of every user on the team mailbox, members or not, but its system accounts and extra senders. */
+    /**
+     * Revokes the rights of every user on the team mailbox, members or not, but its system accounts. The extra senders keep
+     * their Post right.
+     */
     public Mono<Void> removeAll(TeamMailbox teamMailbox) {
         return usersWithRights(teamMailbox)
             .flatMapMany(Flux::fromIterable)
