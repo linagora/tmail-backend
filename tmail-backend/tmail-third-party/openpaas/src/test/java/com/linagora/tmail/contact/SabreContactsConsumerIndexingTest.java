@@ -294,6 +294,16 @@ class SabreContactsConsumerIndexingTest {
             .blockLast();
     }
 
+    @Test
+    void aNegativeMaximumOfIndexedAddressesShouldIndexNoAddress() {
+        assertThat(SabreContactMessage.maxIndexedAddresses(-1)).isZero();
+    }
+
+    @Test
+    void aPositiveMaximumOfIndexedAddressesShouldBeKept() {
+        assertThat(SabreContactMessage.maxIndexedAddresses(10)).isEqualTo(10);
+    }
+
     private List<String> indexed() {
         return Flux.from(searchEngine.list(ACCOUNT_ID, UID))
             .map(contact -> contact.fields().address().asString())
