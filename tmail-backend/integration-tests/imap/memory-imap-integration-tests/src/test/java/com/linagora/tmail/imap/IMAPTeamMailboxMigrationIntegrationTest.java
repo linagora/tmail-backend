@@ -54,6 +54,7 @@ import com.google.inject.multibindings.Multibinder;
 import com.linagora.tmail.encrypted.MailboxManagerClassProbe;
 import com.linagora.tmail.james.app.MemoryConfiguration;
 import com.linagora.tmail.james.app.MemoryServer;
+import com.linagora.tmail.organisation.OrganisationFolders;
 import com.linagora.tmail.team.TeamMailbox;
 import com.linagora.tmail.team.TeamMailboxName;
 import com.linagora.tmail.team.TeamMailboxProbe;
@@ -158,6 +159,18 @@ class IMAPTeamMailboxMigrationIntegrationTest {
             .contains("* LIST (\\HasNoChildren) \".\" \"INBOX\"")
             .contains("* LIST (\\HasNoChildren) \".\" \"Sent\"")
             .doesNotContain("#TeamMailbox");
+    }
+
+    @Test
+    void organisationFolderListedByLsubShouldBeSelectable(GuiceJamesServer server) throws Exception {
+        server.getProbe(MailboxProbeImpl.class).createMailbox(OrganisationFolders.templates(Domain.of(DOMAIN)));
+        TestIMAPClient imapClient = testIMAPClient.connect(IMAP_HOST, imapPort)
+            .login(scopedLogin(MINISTER), MINISTER_PASSWORD);
+
+        assertThat(imapClient.sendCommand("LSUB \"\" \"*\""))
+            .contains("\"#OrganisationFolders.Templates\"");
+        assertThat(imapClient.sendCommand("SELECT \"#OrganisationFolders.Templates\""))
+            .contains("[READ-ONLY]");
     }
 
     @Test
