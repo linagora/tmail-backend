@@ -77,12 +77,13 @@ class TmailBlobStoreDeletedMessageVaultTest implements DeletedMessageVaultContra
     private TmailBlobStoreDeletedMessageVault messageVault;
     private UpdatableTickingClock clock;
     private RecordingMetricFactory metricFactory;
+    private MemoryBlobStoreDAO blobStoreDAO;
 
     @BeforeEach
     void setUp() throws Exception {
         clock = new UpdatableTickingClock(NOW.toInstant());
         metricFactory = new RecordingMetricFactory();
-        MemoryBlobStoreDAO blobStoreDAO = new MemoryBlobStoreDAO();
+        blobStoreDAO = new MemoryBlobStoreDAO();
         DomainList domainList = mock(DomainList.class);
         Mockito.when(domainList.containsDomain(any())).thenReturn(true);
         MemoryUsersRepository usersRepository = MemoryUsersRepository.withVirtualHosting(domainList);
@@ -127,6 +128,17 @@ class TmailBlobStoreDeletedMessageVaultTest implements DeletedMessageVaultContra
             .containsOnly(
                 BucketName.of("deleted-messages-2007-12-01"),
                 BucketName.of("deleted-messages-2008-01-01"));
+    }
+
+    @Test
+    void appendingTheSameMessageTwiceShouldKeepASingleVaultBlob() {
+        Mono.from(messageVault.append(DELETED_MESSAGE, new ByteArrayInputStream(CONTENT))).block();
+        Mono.from(messageVault.append(DELETED_MESSAGE, new ByteArrayInputStream(CONTENT))).block();
+
+        assertThat(Flux.from(blobStoreDAO.listBlobs(BucketName.of("tmail-deleted-message-vault"))).collectList().block())
+            .hasSize(1);
+        assertThat(Mono.from(messageVault.loadMimeMessage(USERNAME, MESSAGE_ID)).blockOptional())
+            .hasValueSatisfying(content -> assertThat(content).hasSameContentAs(new ByteArrayInputStream(CONTENT)));
     }
 
     @Test

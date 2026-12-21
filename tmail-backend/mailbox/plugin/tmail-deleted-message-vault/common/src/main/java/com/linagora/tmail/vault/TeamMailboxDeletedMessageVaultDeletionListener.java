@@ -97,6 +97,7 @@ public class TeamMailboxDeletedMessageVaultDeletionListener extends DeletedMessa
             event.headerBlobId(),
             event.headerContent(),
             event.bodyBlobId(),
-            event.mailboxPath());
+            event.mailboxPath(),
+            event.hasAdditionalReferences());
     }
 }

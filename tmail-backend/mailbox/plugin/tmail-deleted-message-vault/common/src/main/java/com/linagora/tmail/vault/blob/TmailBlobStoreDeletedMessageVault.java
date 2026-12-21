@@ -142,7 +142,7 @@ public class TmailBlobStoreDeletedMessageVault implements DeletedMessageVault {
     }
 
     private Mono<Void> appendMessage(DeletedMessage deletedMessage, InputStream mimeMessage, BucketName bucketName) {
-        return Mono.from(blobStore.save(bucketName, mimeMessage, withTimePrefixBlobId(), LOW_COST))
+        return Mono.from(blobStore.save(bucketName, mimeMessage, withTimePrefixBlobId(deletedMessage), LOW_COST))
             .map(blobId -> StorageInformation.builder()
                 .bucketName(bucketName)
                 .blobId(blobId))
@@ -151,10 +151,19 @@ public class TmailBlobStoreDeletedMessageVault implements DeletedMessageVault {
             .then();
     }
 
-    private BlobStore.BlobIdProvider<InputStream> withTimePrefixBlobId() {
+    private BlobStore.BlobIdProvider<InputStream> withTimePrefixBlobId(DeletedMessage deletedMessage) {
         return data -> Mono.just(Tuples.of(
-            BlobIdTimeGenerator.currentBlobId(clock),
+            BlobIdTimeGenerator.blobId(clock, deletedMessage.getOwner(), deletedMessage.getMessageId()),
             data));
+    }
+
+    @Override
+    public Publisher<Boolean> contains(Username username, MessageId messageId) {
+        Preconditions.checkNotNull(username);
+        Preconditions.checkNotNull(messageId);
+
+        return Mono.from(messageMetadataVault.retrieveStorageInformation(username, messageId))
+            .hasElement();
     }
 
     @Override
