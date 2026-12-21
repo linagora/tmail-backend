@@ -21,12 +21,14 @@ package com.linagora.tmail.modules.data;
 import org.apache.james.backends.cassandra.components.CassandraDataDefinition;
 import org.apache.james.events.EventListener;
 import org.apache.james.mailbox.cassandra.DeleteMessageListener;
+import org.apache.james.mailbox.store.MailboxBlobDeletionMode;
 import org.apache.james.vault.metadata.DeletedMessageMetadataDataDefinition;
 import org.apache.james.vault.metadata.DeletedMessageMetadataVault;
 
 import com.google.inject.AbstractModule;
 import com.google.inject.Scopes;
 import com.google.inject.multibindings.Multibinder;
+import com.google.inject.multibindings.OptionalBinder;
 import com.google.inject.name.Names;
 import com.linagora.tmail.vault.TMailDeletedMessageVaultModule;
 import com.linagora.tmail.vault.TeamMailboxDeletedMessageVaultDeletionListener;
@@ -58,5 +60,7 @@ public class TMailCassandraDeletedMessageVaultModule extends AbstractModule {
         Multibinder.newSetBinder(binder(), EventListener.ReactiveGroupEventListener.class, Names.named(DeleteMessageListener.CONTENT_DELETION))
             .addBinding()
             .to(TeamMailboxDeletedMessageVaultDeletionListener.class);
+        OptionalBinder.newOptionalBinder(binder(), MailboxBlobDeletionMode.class)
+            .setBinding().toInstance(MailboxBlobDeletionMode.ASYNCHRONOUS);
     }
 }

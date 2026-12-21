@@ -73,6 +73,11 @@ public class TmailPostgresDeletedMessageMetadataVault implements TmailDeletedMes
             .set(MESSAGE_ID, deletedMessage.getDeletedMessage().getMessageId().serialize())
             .set(BUCKET_NAME, deletedMessage.getStorageInformation().getBucketName().asString())
             .set(BLOB_ID, deletedMessage.getStorageInformation().getBlobId().asString())
+            .set(METADATA, jsonb(metadataSerializer.serialize(deletedMessage)))
+            .onConflict(OWNER, MESSAGE_ID)
+            .doUpdate()
+            .set(BUCKET_NAME, deletedMessage.getStorageInformation().getBucketName().asString())
+            .set(BLOB_ID, deletedMessage.getStorageInformation().getBlobId().asString())
             .set(METADATA, jsonb(metadataSerializer.serialize(deletedMessage)))));
     }
 
