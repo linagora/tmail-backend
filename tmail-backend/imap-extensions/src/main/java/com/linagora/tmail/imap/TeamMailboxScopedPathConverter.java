@@ -31,6 +31,7 @@ import org.apache.james.mailbox.model.MailboxPath;
 import org.apache.james.mailbox.model.search.MailboxQuery;
 import org.apache.james.mailbox.model.search.PrefixedRegex;
 
+import com.linagora.tmail.organisation.OrganisationFolders;
 import com.linagora.tmail.team.TeamMailbox;
 import com.linagora.tmail.team.TeamMailboxNameSpace;
 
@@ -49,6 +50,7 @@ import com.linagora.tmail.team.TeamMailboxNameSpace;
  */
 public class TeamMailboxScopedPathConverter implements PathConverter {
     private static final String TEAM_MAILBOX_NAMESPACE = TeamMailboxNameSpace.TEAM_MAILBOX_NAMESPACE();
+    private static final String ORGANISATION_FOLDERS_NAMESPACE = OrganisationFolders.NAMESPACE();
     private static final String USER_NAMESPACE = "#user";
 
     private final MailboxSession mailboxSession;
@@ -111,6 +113,7 @@ public class TeamMailboxScopedPathConverter implements PathConverter {
     private boolean referencesOtherNamespace(String mailboxName) {
         char delimiter = mailboxSession.getPathDelimiter();
         return TMailPathConverter.startsWithNamespace(mailboxName, TEAM_MAILBOX_NAMESPACE, delimiter)
+            || TMailPathConverter.startsWithNamespace(mailboxName, ORGANISATION_FOLDERS_NAMESPACE, delimiter)
             || TMailPathConverter.startsWithNamespace(mailboxName, USER_NAMESPACE, delimiter);
     }
 

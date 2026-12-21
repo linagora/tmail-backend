@@ -367,6 +367,12 @@ public abstract class OrganisationFoldersContract {
     }
 
     @Test
+    void imapListReturnMyRightsShouldBeReadOnly() throws Exception {
+        assertThat(imap(bob).sendCommand("LIST \"\" \"#OrganisationFolders.*\" RETURN (MYRIGHTS)"))
+            .contains("* MYRIGHTS \"" + IMAP_TEMPLATES + "\" \"lr\"");
+    }
+
+    @Test
     void imapFullDomainPathShouldNameTheOrganisationFolderWithItsDomain() throws Exception {
         withFullDomainPaths(() -> {
             TestIMAPClient client = imap(bob);
