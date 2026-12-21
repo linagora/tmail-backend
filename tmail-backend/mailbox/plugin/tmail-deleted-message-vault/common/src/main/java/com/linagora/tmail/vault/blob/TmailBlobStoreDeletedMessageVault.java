@@ -215,7 +215,7 @@ public class TmailBlobStoreDeletedMessageVault implements DeletedMessageVault {
     }
 
     private Mono<Void> deleteMessage(Username username, MessageId messageId) {
-        return Mono.from(messageMetadataVault.retrieveStorageInformation(username, messageId))
+        return Mono.from(messageMetadataVault.retrieveStorageInformationToDelete(username, messageId))
             .flatMap(storageInformation -> Mono.from(blobStoreDAO.delete(storageInformation.getBucketName(), storageInformation.getBlobId()))
                 .onErrorResume(ObjectNotFoundException.class, e -> Mono.empty())
                 .then(Mono.from(messageMetadataVault.remove(storageInformation.getBucketName(), username, messageId))));
