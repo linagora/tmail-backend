@@ -28,7 +28,7 @@ docker run -d --network emaily --env 'REMOTE_MANAGEMENT_DISABLE=1' --env 'SCALIT
 
 docker run -d --network emaily --name=opensearch --env 'discovery.type=single-node' --env 'DISABLE_INSTALL_DEMO_CONFIG=true' --env 'DISABLE_SECURITY_PLUGIN=true' opensearchproject/opensearch:3.10.0
 
-docker run -d --network emaily --name=tika apache/tika:3.2.0.0 #Optional
+docker run -d --network emaily --name=tika apache/tika:3.4.0.0 #Optional
 ....
 
 To be able to run Tmail distributed server, you need to generate a RSA key pair first.
