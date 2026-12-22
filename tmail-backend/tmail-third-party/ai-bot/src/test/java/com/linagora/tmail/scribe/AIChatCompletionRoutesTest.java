@@ -25,6 +25,7 @@ import static net.javacrumbs.jsonunit.assertj.JsonAssertions.assertThatJson;
 import static org.apache.http.HttpStatus.SC_BAD_REQUEST;
 import static org.apache.http.HttpStatus.SC_INTERNAL_SERVER_ERROR;
 import static org.apache.http.HttpStatus.SC_OK;
+import static org.apache.http.HttpStatus.SC_REQUEST_TOO_LONG;
 import static org.apache.http.HttpStatus.SC_TOO_MANY_REQUESTS;
 import static org.apache.james.data.UsersRepositoryModuleChooser.Implementation.DEFAULT;
 import static org.apache.james.jmap.JMAPTestingConstants.ALICE;
@@ -32,6 +33,8 @@ import static org.apache.james.jmap.JMAPTestingConstants.ALICE_PASSWORD;
 import static org.apache.james.jmap.rfc8621.contract.Fixture.authScheme;
 import static org.apache.james.jmap.rfc8621.contract.Fixture.baseRequestSpecBuilder;
 import static org.hamcrest.Matchers.equalTo;
+
+import java.io.ByteArrayInputStream;
 
 import org.apache.james.GuiceJamesServer;
 import org.apache.james.JamesServerBuilder;
@@ -49,6 +52,7 @@ import com.linagora.tmail.extension.WireMockAiServerExtension;
 import com.linagora.tmail.james.app.MemoryConfiguration;
 import com.linagora.tmail.james.app.MemoryServer;
 import com.linagora.tmail.james.jmap.event.ApplyWhenFilter;
+import com.linagora.tmail.jmap.aibot.BoundedRequestBody;
 import com.linagora.tmail.common.AIBaseModule;
 import com.linagora.tmail.module.LinagoraTestJMAPServerModule;
 import com.linagora.tmail.saas.api.SaaSAccountRepository;
@@ -247,6 +251,31 @@ class AIChatCompletionRoutesTest {
             .post()
         .then()
             .statusCode(SC_BAD_REQUEST);
+
+        WireMock.verify(0, WireMock.postRequestedFor(WireMock.urlPathMatching("/v1/chat/completions")));
+    }
+
+    @Test
+    void jmapAiChatCompletionsRouteShouldRejectADeclaredOversizedBody() {
+        given()
+            .body(new byte[Math.toIntExact(BoundedRequestBody.MAX_SIZE() + 1)])
+        .when()
+            .post()
+        .then()
+            .statusCode(SC_REQUEST_TOO_LONG);
+
+        WireMock.verify(0, WireMock.postRequestedFor(WireMock.urlPathMatching("/v1/chat/completions")));
+    }
+
+    @Test
+    void jmapAiChatCompletionsRouteShouldRejectAnOversizedChunkedBody() {
+        // No Content-Length: the size is only known by reading the body
+        given()
+            .body(new ByteArrayInputStream(new byte[Math.toIntExact(BoundedRequestBody.MAX_SIZE() + 1)]))
+        .when()
+            .post()
+        .then()
+            .statusCode(SC_REQUEST_TOO_LONG);
 
         WireMock.verify(0, WireMock.postRequestedFor(WireMock.urlPathMatching("/v1/chat/completions")));
     }

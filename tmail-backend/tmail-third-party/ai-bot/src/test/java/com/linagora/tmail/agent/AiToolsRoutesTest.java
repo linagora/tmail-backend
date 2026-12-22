@@ -22,10 +22,12 @@ import static net.javacrumbs.jsonunit.assertj.JsonAssertions.assertThatJson;
 import static org.apache.http.HttpStatus.SC_BAD_REQUEST;
 import static org.apache.http.HttpStatus.SC_NOT_FOUND;
 import static org.apache.http.HttpStatus.SC_OK;
+import static org.apache.http.HttpStatus.SC_REQUEST_TOO_LONG;
 import static org.apache.http.HttpStatus.SC_UNAUTHORIZED;
 import static org.hamcrest.Matchers.equalTo;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -33,6 +35,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import com.linagora.tmail.jmap.aibot.BoundedRequestBody;
 import com.linagora.tmail.jmap.aibot.agent.AgentToolName;
 import io.restassured.http.ContentType;
 import io.restassured.http.Method;
@@ -95,6 +98,17 @@ public class AiToolsRoutesTest extends AiToolsTestBase {
             .statusCode(SC_UNAUTHORIZED)
             .contentType("application/json")
             .body("detail", equalTo("User is not eligible for AI tools"));
+    }
+
+    @Test
+    void postShouldRejectAnOversizedChunkedBody() {
+        // No Content-Length: the size is only known by reading the body
+        given()
+            .body(new ByteArrayInputStream(new byte[Math.toIntExact(BoundedRequestBody.MAX_SIZE() + 1)]))
+        .when()
+            .post()
+        .then()
+            .statusCode(SC_REQUEST_TOO_LONG);
     }
 
     @Test
