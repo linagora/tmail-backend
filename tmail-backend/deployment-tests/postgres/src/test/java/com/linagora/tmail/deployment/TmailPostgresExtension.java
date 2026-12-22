@@ -61,7 +61,7 @@ public class TmailPostgresExtension implements BeforeAllCallback, AfterAllCallba
 
     @SuppressWarnings("resource")
     protected GenericContainer<?> createTmailDistributed() {
-        return new GenericContainer<>("linagora/tmail-backend-postgresql-experimental:latest")
+        return new GenericContainer<>("linagora/tmail-backend:postgres-branch-master")
             .withNetworkAliases("tmail-postgres")
             .withNetwork(network)
             .dependsOn(postgres, opensearch, s3, rabbitmq)
