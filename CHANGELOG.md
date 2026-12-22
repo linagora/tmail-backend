@@ -123,6 +123,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 - [FIX] JMAP `Filter/set`: a non numeric `ifInState` no longer exposes a Java exception in the error description (#3371).
 - [FIX] JMAP `Email/send`: duplicated envelope recipients (the same address in `To` and `Cc`, or listed twice in `rcptTo`) are merged, instead of losing the mail for every recipient and bouncing with a Java stack trace (#3377, #3380).
 - [FIX] WebAdmin team mailbox: adding a member that does not exist is refused with `404`, so that an account created later with that name no longer gets access to the team mailbox (#3378, #3379).
+- [FIX] IMAP: `LIST` finds a team mailbox folder given by a name with an accent or a `&`.
 
 ### Kept from before
 
