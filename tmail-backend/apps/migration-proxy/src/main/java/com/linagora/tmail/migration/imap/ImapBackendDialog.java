@@ -18,6 +18,8 @@
 
 package com.linagora.tmail.migration.imap;
 
+import com.google.common.base.CharMatcher;
+import com.google.common.base.Preconditions;
 import com.linagora.tmail.migration.core.BackendDialog;
 
 /**
@@ -27,15 +29,28 @@ import com.linagora.tmail.migration.core.BackendDialog;
 public class ImapBackendDialog implements BackendDialog {
     public static final String PROXY_TAG = "PXY1";
 
+    // An IMAP quoted string can not hold them, even escaped: a line break would start a new backend command
+    private static final CharMatcher FORBIDDEN_IN_QUOTED_STRING = CharMatcher.anyOf("\r\n\0");
+
     private enum State {
         WAIT_GREETING,
         WAIT_LOGIN
+    }
+
+    /**
+     * Whether these credentials can be sent as the quoted strings of a {@code LOGIN}. To be checked prior to
+     * creating a dialog, which refuses the others.
+     */
+    public static boolean supports(String username, String password) {
+        return FORBIDDEN_IN_QUOTED_STRING.matchesNoneOf(username)
+            && FORBIDDEN_IN_QUOTED_STRING.matchesNoneOf(password);
     }
 
     private final String loginCommand;
     private State state;
 
     public ImapBackendDialog(String username, String password) {
+        Preconditions.checkArgument(supports(username, password), "Credentials must not hold CR, LF or NUL");
         this.loginCommand = PROXY_TAG + " LOGIN " + quote(username) + " " + quote(password);
         this.state = State.WAIT_GREETING;
     }
