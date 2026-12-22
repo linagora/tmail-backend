@@ -20,11 +20,12 @@ package com.linagora.tmail.jmap.aibot.agent
 
 import com.linagora.tmail.james.jmap.event.ApplyWhenFilter
 import com.linagora.tmail.jmap.aibot.agent.AIToolsRoutes.LOGGER
+import com.linagora.tmail.jmap.aibot.{BoundedRequestBody, RequestBodyTooLargeException}
 import com.linagora.tmail.jmap.aibot.agent.tools.EmailNotFoundException
 import io.netty.handler.codec.http.HttpHeaderNames.{CONTENT_LENGTH, CONTENT_TYPE}
 import io.netty.handler.codec.http.HttpMethod
 import io.netty.handler.codec.http.HttpResponseStatus
-import io.netty.handler.codec.http.HttpResponseStatus.{INTERNAL_SERVER_ERROR, OK, UNAUTHORIZED, BAD_REQUEST, NOT_FOUND, NOT_IMPLEMENTED}
+import io.netty.handler.codec.http.HttpResponseStatus.{INTERNAL_SERVER_ERROR, OK, UNAUTHORIZED, BAD_REQUEST, NOT_FOUND, NOT_IMPLEMENTED, REQUEST_ENTITY_TOO_LARGE}
 import jakarta.inject.{Inject, Named}
 import org.apache.james.jmap.HttpConstants.JSON_CONTENT_TYPE
 import org.apache.james.jmap.core.ProblemDetails
@@ -69,7 +70,7 @@ class AIToolsRoutes @Inject()(@Named(InjectionKeys.RFC_8621) val authenticator: 
       .noCorsHeaders)
 
   private def readToolCall(request: HttpServerRequest): SMono[ToolCall] =
-    SMono.fromPublisher(request.receive().aggregate().asByteArray())
+    BoundedRequestBody.read(request)
       .switchIfEmpty(SMono.error(InvalidToolCallException("Empty request body")))
       .flatMap(bytes => SMono.fromCallable(() => Json.parse(bytes))
         .onErrorMap(_ => InvalidToolCallException("Request body is not valid JSON")))
@@ -122,6 +123,8 @@ private def withEligibleSession(request: HttpServerRequest, response: HttpServer
         respondDetails(e.addHeaders(response), ProblemDetails(status = UNAUTHORIZED, detail = e.getMessage))
       case e: IllegalArgumentException =>
         respondDetails(response, ProblemDetails(status = BAD_REQUEST, detail = e.getMessage))
+      case e: RequestBodyTooLargeException =>
+        respondDetails(response, ProblemDetails(status = REQUEST_ENTITY_TOO_LARGE, detail = e.getMessage))
       case e: ToolNotFoundException =>
         respondDetails(response, ProblemDetails(status = NOT_FOUND, detail = e.getMessage))
       case e: EmailNotFoundException =>

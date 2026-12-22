@@ -23,10 +23,11 @@ import java.util.stream
 import java.util.stream.Stream
 import com.linagora.tmail.james.jmap.event.ApplyWhenFilter
 import com.linagora.tmail.jmap.aibot.scribe.AIChatCompletionRoutes.LOGGER
+import com.linagora.tmail.jmap.aibot.{BoundedRequestBody, RequestBodyTooLargeException}
 import com.linagora.tmail.scribe.{ChatCompletionResult, ScribeClient}
 import io.netty.handler.codec.http.HttpHeaderNames.{CONTENT_LENGTH, CONTENT_TYPE}
 import io.netty.handler.codec.http.HttpMethod
-import io.netty.handler.codec.http.HttpResponseStatus.{BAD_REQUEST, INTERNAL_SERVER_ERROR, UNAUTHORIZED}
+import io.netty.handler.codec.http.HttpResponseStatus.{BAD_REQUEST, INTERNAL_SERVER_ERROR, REQUEST_ENTITY_TOO_LARGE, UNAUTHORIZED}
 import jakarta.inject.{Inject, Named}
 import org.apache.james.core.Username
 import org.apache.james.jmap.HttpConstants.JSON_CONTENT_TYPE
@@ -79,6 +80,8 @@ class AIChatCompletionRoutes @Inject()(@Named(InjectionKeys.RFC_8621) val authen
           respondDetails(e.addHeaders(response), ProblemDetails(status = UNAUTHORIZED, detail = e.getMessage))
         case e: IllegalArgumentException =>
           respondDetails(response, ProblemDetails(status = BAD_REQUEST, detail = e.getMessage))
+        case e: RequestBodyTooLargeException =>
+          respondDetails(response, ProblemDetails(status = REQUEST_ENTITY_TOO_LARGE, detail = e.getMessage))
         case e =>
           LOGGER.error("Unexpected error upon calling LLM chat completion {}", request.uri(), e)
           respondDetails(response, ProblemDetails(status = INTERNAL_SERVER_ERROR, detail = e.getMessage))
@@ -87,10 +90,7 @@ class AIChatCompletionRoutes @Inject()(@Named(InjectionKeys.RFC_8621) val authen
       .`then`
 
   private def postRequest(user: Username, request: HttpServerRequest, response: HttpServerResponse): SMono[Unit] =
-    SMono.fromPublisher(request
-        .receive()
-        .aggregate()
-        .asByteArray())
+    BoundedRequestBody.read(request)
       .switchIfEmpty(SMono.just(Array.emptyByteArray))
       .flatMap(input => SMono.fromPublisher(metricFactory.decoratePublisherWithTimerMetric("JMAP-ai-chat-completion",
           scribeClient.proxyChatCompletions(user, input))))
