@@ -34,6 +34,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.linagora.tmail.migration.imap.ImapBackendDialog;
 import com.linagora.tmail.migration.postgres.MigratedUsersDataDefinition;
@@ -48,6 +50,7 @@ class MigrationPlainAuthenticationTest {
     private static final String USER = "bob@" + DOMAIN; // not migrated: the proxy relays it to the old backend
     private static final String PASSWORD = "secret";
     private static final String REJECTED_USER = "mallory@" + DOMAIN;
+    private static final String INJECTED_COMMAND = "PXY2 LOGIN victim guess";
 
     @RegisterExtension
     static PostgresExtension postgresExtension =
@@ -190,6 +193,55 @@ class MigrationPlainAuthenticationTest {
             client.send("*");
 
             assertThat(client.tagged("a1")).isEqualTo("a1 NO AUTHENTICATE aborted.");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\r\n", "\n", "\r"})
+    void authenticatePlainShouldNotLetThePasswordInjectBackendCommands(String lineBreak) throws Exception {
+        try (ProxyImapClient client = new ProxyImapClient(proxyImapPort)) {
+            client.send("a1 AUTHENTICATE PLAIN " + plainResponse(USER, "x" + lineBreak + INJECTED_COMMAND));
+
+            assertThat(client.tagged("a1")).isEqualTo("a1 NO AUTHENTICATE credentials hold forbidden characters.");
+            assertThat(oldBackend.receivedLines()).noneMatch(line -> line.contains(INJECTED_COMMAND));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\r\n", "\n", "\r"})
+    void loginShouldNotLetAPasswordLiteralInjectBackendCommands(String lineBreak) throws Exception {
+        try (ProxyImapClient client = new ProxyImapClient(proxyImapPort)) {
+            String password = "x" + lineBreak + INJECTED_COMMAND;
+            client.send("a1 LOGIN " + USER + " {" + password.length() + "}");
+            assertThat(client.readLine()).startsWith("+");
+            client.send(password);
+
+            assertThat(client.tagged("a1")).isEqualTo("a1 NO LOGIN credentials hold forbidden characters.");
+            assertThat(oldBackend.receivedLines()).noneMatch(line -> line.contains(INJECTED_COMMAND));
+        }
+    }
+
+    @Test
+    void loginShouldNotLetAUsernameLiteralInjectBackendCommands() throws Exception {
+        try (ProxyImapClient client = new ProxyImapClient(proxyImapPort)) {
+            String username = "x\r\n" + INJECTED_COMMAND;
+            client.send("a1 LOGIN {" + username.length() + "}");
+            assertThat(client.readLine()).startsWith("+");
+            client.send(username + " " + PASSWORD);
+
+            assertThat(client.tagged("a1")).isEqualTo("a1 NO LOGIN credentials hold forbidden characters.");
+            assertThat(oldBackend.receivedLines()).noneMatch(line -> line.toLowerCase().contains("victim guess"));
+        }
+    }
+
+    @Test
+    void loginShouldStillAcceptAPasswordLiteral() throws Exception {
+        try (ProxyImapClient client = new ProxyImapClient(proxyImapPort)) {
+            client.send("a1 LOGIN " + USER + " {" + PASSWORD.length() + "}");
+            assertThat(client.readLine()).startsWith("+");
+            client.send(PASSWORD);
+
+            assertThat(client.tagged("a1")).startsWith("a1 OK");
         }
     }
 

@@ -191,6 +191,10 @@ public class ProxyImapProcessor implements ImapProcessor {
             return;
         }
         Username username = login.getUserid();
+        if (!ImapBackendDialog.supports(username.asString(), login.getPassword())) {
+            rejectForbiddenCharacters(clientChannel, tag, "LOGIN");
+            return;
+        }
         relay(clientChannel, tag, username, backendResolver.resolve(username).block(),
             () -> new ImapBackendDialog(username.asString(), login.getPassword()), "LOGIN");
     }
@@ -323,6 +327,13 @@ public class ProxyImapProcessor implements ImapProcessor {
     }
 
     private void relayAuthenticated(PendingAuthentication pending, Username username) {
+        boolean replayable = pending.authenticator().capturedPassword()
+            .map(password -> ImapBackendDialog.supports(username.asString(), password))
+            .orElse(true);
+        if (!replayable) {
+            rejectForbiddenCharacters(pending.clientChannel(), pending.tag(), "AUTHENTICATE");
+            return;
+        }
         Backend backend = backendResolver.resolve(username).block();
         relay(pending.clientChannel(), pending.tag(), username, backend,
             backendDialog(pending.authenticator(), username, backend), "AUTHENTICATE");
@@ -341,6 +352,11 @@ public class ProxyImapProcessor implements ImapProcessor {
                     new IllegalStateException("No administrator configured for backend " + backend.name()));
                 return () -> new ImapPlainImpersonationBackendDialog(username.asString(), admin);
             });
+    }
+
+    private void rejectForbiddenCharacters(Channel clientChannel, String tag, String command) {
+        LOGGER.info("{} rejected: the credentials hold CR, LF or NUL", command);
+        writeLine(clientChannel, tag + " NO " + command + " credentials hold forbidden characters.");
     }
 
     private void relay(Channel clientChannel, String tag, Username username, Backend backend,

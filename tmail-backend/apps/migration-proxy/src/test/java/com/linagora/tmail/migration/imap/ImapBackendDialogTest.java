@@ -19,8 +19,11 @@
 package com.linagora.tmail.migration.imap;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.linagora.tmail.migration.core.BackendDialog;
 import com.linagora.tmail.migration.core.BackendDialog.Decision;
@@ -52,5 +55,14 @@ class ImapBackendDialogTest {
 
         BackendDialog.Action onGreeting = dialog.onLine("* OK ready");
         assertThat(onGreeting.command()).isEqualTo(ImapBackendDialog.PROXY_TAG + " LOGIN \"a\\\"b\" \"c\\\\d\"");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\r", "\n", "\r\n", "\0"})
+    void shouldRejectCredentialsThatAQuotedStringCanNotHold(String forbidden) {
+        assertThatThrownBy(() -> new ImapBackendDialog("bob@domain.tld", "a" + forbidden + "b"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new ImapBackendDialog("bob" + forbidden + "@domain.tld", "secret"))
+            .isInstanceOf(IllegalArgumentException.class);
     }
 }
