@@ -94,6 +94,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 - [FIX] DMARC: a report subject is recognized in linear time (a long subject could hold a mail processing thread for minutes).
 - [FIX] RAG: attachments of a deeply nested mail are listed without exhausting the stack.
 - [FIX] Combined identity: a password check also binds to LDAP for an unknown account, so the response time no longer tells whether an account exists.
+- [FIX] IMAP: `LIST` finds a team mailbox folder given by a name with an accent or a `&`.
 
 ### Security
 

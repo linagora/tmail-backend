@@ -123,6 +123,7 @@ public class TMailPathConverter implements PathConverter {
     @Override
     public MailboxQuery mailboxQuery(String finalReferencename, String mailboxName, ImapSession session) {
         MailboxSession mailboxSession = session.getMailboxSession();
+        // The parser already decodes the reference name, not the pattern
         String decodedMailboxName = ModifiedUtf7.decodeModifiedUTF7(mailboxName);
 
         Optional<MailboxPath> referencePath = domainScopedPath(finalReferencename);
@@ -138,7 +139,7 @@ public class TMailPathConverter implements PathConverter {
                 .build();
         }
 
-        Optional<MailboxPath> namePath = StringUtils.isEmpty(finalReferencename) ? domainScopedPath(mailboxName) : Optional.empty();
+        Optional<MailboxPath> namePath = StringUtils.isEmpty(finalReferencename) ? domainScopedPath(decodedMailboxName) : Optional.empty();
         if (namePath.isPresent()) {
             MailboxPath scopedPath = namePath.get();
 

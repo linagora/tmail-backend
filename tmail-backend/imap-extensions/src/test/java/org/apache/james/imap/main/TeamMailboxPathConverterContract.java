@@ -30,6 +30,7 @@ import org.apache.james.mailbox.MailboxSession;
 import org.apache.james.mailbox.MailboxSessionUtil;
 import org.apache.james.mailbox.model.MailboxFolderDelimiterAwareTest;
 import org.apache.james.mailbox.model.MailboxPath;
+import org.apache.james.mailbox.model.search.MailboxQuery;
 import org.junit.jupiter.api.Test;
 
 public abstract class TeamMailboxPathConverterContract extends MailboxFolderDelimiterAwareTest {
@@ -145,6 +146,28 @@ public abstract class TeamMailboxPathConverterContract extends MailboxFolderDeli
 
         assertThatThrownBy(() -> teamMailboxPathConverter().mailboxQuery("#teammailbox\u000b", "*", imapSession))
             .isInstanceOf(DeniedAccessOnSharedMailboxException.class);
+    }
+
+    @Test
+    public void mailboxQueryShouldDecodeAModifiedUtf7Pattern() {
+        ImapSession imapSession = new FakeImapSession();
+        imapSession.setMailboxSession(mailboxSession);
+
+        MailboxQuery query = teamMailboxPathConverter().mailboxQuery("", adjustToActiveFolderDelimiter("#TeamMailbox.sale.R&-D &AOk-t&AOk-"), imapSession);
+
+        assertThat(query.isPathMatch(new MailboxPath("#TeamMailbox", teamMailboxUsername(), adjustToActiveFolderDelimiter("sale.R&D été"))))
+            .isTrue();
+    }
+
+    @Test
+    public void mailboxQueryShouldNotDecodeTheReferenceNameTheParserDecoded() {
+        ImapSession imapSession = new FakeImapSession();
+        imapSession.setMailboxSession(mailboxSession);
+
+        MailboxQuery query = teamMailboxPathConverter().mailboxQuery(adjustToActiveFolderDelimiter("#TeamMailbox.sale.R&D été"), "*", imapSession);
+
+        assertThat(query.isPathMatch(new MailboxPath("#TeamMailbox", teamMailboxUsername(), adjustToActiveFolderDelimiter("sale.R&D été.2026"))))
+            .isTrue();
     }
 
     @Test
