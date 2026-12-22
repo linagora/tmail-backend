@@ -23,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.apache.james.core.Domain;
 import org.apache.james.core.Username;
+import org.apache.james.imap.encode.FakeImapSession;
 import org.apache.james.imap.main.DeniedAccessOnSharedMailboxException;
 import org.apache.james.mailbox.MailboxSession;
 import org.apache.james.mailbox.MailboxSessionUtil;
@@ -64,6 +65,16 @@ class OrganisationFoldersPathConverterTest {
             // Not in the namespace: James's default converter takes it, and refuses the namespaces it does not know
             assertThatThrownBy(() -> testee.buildFullPath("#OrganisationFoldersArchive"))
                 .isInstanceOf(DeniedAccessOnSharedMailboxException.class);
+        }
+
+        @Test
+        void mailboxQueryShouldDecodeAModifiedUtf7Pattern() {
+            FakeImapSession imapSession = new FakeImapSession();
+            imapSession.setMailboxSession(SESSION);
+
+            assertThat(testee.mailboxQuery("", "#OrganisationFolders.Templates.&AOk-t&AOk-", imapSession)
+                .isPathMatch(new MailboxPath(OrganisationFolders.NAMESPACE(), OrganisationFolders.owner(DOMAIN), "Templates.été")))
+                .isTrue();
         }
 
         @Test
