@@ -47,6 +47,7 @@ import org.apache.james.mailbox.model.MessageId;
 import org.apache.james.vault.metadata.DeletedMessageWithStorageInformation;
 import org.apache.james.vault.metadata.StorageInformation;
 import org.jooq.Record;
+import org.jooq.impl.DSL;
 import org.reactivestreams.Publisher;
 
 import com.linagora.tmail.vault.metadata.TmailDeletedMessageMetadataVault;
@@ -107,10 +108,12 @@ public class TmailPostgresDeletedMessageMetadataVault implements TmailDeletedMes
 
     @Override
     public Publisher<DeletedMessageWithStorageInformation> listMessages(BucketName bucketName, Username username) {
-        return postgresExecutor.executeRows(context -> Flux.from(context.select(METADATA)
-            .from(TABLE_NAME)
-            .where(BUCKET_NAME.eq(bucketName.asString()),
-                OWNER.eq(username.asString()))))
+        return postgresExecutor.executeRowsPaginated((context, lastRecord) -> context.select(MESSAGE_ID, METADATA)
+                .from(TABLE_NAME)
+                .where(BUCKET_NAME.eq(bucketName.asString()),
+                    OWNER.eq(username.asString()))
+                .and(lastRecord.map(record -> MESSAGE_ID.greaterThan(record.get(MESSAGE_ID))).orElseGet(DSL::noCondition))
+                .orderBy(MESSAGE_ID))
             .map(record -> metadataSerializer.deserialize(record.get(METADATA).data()))
             .handle(publishIfPresent());
     }

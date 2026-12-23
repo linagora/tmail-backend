@@ -22,6 +22,7 @@ import static org.apache.james.vault.DeletedMessageFixture.CONTENT;
 import static org.apache.james.vault.DeletedMessageFixture.NOW;
 import static org.apache.james.vault.search.Query.ALL;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
@@ -33,6 +34,7 @@ import java.time.Clock;
 import java.time.ZoneOffset;
 import java.util.List;
 
+import org.apache.james.blob.api.BucketName;
 import org.apache.james.blob.memory.MemoryBlobStoreDAO;
 import org.apache.james.core.Domain;
 import org.apache.james.core.MaybeSender;
@@ -44,6 +46,7 @@ import org.apache.james.user.api.UsersRepository;
 import org.apache.james.vault.DeletedMessage;
 import org.apache.james.vault.VaultConfiguration;
 import org.apache.james.vault.memory.metadata.MemoryDeletedMessageMetadataVault;
+import org.apache.james.vault.metadata.StorageInformation;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -66,6 +69,7 @@ class TeamMailboxDeletedMessageVaultCallbackTest {
     }
 
     private MemoryDeletedMessageMetadataVault metadataVault;
+    private MemoryBlobStoreDAO blobStoreDAO;
     private TmailBlobStoreDeletedMessageVault vault;
     private TeamMailboxDeletedMessageVaultCallback testee;
 
@@ -73,9 +77,10 @@ class TeamMailboxDeletedMessageVaultCallbackTest {
     void setUp() {
         Clock clock = Clock.fixed(NOW.toInstant(), ZoneOffset.UTC);
         metadataVault = spy(new MemoryDeletedMessageMetadataVault());
-        vault = new TmailBlobStoreDeletedMessageVault(new RecordingMetricFactory(), metadataVault, new MemoryBlobStoreDAO(),
+        blobStoreDAO = new MemoryBlobStoreDAO();
+        vault = new TmailBlobStoreDeletedMessageVault(new RecordingMetricFactory(), metadataVault, blobStoreDAO,
             new BucketNameGenerator(clock), clock, VaultConfiguration.ENABLED_DEFAULT, mock(UsersRepository.class));
-        testee = new TeamMailboxDeletedMessageVaultCallback(metadataVault);
+        testee = new TeamMailboxDeletedMessageVaultCallback(metadataVault, blobStoreDAO);
     }
 
     @Test
@@ -125,7 +130,7 @@ class TeamMailboxDeletedMessageVaultCallbackTest {
     }
 
     @Test
-    void renameShouldRemoveTheFormerEntryWhenTheNewAddressAlreadyHoldsTheMessage() {
+    void renameShouldKeepASingleEntryAndContentWhenTheNewAddressAlreadyHoldsTheMessage() {
         append(SALES, 1);
         append(SALES_EMEA, 1);
 
@@ -133,6 +138,36 @@ class TeamMailboxDeletedMessageVaultCallbackTest {
 
         assertThat(search(SALES)).isEmpty();
         assertThat(search(SALES_EMEA)).containsOnly(deletedMessage(SALES_EMEA.self(), 1));
+        assertThat(Mono.from(vault.loadMimeMessage(SALES_EMEA.self(), InMemoryMessageId.of(1))).block())
+            .hasBinaryContent(CONTENT);
+        assertThat(blobCount()).isEqualTo(1);
+    }
+
+    @Test
+    void renameShouldMoveAnEntryAFormerRenameHalfStored() {
+        append(SALES, 1);
+        BucketName bucketName = Flux.from(metadataVault.listRelatedBuckets()).blockFirst();
+        StorageInformation storageInformation = Mono.from(metadataVault.retrieveStorageInformation(SALES.self(), InMemoryMessageId.of(1))).block();
+        // Known by its storage information only: no metadata
+        doReturn(Mono.just(storageInformation))
+            .when(metadataVault).retrieveStorageInformation(SALES_EMEA.self(), InMemoryMessageId.of(1));
+
+        Mono.from(testee.teamMailboxRenamed(SALES, SALES_EMEA)).block();
+
+        assertThat(search(SALES)).isEmpty();
+        assertThat(search(SALES_EMEA)).containsOnly(deletedMessage(SALES_EMEA.self(), 1));
+        assertThat(Flux.from(blobStoreDAO.listBlobs(bucketName)).collectList().block())
+            .containsOnly(storageInformation.getBlobId());
+    }
+
+    @Test
+    void renameShouldNotFailWhenTheVaultCanNotBeListed() {
+        append(SALES, 1);
+        doReturn(Flux.error(new RuntimeException("Simulated failure")))
+            .when(metadataVault).listMessages(any(), eq(SALES.self()));
+
+        assertThatCode(() -> Mono.from(testee.teamMailboxRenamed(SALES, SALES_EMEA)).block())
+            .doesNotThrowAnyException();
     }
 
     @Test
@@ -146,6 +181,13 @@ class TeamMailboxDeletedMessageVaultCallbackTest {
 
         assertThat(search(SALES)).containsOnly(deletedMessage(SALES.self(), 1));
         assertThat(search(SALES_EMEA)).containsOnly(deletedMessage(SALES_EMEA.self(), 2));
+    }
+
+    private long blobCount() {
+        return Flux.from(blobStoreDAO.listBuckets())
+            .flatMap(blobStoreDAO::listBlobs)
+            .count()
+            .block();
     }
 
     private void append(TeamMailbox teamMailbox, long messageId) {

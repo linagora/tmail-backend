@@ -18,13 +18,19 @@
 
 package com.linagora.tmail.vault;
 
+import static org.apache.james.util.ReactorUtils.DEFAULT_CONCURRENCY;
+
 import jakarta.inject.Inject;
 
+import org.apache.james.blob.api.BlobStoreDAO;
+import org.apache.james.blob.api.BucketName;
+import org.apache.james.blob.api.ObjectNotFoundException;
 import org.apache.james.core.Username;
 import org.apache.james.mailbox.model.MessageId;
 import org.apache.james.vault.DeletedMessage;
 import org.apache.james.vault.metadata.DeletedMessageMetadataVault;
 import org.apache.james.vault.metadata.DeletedMessageWithStorageInformation;
+import org.apache.james.vault.metadata.StorageInformation;
 import org.reactivestreams.Publisher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -45,10 +51,12 @@ public class TeamMailboxDeletedMessageVaultCallback implements TeamMailboxCallba
     private static final Logger LOGGER = LoggerFactory.getLogger(TeamMailboxDeletedMessageVaultCallback.class);
 
     private final DeletedMessageMetadataVault metadataVault;
+    private final BlobStoreDAO blobStoreDAO;
 
     @Inject
-    public TeamMailboxDeletedMessageVaultCallback(DeletedMessageMetadataVault metadataVault) {
+    public TeamMailboxDeletedMessageVaultCallback(DeletedMessageMetadataVault metadataVault, BlobStoreDAO blobStoreDAO) {
         this.metadataVault = metadataVault;
+        this.blobStoreDAO = blobStoreDAO;
     }
 
     @Override
@@ -62,19 +70,36 @@ public class TeamMailboxDeletedMessageVaultCallback implements TeamMailboxCallba
         return Mono.empty();
     }
 
+    // The folders are already renamed: a failure is logged, failing would skip the other entries and the steps of the renaming
+    // that follow
     @Override
     public Publisher<Void> teamMailboxRenamed(TeamMailbox from, TeamMailbox to) {
         return Flux.from(metadataVault.listRelatedBuckets())
-            .concatMap(bucketName -> metadataVault.listMessages(bucketName, from.self()))
-            .concatMap(message -> changeOwner(message, from.self(), to.self()))
-            .then();
+            .concatMap(bucketName -> changeOwner(bucketName, from.self(), to.self()))
+            .then()
+            .onErrorResume(e -> {
+                LOGGER.error("Failed to list the vault of {} to move it to {}: its deleted messages can still be restored by the holder of the former address",
+                    from.asString(), to.asString(), e);
+                return Mono.empty();
+            });
     }
 
-    // The folders are already renamed: failing would skip the other entries, and the steps of the renaming that follow
+    private Mono<Void> changeOwner(BucketName bucketName, Username from, Username to) {
+        return Flux.from(metadataVault.listMessages(bucketName, from))
+            .flatMap(message -> changeOwner(message, from, to), DEFAULT_CONCURRENCY)
+            .then()
+            .onErrorResume(e -> {
+                LOGGER.error("Failed to list the bucket {} of the vault of {} to move it to {}: its deleted messages can still be restored by the holder of the former address",
+                    bucketName.asString(), from.asString(), to.asString(), e);
+                return Mono.empty();
+            });
+    }
+
     private Mono<Void> changeOwner(DeletedMessageWithStorageInformation message, Username from, Username to) {
         MessageId messageId = message.getDeletedMessage().getMessageId();
 
-        return storeUnlessPresent(withOwner(message, to))
+        return removeFormerEntry(message, to)
+            .then(Mono.defer(() -> Mono.from(metadataVault.store(withOwner(message, to)))))
             .then(Mono.defer(() -> Mono.from(metadataVault.remove(message.getStorageInformation().getBucketName(), from, messageId))))
             .onErrorResume(e -> {
                 LOGGER.error("Failed to move the deleted message {} from the vault of {} to the vault of {}: it can still be restored by the holder of the former address",
@@ -83,13 +108,24 @@ public class TeamMailboxDeletedMessageVaultCallback implements TeamMailboxCallba
             });
     }
 
-    private Mono<Void> storeUnlessPresent(DeletedMessageWithStorageInformation message) {
-        DeletedMessage deletedMessage = message.getDeletedMessage();
+    // The new address may already hold the message: replaced rather than trusted, as a store that failed half way leaves
+    // storage information without searchable metadata. Its content is deleted unless it is the one being moved: without
+    // metadata it would never expire.
+    private Mono<Void> removeFormerEntry(DeletedMessageWithStorageInformation message, Username owner) {
+        MessageId messageId = message.getDeletedMessage().getMessageId();
 
-        return Mono.from(metadataVault.retrieveStorageInformation(deletedMessage.getOwner(), deletedMessage.getMessageId()))
-            .hasElement()
-            .filter(alreadyPresent -> !alreadyPresent)
-            .flatMap(absent -> Mono.from(metadataVault.store(message)));
+        return Mono.from(metadataVault.retrieveStorageInformation(owner, messageId))
+            .flatMap(former -> deleteContentUnlessShared(former, message.getStorageInformation())
+                .then(Mono.defer(() -> Mono.from(metadataVault.remove(former.getBucketName(), owner, messageId)))));
+    }
+
+    private Mono<Void> deleteContentUnlessShared(StorageInformation former, StorageInformation moved) {
+        if (former.getBucketName().equals(moved.getBucketName())
+            && former.getBlobId().asString().equals(moved.getBlobId().asString())) {
+            return Mono.empty();
+        }
+        return Mono.from(blobStoreDAO.delete(former.getBucketName(), former.getBlobId()))
+            .onErrorResume(ObjectNotFoundException.class, e -> Mono.empty());
     }
 
     private DeletedMessageWithStorageInformation withOwner(DeletedMessageWithStorageInformation message, Username owner) {

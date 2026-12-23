@@ -1120,7 +1120,7 @@ trait TeamMailboxRepositoryContract {
       .isEmpty()
   }
 
-  private val TEAM_MAILBOX_RENAMED: TeamMailbox = TeamMailbox(DOMAIN_1, TeamMailboxName("communication"))
+  protected val TEAM_MAILBOX_RENAMED: TeamMailbox = TeamMailbox(DOMAIN_1, TeamMailboxName("communication"))
 
   @Test
   def renameTeamMailboxShouldMoveTheFolders(): Unit = {
@@ -1317,6 +1317,27 @@ class TeamMailboxRepositoryTest extends TeamMailboxRepositoryContract {
     inMemoryMailboxManager = resource.getMailboxManager
     subscriptionManager = new StoreSubscriptionManager(resource.getMailboxManager.getMapperFactory, resource.getMailboxManager.getMapperFactory, resource.getMailboxManager.getEventBus)
     teamMailboxRepositoryImpl = new TeamMailboxRepositoryImpl(inMemoryMailboxManager, subscriptionManager, resource.getMailboxManager.getMapperFactory, TeamMailboxCallbackNoop.asSet)
+  }
+
+  // Such an entry may date from before cross-domain sharing was refused
+  @Test
+  def renameTeamMailboxShouldMoveTheRightsHeldOnTheMailboxesOfAnotherDomain(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    val otherUser = Username.fromLocalPartWithDomain("other", DOMAIN_2)
+    val otherSession = inMemoryMailboxManager.createSystemSession(otherUser)
+    val shared = MailboxPath.forUser(otherUser, "shared")
+    val rights = new MailboxACL.Rfc4314Rights(MailboxACL.Right.Read)
+    inMemoryMailboxManager.createMailbox(shared, otherSession)
+    val mapper = inMemoryMailboxManager.getMapperFactory.getMailboxMapper(otherSession)
+    mapper.findMailboxByPath(shared)
+      .flatMap(mailbox => mapper.updateACL(mailbox, MailboxACL.command().forUser(TEAM_MAILBOX_MARKETING.self).rights(rights).asAddition()))
+      .block()
+
+    SMono.fromPublisher(testee.renameTeamMailbox(TEAM_MAILBOX_MARKETING, TEAM_MAILBOX_RENAMED)).block()
+
+    val entries = inMemoryMailboxManager.listRights(shared, otherSession).getEntries
+    assertThat(entries.get(EntryKey.createUserEntryKey(TEAM_MAILBOX_RENAMED.self))).isEqualTo(rights)
+    assertThat(entries.containsKey(EntryKey.createUserEntryKey(TEAM_MAILBOX_MARKETING.self))).isFalse
   }
 
   // A repository whose rights changes on the team INBOX fail: an addition or a removal stops half way

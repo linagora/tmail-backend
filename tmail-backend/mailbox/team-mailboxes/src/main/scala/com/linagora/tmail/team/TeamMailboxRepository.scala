@@ -23,7 +23,7 @@ import java.util.{Set => JavaSet}
 import com.google.common.collect.ImmutableSet
 import com.linagora.tmail.team.TeamMailbox.TEAM_MAILBOX_ADMIN_LOCAL_PART
 import com.linagora.tmail.team.TeamMailboxNameSpace.TEAM_MAILBOX_NAMESPACE
-import com.linagora.tmail.team.TeamMailboxRepositoryImpl.{BASIC_TEAM_MAILBOX_RIGHTS, TEAM_MAILBOX_EXTRA_SENDER_RIGHTS, TEAM_MAILBOX_MANAGER_RIGHTS, TEAM_MAILBOX_MEMBER_RIGHTS, TEAM_MAILBOX_MEMBER_RIGHTS_DELETE, TEAM_MAILBOX_QUERY, TEAM_MAILBOX_READER_RIGHTS, rightsOf}
+import com.linagora.tmail.team.TeamMailboxRepositoryImpl.{LOGGER, BASIC_TEAM_MAILBOX_RIGHTS, TEAM_MAILBOX_EXTRA_SENDER_RIGHTS, TEAM_MAILBOX_MANAGER_RIGHTS, TEAM_MAILBOX_MEMBER_RIGHTS, TEAM_MAILBOX_MEMBER_RIGHTS_DELETE, TEAM_MAILBOX_QUERY, TEAM_MAILBOX_READER_RIGHTS, rightsOf}
 import com.linagora.tmail.team.TeamMailboxUserEntityValidator.TEAM_MAILBOX
 import com.linagora.tmail.team.TeamMemberRole.{ManagerRole, MemberRole, ReaderRole}
 import jakarta.inject.Inject
@@ -38,6 +38,7 @@ import org.apache.james.mailbox.store.MailboxSessionMapperFactory
 import org.apache.james.mailbox.{MailboxManager, MailboxSession, SubscriptionManager}
 import org.apache.james.util.ReactorUtils
 import org.reactivestreams.Publisher
+import org.slf4j.{Logger, LoggerFactory}
 import reactor.core.scala.publisher.{SFlux, SMono}
 
 import scala.jdk.CollectionConverters._
@@ -79,6 +80,8 @@ trait TeamMailboxRepository {
 }
 
 object TeamMailboxRepositoryImpl {
+  private val LOGGER: Logger = LoggerFactory.getLogger(classOf[TeamMailboxRepositoryImpl])
+
   val TEAM_MAILBOX_QUERY: MailboxQuery = MailboxQuery.builder
     .namespace(TEAM_MAILBOX_NAMESPACE)
     .matchesAllMailboxNames
@@ -239,23 +242,29 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
       .`then`()
   }
 
-  // The negative entry first: a right denied to the old address is never granted to the new one, even meanwhile
-  private def moveRights(from: TeamMailbox, to: TeamMailbox, mailbox: Mailbox): SMono[Unit] = {
-    val path = mailbox.generateAssociatedPath()
-    val ownerSession = mailboxManager.createSystemSession(mailbox.getUser)
-    SFlux.fromIterable(Seq(true, false))
-      .concatMap(negative => SMono.justOrEmpty(Option(mailbox.getACL.getEntries.get(EntryKey.createUserEntryKey(from.self, negative))))
-        .flatMap(rights => SMono(mailboxManager.applyRightsCommandReactive(path,
-            MailboxACL.command.key(EntryKey.createUserEntryKey(to.self, negative)).rights(rights).asAddition(), ownerSession))
-          .`then`(SMono(mailboxManager.applyRightsCommandReactive(path,
-            MailboxACL.command.key(EntryKey.createUserEntryKey(from.self, negative)).rights(rights).asRemoval(), ownerSession)))))
-      .`then`()
+  // The negative entry first: a right denied to the old address is never granted to the new one, even meanwhile.
+  // The ACL already held these rights: they are restored under the new address, the rules on new grants (cross-domain
+  // sharing) do not apply. By id, as the mailbox may be renamed meanwhile.
+  private def moveRights(from: TeamMailbox, to: TeamMailbox, mailbox: Mailbox): SMono[Unit] =
+    SMono.fromCallable(() => {
+      val ownerSession = mailboxManager.createSystemSession(mailbox.getUser)
+      Seq(true, false).foreach(negative => Option(mailbox.getACL.getEntries.get(EntryKey.createUserEntryKey(from.self, negative)))
+        .foreach(rights => {
+          mailboxManager.restoreRights(mailbox.getMailboxId,
+            MailboxACL.command.key(EntryKey.createUserEntryKey(to.self, negative)).rights(rights).asAddition(), ownerSession)
+          mailboxManager.applyRightsCommand(mailbox.getMailboxId,
+            MailboxACL.command.key(EntryKey.createUserEntryKey(from.self, negative)).rights(rights).asRemoval(), ownerSession)
+        }))
+    }).subscribeOn(ReactorUtils.BLOCKING_CALL_WRAPPER)
       .onErrorResume {
         // Deleted meanwhile
         case _: MailboxNotFoundException => SMono.empty
-        case e => SMono.error(e)
+        // The folders are already renamed: failing would skip the other mailboxes and the steps of the renaming that follow
+        case e =>
+          LOGGER.error("Failed to move the rights of {} on the mailbox {} to {}: they are left to the holder of the former address",
+            from.asString(), mailbox.getMailboxId.serialize(), to.asString(), e)
+          SMono.empty
       }
-  }
 
   // Members, extra senders and extra ACL users keep their subscriptions, under the new name
   private def moveSubscriptions(from: TeamMailbox, to: TeamMailbox, renamedFolders: Seq[MailboxRenamedResult], session: MailboxSession): SMono[Unit] = {
