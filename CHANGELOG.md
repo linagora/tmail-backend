@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 - [ENHANCEMENT] Postgres: `ssl.channel.binding` (`disable`, `prefer`, `require`; `prefer` by default) configures SCRAM channel binding.
 - [ENHANCEMENT] Redis cluster: the topology refresh period is configurable, to follow a hung master within seconds.
 - [ENHANCEMENT] IMAP: experimental `compactUponInactivity` option (off by default, with `compactUponInactivityDelay` and `compactUponInactivityMinMessages`) compressing the UID to MSN mapping of inactive sessions.
+- [ENHANCEMENT] `ImplicitRightsProvider` extension point: other ways to share mailboxes than their ACL, bound in a Guice `Multibinder` set, empty by default. A provider grants rights, which add to the ones of the ACL, and lists its mailboxes. It may also subscribe users to them by default: a stored subscription then means the user hid the mailbox. `DomainImplicitRightsProvider` shares mailboxes with every user of a domain.
 
 #### Changes
 
@@ -61,6 +62,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 - [ENHANCEMENT] JMAP: applicative accounts are advertised in the session, configured in `jmap.properties` with `applicative.accounts.enabled` (default `false`), `applicative.accounts.applyWhen`, `applicative.accounts.url` and `applicative.accounts.use.intent`.
 - [ENHANCEMENT] SuspiciousDisplayName: ASCII lookalikes ("Jоhn Doe" with a cyrillic "о"), characters displaying as nothing, text reordering and short names are detected, and `ContactSuspiciousDisplayName` (experimental) detects usurpation from the contacts instead of LDAP.
 - [ENHANCEMENT] `X-Suspicious-DisplayName` and `X-Suspicious-Domain` headers of incoming and relayed emails are removed, so that senders cannot set them and external recipients do not learn whether a name is the one of a user.
+- ISSUE-3191 Organisation folders: every user of a domain reads, without being able to change them, the folders of `organisation-folders@<domain>` in the `#OrganisationFolders` namespace, such as the shared email templates of the domain. They are subscribed by default and each user can hide them (IMAP `UNSUBSCRIBE`, JMAP `isSubscribed`). JMAP shows them in the `OrganisationFolders[<domain>]` namespace, IMAP `NAMESPACE` lists `#OrganisationFolders`, and the `organisation-folders` user name is reserved.
 
 #### Changes
 
@@ -92,6 +94,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 - [FIX] DMARC: a report subject is recognized in linear time (a long subject could hold a mail processing thread for minutes).
 - [FIX] RAG: attachments of a deeply nested mail are listed without exhausting the stack.
 - [FIX] Combined identity: a password check also binds to LDAP for an unknown account, so the response time no longer tells whether an account exists.
+- [FIX] IMAP: `LIST` finds a team mailbox folder given by a name with an accent or a `&`.
 
 ### Security
 

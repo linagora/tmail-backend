@@ -39,6 +39,7 @@ import com.google.common.base.Splitter;
 import com.google.common.collect.Iterables;
 import com.google.common.escape.Escaper;
 import com.google.common.escape.Escapers;
+import com.linagora.tmail.organisation.OrganisationFolders;
 import com.linagora.tmail.team.TeamMailbox;
 import com.linagora.tmail.team.TeamMailboxNameSpace;
 
@@ -59,41 +60,55 @@ public class TMailPathConverter implements PathConverter {
     }
 
     public MailboxPath buildFullPath(String mailboxName) {
-        if (isInTeamMailboxNamespace(mailboxName)) {
-            return getTeamMailboxPath(mailboxName);
-        } else {
-            return defaultpathConverter.buildFullPath(mailboxName);
-        }
+        return domainScopedPath(mailboxName)
+            .orElseGet(() -> defaultpathConverter.buildFullPath(mailboxName));
     }
 
     public Optional<String> mailboxName(boolean relative, MailboxPath path, MailboxSession session) {
-        if (path.getNamespace().equalsIgnoreCase(TeamMailboxNameSpace.TEAM_MAILBOX_NAMESPACE())) {
-            return teamMailboxName(path, session);
+        if (isDomainScopedNamespace(path.getNamespace())) {
+            return domainScopedName(path, session);
         } else {
             return defaultpathConverter.mailboxName(relative, path, session);
         }
     }
 
+    // The team mailboxes and the organisation folders belong to a system user of a domain: they are named the same way
+    private static boolean isDomainScopedNamespace(String namespace) {
+        return namespace.equalsIgnoreCase(TeamMailboxNameSpace.TEAM_MAILBOX_NAMESPACE())
+            || namespace.equalsIgnoreCase(OrganisationFolders.NAMESPACE());
+    }
+
+    private Optional<MailboxPath> domainScopedPath(String mailboxName) {
+        if (isInTeamMailboxNamespace(mailboxName)) {
+            return Optional.of(getTeamMailboxPath(mailboxName));
+        }
+        if (isInOrganisationFoldersNamespace(mailboxName)) {
+            return Optional.of(getOrganisationFolderPath(mailboxName));
+        }
+        return Optional.empty();
+    }
+
     // Team mailboxes of the session domain keep the short '#TeamMailbox.<team>' form. Team mailboxes of
     // another domain are qualified with their domain: '#TeamMailbox.<team>@<escaped domain>.<folder>'.
-    private Optional<String> teamMailboxName(MailboxPath teamPath, MailboxSession session) {
-        if (belongsToSessionDomain(teamPath, session)) {
-            return Optional.of(teamPath.getNamespace() + session.getPathDelimiter() + teamPath.getName());
+    // Organisation folders likewise: '#OrganisationFolders.<folder>', '#OrganisationFolders.<folder>@<escaped domain>.<sub folder>'.
+    private Optional<String> domainScopedName(MailboxPath scopedPath, MailboxSession session) {
+        if (belongsToSessionDomain(scopedPath, session)) {
+            return Optional.of(scopedPath.getNamespace() + session.getPathDelimiter() + scopedPath.getName());
         }
-        return teamPath.getUser().getDomainPart()
-            .map(domain -> domainQualifiedTeamMailboxName(teamPath, domain, session));
+        return scopedPath.getUser().getDomainPart()
+            .map(domain -> domainQualifiedName(scopedPath, domain, session));
     }
 
-    private boolean belongsToSessionDomain(MailboxPath teamPath, MailboxSession session) {
-        return teamPath.getUser().getDomainPart().equals(session.getUser().getDomainPart());
+    private boolean belongsToSessionDomain(MailboxPath scopedPath, MailboxSession session) {
+        return scopedPath.getUser().getDomainPart().equals(session.getUser().getDomainPart());
     }
 
-    protected String domainQualifiedTeamMailboxName(MailboxPath teamPath, Domain domain, MailboxSession session) {
-        List<String> mailboxNameParts = Splitter.on(session.getPathDelimiter()).splitToList(teamPath.getName());
+    protected String domainQualifiedName(MailboxPath scopedPath, Domain domain, MailboxSession session) {
+        List<String> mailboxNameParts = Splitter.on(session.getPathDelimiter()).splitToList(scopedPath.getName());
         String team = mailboxNameParts.getFirst();
         String folder = Joiner.on(session.getPathDelimiter()).join(Iterables.skip(mailboxNameParts, 1));
 
-        String qualifiedTeam = teamPath.getNamespace() + session.getPathDelimiter() + team + TEAM_DOMAIN_SEPARATOR + domainEscaper.escape(domain.asString());
+        String qualifiedTeam = scopedPath.getNamespace() + session.getPathDelimiter() + team + TEAM_DOMAIN_SEPARATOR + domainEscaper.escape(domain.asString());
         if (folder.isEmpty()) {
             return qualifiedTeam;
         }
@@ -108,32 +123,35 @@ public class TMailPathConverter implements PathConverter {
     @Override
     public MailboxQuery mailboxQuery(String finalReferencename, String mailboxName, ImapSession session) {
         MailboxSession mailboxSession = session.getMailboxSession();
+        // The parser already decodes the reference name, not the pattern
         String decodedMailboxName = ModifiedUtf7.decodeModifiedUTF7(mailboxName);
 
-        if (isInTeamMailboxNamespace(finalReferencename)) {
-            MailboxPath teamMailboxPath = getTeamMailboxPath(finalReferencename);
+        Optional<MailboxPath> referencePath = domainScopedPath(finalReferencename);
+        if (referencePath.isPresent()) {
+            MailboxPath scopedPath = referencePath.get();
 
             return MailboxQuery.builder()
-                .userAndNamespaceFrom(teamMailboxPath)
+                .userAndNamespaceFrom(scopedPath)
                 .expression(new PrefixedRegex(
-                    teamMailboxPath.getName(),
+                    scopedPath.getName(),
                     decodedMailboxName,
                     mailboxSession.getPathDelimiter()))
                 .build();
         }
 
-        if (StringUtils.isEmpty(finalReferencename) && isInTeamMailboxNamespace(mailboxName)) {
-            MailboxPath teamMailboxPath = getTeamMailboxPath(mailboxName);
+        Optional<MailboxPath> namePath = StringUtils.isEmpty(finalReferencename) ? domainScopedPath(decodedMailboxName) : Optional.empty();
+        if (namePath.isPresent()) {
+            MailboxPath scopedPath = namePath.get();
 
-            if (StringUtils.equals(teamMailboxPath.getName(), "*")) {
+            if (StringUtils.equals(scopedPath.getName(), "*")) {
                 return MailboxQuery.builder()
-                    .userAndNamespaceFrom(teamMailboxPath)
+                    .userAndNamespaceFrom(scopedPath)
                     .expression(Wildcard.INSTANCE)
                     .build();
             }
             return MailboxQuery.builder()
-                .userAndNamespaceFrom(teamMailboxPath)
-                .expression(new PrefixedRegex("", teamMailboxPath.getName(), mailboxSession.getPathDelimiter()))
+                .userAndNamespaceFrom(scopedPath)
+                .expression(new PrefixedRegex("", scopedPath.getName(), mailboxSession.getPathDelimiter()))
                 .build();
         }
 
@@ -144,6 +162,10 @@ public class TMailPathConverter implements PathConverter {
         return startsWithNamespace(mailboxName, TeamMailboxNameSpace.TEAM_MAILBOX_NAMESPACE(), mailboxSession.getPathDelimiter());
     }
 
+    private boolean isInOrganisationFoldersNamespace(String mailboxName) {
+        return startsWithNamespace(mailboxName, OrganisationFolders.NAMESPACE(), mailboxSession.getPathDelimiter());
+    }
+
     // A name belongs to a namespace only when its first segment is that namespace: "#TeamMailboxes" is a personal folder.
     static boolean startsWithNamespace(String mailboxName, String namespace, char delimiter) {
         return StringUtils.equalsIgnoreCase(mailboxName, namespace)
@@ -151,24 +173,28 @@ public class TMailPathConverter implements PathConverter {
     }
 
     protected MailboxPath getTeamMailboxPath(String absolutePath) {
+        return domainScopedPath(absolutePath, TeamMailboxNameSpace.TEAM_MAILBOX_NAMESPACE(), TeamMailbox.TEAM_MAILBOX_LOCAL_PART());
+    }
+
+    protected MailboxPath getOrganisationFolderPath(String absolutePath) {
+        return domainScopedPath(absolutePath, OrganisationFolders.NAMESPACE(), OrganisationFolders.OWNER_LOCAL_PART());
+    }
+
+    private MailboxPath domainScopedPath(String absolutePath, String namespace, String ownerLocalPart) {
         List<String> mailboxPathParts = Splitter.on(mailboxSession.getPathDelimiter()).splitToList(absolutePath);
         List<String> teamAndDomain = Splitter.on(TEAM_DOMAIN_SEPARATOR).limit(2)
             .splitToList(Iterables.get(mailboxPathParts, 1, ""));
         if (teamAndDomain.size() == 2) {
-            return domainQualifiedTeamMailboxPath(teamAndDomain.getFirst(), teamAndDomain.get(1), Iterables.skip(mailboxPathParts, 2));
+            return domainQualifiedPath(namespace, ownerLocalPart, teamAndDomain.getFirst(), teamAndDomain.get(1), Iterables.skip(mailboxPathParts, 2));
         }
         String mailboxName = Joiner.on(mailboxSession.getPathDelimiter()).join(Iterables.skip(mailboxPathParts, 1));
-        return new MailboxPath(TeamMailboxNameSpace.TEAM_MAILBOX_NAMESPACE(), teamMailboxUsername(mailboxSession), mailboxName);
+        return new MailboxPath(namespace, Username.from(ownerLocalPart, mailboxSession.getUser().getDomainPart().map(Domain::asString)), mailboxName);
     }
 
-    // Team names can not contain '@': a team segment carrying one is qualified with the team domain.
-    private MailboxPath domainQualifiedTeamMailboxPath(String team, String escapedDomain, Iterable<String> folderParts) {
+    // Team names, and organisation folder names, can not contain '@': a first segment carrying one is qualified with the domain.
+    private MailboxPath domainQualifiedPath(String namespace, String ownerLocalPart, String team, String escapedDomain, Iterable<String> folderParts) {
         String mailboxName = Joiner.on(mailboxSession.getPathDelimiter()).join(Iterables.concat(List.of(team), folderParts));
-        Username teamMailboxUsername = Username.from(TeamMailbox.TEAM_MAILBOX_LOCAL_PART(), Optional.of(unescapeDomain(escapedDomain)));
-        return new MailboxPath(TeamMailboxNameSpace.TEAM_MAILBOX_NAMESPACE(), teamMailboxUsername, mailboxName);
-    }
-
-    protected Username teamMailboxUsername(MailboxSession mailboxSession) {
-        return Username.from(TeamMailbox.TEAM_MAILBOX_LOCAL_PART(), mailboxSession.getUser().getDomainPart().map(Domain::asString));
+        Username owner = Username.from(ownerLocalPart, Optional.of(unescapeDomain(escapedDomain)));
+        return new MailboxPath(namespace, owner, mailboxName);
     }
 }

@@ -206,6 +206,7 @@ import com.linagora.tmail.modules.data.PostgresKeywordEmailQueryViewModule;
 import com.linagora.tmail.modules.data.TMailPostgresDataModule;
 import com.linagora.tmail.modules.data.TMailPostgresDeletedMessageVaultModule;
 import com.linagora.tmail.modules.data.TMailPostgresUsersRepositoryModule;
+import com.linagora.tmail.organisation.OrganisationFoldersModule;
 import com.linagora.tmail.rate.limiter.api.postgres.module.PostgresRateLimitingModule;
 import com.linagora.tmail.rspamd.RspamdModule;
 import com.linagora.tmail.saas.rabbitmq.TWPRabbitMQModule;
@@ -424,6 +425,7 @@ public class PostgresTmailServer {
             PLUGINS))
         .with(WebAdminServerModule.defaultPasswordGenerationModule(false),
             new TeamMailboxModule(),
+            new OrganisationFoldersModule(),
             new TMailMailboxSortOrderProviderModule(),
             new PostgresRateLimitingModule(),
             new PostgresUserQuotaReporterModule(),

@@ -32,6 +32,7 @@ import org.apache.james.mailbox.model.search.MailboxQuery;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import com.linagora.tmail.organisation.OrganisationFolders;
 import com.linagora.tmail.team.TeamMailbox;
 import com.linagora.tmail.team.TeamMailboxName;
 
@@ -40,6 +41,7 @@ public class TeamMailboxScopedPathConverterTest {
     static final String DOMAIN = "domain.tld";
     static final Username MEMBER = Username.of("member@" + DOMAIN);
     static final Username TEAM_MAILBOX_OWNER = Username.of("team-mailbox@" + DOMAIN);
+    static final MailboxPath ORGANISATION_TEMPLATES = OrganisationFolders.templates(Domain.of(DOMAIN));
     static final TeamMailbox MARKETING = TeamMailbox.apply(Domain.of(DOMAIN),
         TeamMailboxName.fromString("marketing").toOption().get());
 
@@ -101,6 +103,32 @@ public class TeamMailboxScopedPathConverterTest {
     void buildFullPathShouldKeepAbsoluteTeamMailboxPath() {
         assertThat(pathConverter.buildFullPath("#TeamMailbox.sale.INBOX"))
             .isEqualTo(new MailboxPath("#TeamMailbox", TEAM_MAILBOX_OWNER, "sale.INBOX"));
+    }
+
+    @Test
+    void buildFullPathShouldKeepAbsoluteOrganisationFolderPath() {
+        assertThat(pathConverter.buildFullPath("#OrganisationFolders.Templates"))
+            .isEqualTo(ORGANISATION_TEMPLATES);
+    }
+
+    @Test
+    void buildFullPathShouldScopeANameThatOnlyStartsLikeTheOrganisationFoldersNamespace() {
+        assertThat(pathConverter.buildFullPath("#OrganisationFoldersArchive"))
+            .isEqualTo(new MailboxPath("#TeamMailbox", TEAM_MAILBOX_OWNER, "marketing.#OrganisationFoldersArchive"));
+    }
+
+    @Test
+    void buildFullPathShouldResolveTheNameOfAnOrganisationFolder() {
+        String name = pathConverter.mailboxName(RELATIVE, ORGANISATION_TEMPLATES, mailboxSession).orElseThrow();
+
+        assertThat(pathConverter.buildFullPath(name)).isEqualTo(ORGANISATION_TEMPLATES);
+    }
+
+    @Test
+    void mailboxQueryShouldMatchTheOrganisationFoldersOfTheirNamespace() {
+        MailboxQuery query = pathConverter.mailboxQuery("", "#OrganisationFolders.*", imapSession);
+
+        assertThat(query.isPathMatch(ORGANISATION_TEMPLATES)).isTrue();
     }
 
     @Test
