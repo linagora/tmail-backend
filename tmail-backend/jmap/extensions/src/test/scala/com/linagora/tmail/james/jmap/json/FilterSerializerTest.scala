@@ -21,7 +21,7 @@ package com.linagora.tmail.james.jmap.json
 import com.linagora.tmail.james.jmap.json.Fixture.MAILBOX_ID_FACTORY
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
-import play.api.libs.json.{JsValue, Json}
+import play.api.libs.json.{JsError, JsValue, Json, __}
 
 class FilterSerializerTest {
   private def filterSetRequestAppendingIn(mailboxIds: String): JsValue = Json.parse(
@@ -56,4 +56,12 @@ class FilterSerializerTest {
   def deserializeFilterSetRequestShouldReturnJsErrorForANonStringMailboxId(): Unit =
     assertThat(FilterSerializer(MAILBOX_ID_FACTORY).deserializeFilterSetRequest(filterSetRequestAppendingIn("[12]")).isError)
       .isTrue
+
+  @Test
+  def deserializeFilterSetRequestShouldNotExposeTheJavaExceptionForANonNumericIfInState(): Unit = {
+    val request: JsValue = Json.parse("""{"accountId": "a", "ifInState": "bogus", "update": {"singleton": []}}""")
+
+    assertThat(FilterSerializer(MAILBOX_ID_FACTORY).deserializeFilterSetRequest(request))
+      .isEqualTo(JsError(__ \ "ifInState", "'bogus' is not a valid filter state"))
+  }
 }
