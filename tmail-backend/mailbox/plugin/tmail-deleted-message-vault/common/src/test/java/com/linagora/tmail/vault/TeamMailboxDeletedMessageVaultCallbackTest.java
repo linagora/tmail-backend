@@ -161,6 +161,19 @@ class TeamMailboxDeletedMessageVaultCallbackTest {
     }
 
     @Test
+    void renameShouldRetryRemovingTheFormerEntry() {
+        append(SALES, 1);
+        doReturn(Mono.error(new RuntimeException("Simulated failure")))
+            .doCallRealMethod()
+            .when(metadataVault).remove(any(), eq(SALES.self()), eq(InMemoryMessageId.of(1)));
+
+        Mono.from(testee.teamMailboxRenamed(SALES, SALES_EMEA)).block();
+
+        assertThat(search(SALES)).isEmpty();
+        assertThat(search(SALES_EMEA)).containsOnly(deletedMessage(SALES_EMEA.self(), 1));
+    }
+
+    @Test
     void renameShouldNotFailWhenTheVaultCanNotBeListed() {
         append(SALES, 1);
         doReturn(Flux.error(new RuntimeException("Simulated failure")))

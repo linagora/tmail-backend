@@ -20,6 +20,8 @@ package com.linagora.tmail.vault;
 
 import static org.apache.james.util.ReactorUtils.DEFAULT_CONCURRENCY;
 
+import java.time.Duration;
+
 import jakarta.inject.Inject;
 
 import org.apache.james.blob.api.BlobStoreDAO;
@@ -40,6 +42,7 @@ import com.linagora.tmail.team.TeamMailboxCallback;
 
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.util.retry.Retry;
 
 /**
  * The vault entries of a team mailbox are stored under its address (see {@link TeamMailboxDeletedMessageVaultDeletionListener}):
@@ -49,6 +52,7 @@ import reactor.core.publisher.Mono;
  */
 public class TeamMailboxDeletedMessageVaultCallback implements TeamMailboxCallback {
     private static final Logger LOGGER = LoggerFactory.getLogger(TeamMailboxDeletedMessageVaultCallback.class);
+    private static final Retry REMOVE_RETRY = Retry.backoff(5, Duration.ofMillis(100));
 
     private final DeletedMessageMetadataVault metadataVault;
     private final BlobStoreDAO blobStoreDAO;
@@ -100,7 +104,9 @@ public class TeamMailboxDeletedMessageVaultCallback implements TeamMailboxCallba
 
         return removeFormerEntry(message, to)
             .then(Mono.defer(() -> Mono.from(metadataVault.store(withOwner(message, to)))))
-            .then(Mono.defer(() -> Mono.from(metadataVault.remove(message.getStorageInformation().getBucketName(), from, messageId))))
+            .then(Mono.defer(() -> Mono.from(metadataVault.remove(message.getStorageInformation().getBucketName(), from, messageId)))
+                // Both addresses reference the same content until then: deleting it through one would break the other
+                .retryWhen(REMOVE_RETRY))
             .onErrorResume(e -> {
                 LOGGER.error("Failed to move the deleted message {} from the vault of {} to the vault of {}: it can still be restored by the holder of the former address",
                     messageId.serialize(), from.asString(), to.asString(), e);
