@@ -141,7 +141,7 @@ object FilterState {
   def parse(string: String): Either[IllegalArgumentException, FilterState] = Try(Integer.parseInt(string))
     .toEither
     .map(FilterState(_))
-    .left.map(new IllegalArgumentException(_))
+    .left.map(new IllegalArgumentException(s"'$string' is not a valid filter state", _))
 }
 
 object ConditionCombiner extends Enumeration {

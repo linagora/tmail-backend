@@ -2425,6 +2425,50 @@ trait LinagoraFilterSetMethodContract {
   }
 
   @Test
+  def updateRulesWithNonNumericIfInStateShouldNotExposeImplementationDetails(): Unit = {
+    val request = s"""{
+                     |	"using": ["com:linagora:params:jmap:filter"],
+                     |	"methodCalls": [
+                     |		["Filter/set", {
+                     |			"accountId": "$bobAccountId",
+                     |			"ifInState": "bogus",
+                     |			"update": {
+                     |				"singleton": []
+                     |			}
+                     |		}, "c1"]
+                     |	]
+                     |}""".stripMargin
+
+    val response = `given`()
+      .header(ACCEPT.toString, ACCEPT_RFC8621_VERSION_HEADER)
+      .body(request)
+    .when()
+      .post()
+    .`then`
+      .log().ifValidationFails()
+      .statusCode(HttpStatus.SC_OK)
+      .contentType(JSON)
+      .extract()
+      .body()
+      .asString()
+
+    assertThatJson(response).isEqualTo(
+      s"""{
+         |	"sessionState": "2c9f1b12-b35a-43e6-9af2-0106fb53a943",
+         |	"methodResponses": [
+         |		[
+         |			"error",
+         |			{
+         |				"type": "invalidArguments",
+         |				"description": "'/ifInState' property is not valid: 'bogus' is not a valid filter state"
+         |			},
+         |			"c1"
+         |		]
+         |	]
+         |}""".stripMargin)
+  }
+
+  @Test
   def updateRuleWithSomeConditionsShouldSucceed(): Unit = {
     val request =
       s"""{
