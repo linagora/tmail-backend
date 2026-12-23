@@ -43,7 +43,7 @@ public class TmailLdapPostgresExtension extends TmailPostgresExtension {
             ldap = createLdap(network);
         }
 
-        return new GenericContainer<>("linagora/tmail-backend-postgresql-experimental:latest")
+        return new GenericContainer<>("linagora/tmail-backend:postgres-branch-master")
             .withNetworkAliases("tmail-postgres")
             .withNetwork(network)
             .dependsOn(postgres, opensearch, s3, rabbitmq, ldap)

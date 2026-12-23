@@ -18,13 +18,22 @@
 
 package com.linagora.tmail.james.jmap.team.mailboxes
 
+import com.linagora.tmail.organisation.OrganisationFolders
 import com.linagora.tmail.team.TeamMailbox
+import org.apache.james.core.Domain
 import org.apache.james.jmap.mail.{DelegatedNamespace, MailboxNamespace, NamespaceFactory, PersonalNamespace}
 import org.apache.james.mailbox.MailboxSession
 import org.apache.james.mailbox.model.MailboxPath
 
+import scala.jdk.OptionConverters._
+
 case class TeamMailboxNamespace(teamMailbox: TeamMailbox) extends MailboxNamespace {
   override def serialize(): String = s"TeamMailbox[${teamMailbox.asMailAddress.asString()}]"
+}
+
+// Clients match the fixed prefix, as they do for TeamMailbox[
+case class OrganisationFoldersNamespace(domain: Domain) extends MailboxNamespace {
+  override def serialize(): String = s"OrganisationFolders[${domain.asString()}]"
 }
 
 class TMailNamespaceFactory extends NamespaceFactory {
@@ -32,8 +41,14 @@ class TMailNamespaceFactory extends NamespaceFactory {
     if (mailboxPath.belongsTo(mailboxSession)) {
       PersonalNamespace()
     } else {
-      TeamMailbox.from(mailboxPath)
-        .map(TeamMailboxNamespace)
+      organisationFoldersNamespace(mailboxPath)
+        .orElse(TeamMailbox.from(mailboxPath).map(TeamMailboxNamespace))
         .getOrElse(DelegatedNamespace(mailboxPath.getUser))
     }
+
+  private def organisationFoldersNamespace(mailboxPath: MailboxPath): Option[MailboxNamespace] =
+    Some(mailboxPath)
+      .filter(OrganisationFolders.isOrganisationFolder)
+      .flatMap(path => path.getUser.getDomainPart.toScala)
+      .map(OrganisationFoldersNamespace)
 }

@@ -125,6 +125,7 @@ import com.linagora.tmail.james.jmap.upload.UploadFromUrlJmapModule;
 import com.linagora.tmail.listener.CollectTrustedContactsListenerModule;
 import com.linagora.tmail.listener.FilteringRuleReferenceUpdaterListenerModule;
 import com.linagora.tmail.mailbox.quota.memory.MemoryUserQuotaReporterModule;
+import com.linagora.tmail.organisation.OrganisationFoldersModule;
 import com.linagora.tmail.rate.limiter.api.memory.MemoryRateLimitingModule;
 import com.linagora.tmail.rspamd.RspamdModule;
 import com.linagora.tmail.smtp.TMailSMTPModule;
@@ -147,6 +148,7 @@ import com.linagora.tmail.webadmin.label.LabelRoutesModule;
 import com.linagora.tmail.webadmin.mailbox.MailboxResourcesLocationRoutesModule;
 import com.linagora.tmail.webadmin.mailinglist.MailingListConfigurationModule;
 import com.linagora.tmail.webadmin.mailinglist.MailingListRoutesModule;
+import com.linagora.tmail.webadmin.organisationtemplates.OrganisationTemplatesRoutesModule;
 import com.linagora.tmail.webadmin.quota.UserQuotaReporterRoutesModule;
 import com.linagora.tmail.webadmin.templates.TemplatesProvisionModule;
 
@@ -192,6 +194,7 @@ public class MemoryServer {
         new PublicAssetsMemoryModule(),
         new MessageVaultCapabilitiesModule(),
         new MailboxesCleanupModule(),
+        new OrganisationTemplatesRoutesModule(),
         new TemplatesProvisionModule(),
         new DomainTasksModule(),
         new MailboxResourcesLocationRoutesModule(),
@@ -218,6 +221,7 @@ public class MemoryServer {
           new DKIMMailetModule())
         .with(WebAdminServerModule.defaultPasswordGenerationModule(false),
             new TeamMailboxModule(),
+            new OrganisationFoldersModule(),
             new TMailScanningQuotaSearcherModule(),
             new MemoryRateLimiterModule(),
             new MemoryRateLimitingModule(),

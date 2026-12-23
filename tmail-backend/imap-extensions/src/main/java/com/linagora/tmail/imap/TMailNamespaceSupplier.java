@@ -26,6 +26,7 @@ import org.apache.james.imap.processor.NamespaceSupplier;
 import org.apache.james.mailbox.MailboxSession;
 
 import com.google.common.collect.ImmutableList;
+import com.linagora.tmail.organisation.OrganisationFolders;
 import com.linagora.tmail.team.TeamMailboxNameSpace;
 
 public class TMailNamespaceSupplier implements NamespaceSupplier {
@@ -48,7 +49,8 @@ public class TMailNamespaceSupplier implements NamespaceSupplier {
         if (isScopedToTeamMailbox(session)) {
             return ImmutableList.of();
         }
-        return ImmutableList.of(new NamespaceResponse.Namespace(TeamMailboxNameSpace.TEAM_MAILBOX_NAMESPACE(), session.getPathDelimiter()));
+        return ImmutableList.of(new NamespaceResponse.Namespace(TeamMailboxNameSpace.TEAM_MAILBOX_NAMESPACE(), session.getPathDelimiter()),
+            new NamespaceResponse.Namespace(OrganisationFolders.NAMESPACE(), session.getPathDelimiter()));
     }
 
     private boolean isScopedToTeamMailbox(MailboxSession session) {

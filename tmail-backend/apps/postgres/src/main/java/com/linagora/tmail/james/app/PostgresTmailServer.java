@@ -206,6 +206,7 @@ import com.linagora.tmail.modules.data.PostgresKeywordEmailQueryViewModule;
 import com.linagora.tmail.modules.data.TMailPostgresDataModule;
 import com.linagora.tmail.modules.data.TMailPostgresDeletedMessageVaultModule;
 import com.linagora.tmail.modules.data.TMailPostgresUsersRepositoryModule;
+import com.linagora.tmail.organisation.OrganisationFoldersModule;
 import com.linagora.tmail.rate.limiter.api.postgres.module.PostgresRateLimitingModule;
 import com.linagora.tmail.rspamd.RspamdModule;
 import com.linagora.tmail.saas.rabbitmq.TWPRabbitMQModule;
@@ -232,6 +233,7 @@ import com.linagora.tmail.webadmin.mailbox.AllUsersReindexingRoutesModule;
 import com.linagora.tmail.webadmin.mailbox.MailboxResourcesLocationRoutesModule;
 import com.linagora.tmail.webadmin.mailinglist.MailingListConfigurationModule;
 import com.linagora.tmail.webadmin.mailinglist.MailingListRoutesModule;
+import com.linagora.tmail.webadmin.organisationtemplates.OrganisationTemplatesRoutesModule;
 import com.linagora.tmail.webadmin.quota.QuotaSumRoutesModule;
 import com.linagora.tmail.webadmin.quota.UserQuotaReporterRoutesModule;
 import com.linagora.tmail.webadmin.templates.TemplatesProvisionModule;
@@ -324,6 +326,7 @@ public class PostgresTmailServer {
         new JmapTasksModule(),
         new MailboxRoutesModule(),
         new MailboxesCleanupModule(),
+        new OrganisationTemplatesRoutesModule(),
         new TemplatesProvisionModule(),
         new DomainTasksModule(),
         new MailboxResourcesLocationRoutesModule(),
@@ -424,6 +427,7 @@ public class PostgresTmailServer {
             PLUGINS))
         .with(WebAdminServerModule.defaultPasswordGenerationModule(false),
             new TeamMailboxModule(),
+            new OrganisationFoldersModule(),
             new TMailMailboxSortOrderProviderModule(),
             new PostgresRateLimitingModule(),
             new PostgresUserQuotaReporterModule(),

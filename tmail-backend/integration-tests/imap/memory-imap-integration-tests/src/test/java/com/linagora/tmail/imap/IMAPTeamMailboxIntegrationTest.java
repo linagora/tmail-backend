@@ -145,7 +145,17 @@ class IMAPTeamMailboxIntegrationTest {
         assertThat(testIMAPClient.connect(IMAP_HOST, imapPort)
             .login(MINISTER, MINISTER_PASSWORD)
             .sendCommand("NAMESPACE"))
-            .contains("NAMESPACE ((\"\" \".\")) ((\"#user.\" \".\")) ((\"#TeamMailbox.\" \".\"))");
+            .contains("NAMESPACE ((\"\" \".\")) ((\"#user.\" \".\")) ((\"#TeamMailbox.\" \".\") (\"#OrganisationFolders.\" \".\"))");
+    }
+
+    @Test
+    void listShouldFindATeamMailboxFolderByItsModifiedUtf7Name(GuiceJamesServer server) throws Exception {
+        server.getProbe(MailboxProbeImpl.class).createMailbox(MARKETING_TEAM_MAILBOX.mailboxPath("été"));
+
+        assertThat(testIMAPClient.connect(IMAP_HOST, imapPort)
+            .login(MINISTER, MINISTER_PASSWORD)
+            .sendCommand("LIST \"\" \"#TeamMailbox.marketing.&AOk-t&AOk-\""))
+            .contains("* LIST (\\HasNoChildren) \".\" \"#TeamMailbox.marketing.&AOk-t&AOk-\"");
     }
 
     @Test
