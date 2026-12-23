@@ -88,14 +88,17 @@ Kept, under the new name:
  - the subscriptions of the members, extra senders and extra ACL users,
  - the quota limits and the current quota usage,
  - the JMAP identities of the users using the team mailbox address, their custom names and signatures included. The
- identities named after the team mailbox are renamed.
+ identities named after the team mailbox are renamed,
+ - the messages of the deleted messages vault: they are restored with the vault routes of the new name, and are no longer
+ available under the old one,
+ - the rights granted to the team mailbox address on the mailboxes of users and of other team mailboxes.
 
 Not handled:
 
  - the old address is not kept: mails sent to it are rejected. Add an alias from the old address to the new one to keep
  receiving them.
- - the messages of the deleted messages vault are not moved: they stay stored under the old address, and the team mailbox
- vault routes of the new name do not see them.
+ - the messages of the deleted messages vault stored under the new address by a former team mailbox of that name are kept:
+ the renamed team mailbox can restore them.
 
 The renaming is not atomic. The folders are renamed first, then the related data. The JMAP identities keep their ids,
 except the edited server-set identities of the team mailbox address, which get the server-set id of the new address.
@@ -105,6 +108,9 @@ does not fail the renaming. Run the team mailbox quota recomputation task to rep
 quota root of the old name is then released: a failure there is logged too and does not fail the renaming. This usage is
 not read while no team mailbox holds the old name; the recomputation task repairs it once a team mailbox is created with
 this name again.
+
+A message of the deleted messages vault that can not be moved is logged as an error, stays under the old address, and does
+not fail the renaming. A message deleted right before the renaming may also reach the vault afterwards, under the old address.
 
 Return codes:
 

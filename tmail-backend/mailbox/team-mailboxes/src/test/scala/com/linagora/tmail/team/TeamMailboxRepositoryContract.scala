@@ -1198,6 +1198,46 @@ trait TeamMailboxRepositoryContract {
   }
 
   @Test
+  def renameTeamMailboxShouldMoveTheRightsOfTheTeamAddressOnTheMailboxesOfUsers(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    val bobSession = mailboxManager.createSystemSession(BOB)
+    val shared = MailboxPath.forUser(BOB, "shared")
+    val positiveRights = new MailboxACL.Rfc4314Rights(MailboxACL.Right.Read, MailboxACL.Right.Insert)
+    val negativeRights = new MailboxACL.Rfc4314Rights(MailboxACL.Right.Write)
+    mailboxManager.createMailbox(shared, bobSession)
+    mailboxManager.applyRightsCommand(shared, MailboxACL.command().key(EntryKey.createUserEntryKey(TEAM_MAILBOX_MARKETING.self)).rights(positiveRights).asAddition(), bobSession)
+    mailboxManager.applyRightsCommand(shared, MailboxACL.command().key(EntryKey.createUserEntryKey(TEAM_MAILBOX_MARKETING.self, true)).rights(negativeRights).asAddition(), bobSession)
+
+    SMono.fromPublisher(testee.renameTeamMailbox(TEAM_MAILBOX_MARKETING, TEAM_MAILBOX_RENAMED)).block()
+
+    val entries = mailboxManager.listRights(shared, bobSession).getEntries
+    SoftAssertions.assertSoftly(softly => {
+      softly.assertThat(entries.get(EntryKey.createUserEntryKey(TEAM_MAILBOX_RENAMED.self))).isEqualTo(positiveRights)
+      softly.assertThat(entries.get(EntryKey.createUserEntryKey(TEAM_MAILBOX_RENAMED.self, true))).isEqualTo(negativeRights)
+      softly.assertThat(entries.containsKey(EntryKey.createUserEntryKey(TEAM_MAILBOX_MARKETING.self))).isFalse
+      softly.assertThat(entries.containsKey(EntryKey.createUserEntryKey(TEAM_MAILBOX_MARKETING.self, true))).isFalse
+    })
+  }
+
+  @Test
+  def renameTeamMailboxShouldMoveTheRightsOfTheTeamAddressOnOtherTeamMailboxes(): Unit = {
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
+    SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_SALES)).block()
+    val salesSession = mailboxManager.createSystemSession(TEAM_MAILBOX_SALES.owner)
+    val rights = new MailboxACL.Rfc4314Rights(MailboxACL.Right.Lookup, MailboxACL.Right.Read)
+    mailboxManager.applyRightsCommand(TEAM_MAILBOX_SALES.inboxPath, MailboxACL.command().forUser(TEAM_MAILBOX_MARKETING.self).rights(rights).asAddition(), salesSession)
+
+    SMono.fromPublisher(testee.renameTeamMailbox(TEAM_MAILBOX_MARKETING, TEAM_MAILBOX_RENAMED)).block()
+
+    val entries = mailboxManager.listRights(TEAM_MAILBOX_SALES.inboxPath, salesSession).getEntries
+    SoftAssertions.assertSoftly(softly => {
+      softly.assertThat(entries.get(EntryKey.createUserEntryKey(TEAM_MAILBOX_RENAMED.self))).isEqualTo(rights)
+      softly.assertThat(entries.containsKey(EntryKey.createUserEntryKey(TEAM_MAILBOX_MARKETING.self))).isFalse
+      softly.assertThat(entries.get(EntryKey.createUserEntryKey(TEAM_MAILBOX_SALES.self))).isEqualTo(MailboxACL.FULL_RIGHTS)
+    })
+  }
+
+  @Test
   def renameTeamMailboxShouldKeepTheExtraSenders(): Unit = {
     SMono.fromPublisher(testee.createTeamMailbox(TEAM_MAILBOX_MARKETING)).block()
     val ownerSession = mailboxManager.createSystemSession(TEAM_MAILBOX_MARKETING.owner)

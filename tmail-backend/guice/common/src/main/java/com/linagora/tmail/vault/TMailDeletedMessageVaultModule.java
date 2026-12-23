@@ -23,6 +23,8 @@ import org.apache.james.vault.DeletedMessageVault;
 
 import com.google.inject.AbstractModule;
 import com.google.inject.Scopes;
+import com.google.inject.multibindings.Multibinder;
+import com.linagora.tmail.team.TeamMailboxCallback;
 import com.linagora.tmail.vault.blob.BucketNameGenerator;
 import com.linagora.tmail.vault.blob.TmailBlobStoreDeletedMessageVault;
 
@@ -36,5 +38,9 @@ public class TMailDeletedMessageVaultModule extends AbstractModule {
         bind(TmailBlobStoreDeletedMessageVault.class).in(Scopes.SINGLETON);
         bind(DeletedMessageVault.class)
             .to(TmailBlobStoreDeletedMessageVault.class);
+
+        Multibinder.newSetBinder(binder(), TeamMailboxCallback.class)
+            .addBinding()
+            .to(TeamMailboxDeletedMessageVaultCallback.class);
     }
 }

@@ -458,6 +458,33 @@ class DistributedTeamMailboxDeletedMessageVaultIntegrationTest {
         awaitVaultCount(vaultProbe, bob, 0);
     }
 
+    @Test
+    void renamingATeamMailboxShouldNotLeaveItsVaultToTheNextHolderOfTheName(GuiceJamesServer server) throws Exception {
+        MailboxProbeImpl mailboxProbe = server.getProbe(MailboxProbeImpl.class);
+        TmailBlobStoreDeletedMessageVaultProbe vaultProbe = server.getProbe(TmailBlobStoreDeletedMessageVaultProbe.class);
+        TeamMailbox renamed = OptionConverters.toJava(TeamMailbox.fromJava(context.domain, "communication")).orElseThrow();
+
+        // GIVEN a message deleted from the team mailbox
+        ComposedMessageId teamMessage = appendMessage(mailboxProbe, teamMailbox.inboxPath(), MESSAGE_CONTENT);
+        mailboxProbe.deleteMessage(ImmutableList.of(teamMessage.getUid()), teamMailbox.inboxPath(), teamMailbox.owner());
+        awaitVaultCount(vaultProbe, teamMailbox.self(), 1);
+
+        // WHEN the team mailbox is renamed
+        given()
+            .basePath("/domains/" + context.domain.asString() + "/team-mailboxes")
+        .when()
+            .post("/marketing/rename/communication")
+        .then()
+            .statusCode(HttpStatus.NO_CONTENT_204);
+
+        // AND another team mailbox takes its former name
+        server.getProbe(TeamMailboxProbe.class).create(teamMailbox);
+
+        // THEN the message follows the renamed team mailbox
+        assertThat(vaultCount(vaultProbe, teamMailbox.self())).isZero();
+        assertThat(vaultCount(vaultProbe, renamed.self())).isEqualTo(1);
+    }
+
     private void addMember(GuiceJamesServer server, Username username) {
         server.getProbe(TeamMailboxProbe.class).addMember(teamMailbox, username);
     }

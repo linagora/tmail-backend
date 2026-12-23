@@ -33,7 +33,7 @@ import org.apache.james.mailbox.MailboxManager.{MailboxRenamedResult, RenameOpti
 import org.apache.james.mailbox.exception.{MailboxExistsException, MailboxNotFoundException}
 import org.apache.james.mailbox.model.MailboxACL.{EntryKey, NameType, Right}
 import org.apache.james.mailbox.model.search.{MailboxQuery, PrefixedWildcard}
-import org.apache.james.mailbox.model.{MailboxACL, MailboxPath}
+import org.apache.james.mailbox.model.{Mailbox, MailboxACL, MailboxPath}
 import org.apache.james.mailbox.store.MailboxSessionMapperFactory
 import org.apache.james.mailbox.{MailboxManager, MailboxSession, SubscriptionManager}
 import org.apache.james.util.ReactorUtils
@@ -195,6 +195,7 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
         .subscribeOn(ReactorUtils.BLOCKING_CALL_WRAPPER))
       .flatMap(renamedFolders => replaceSelfRights(from, to, renamedFolders, session)
         .`then`(moveSubscriptions(from, to, renamedFolders, session)))
+      .`then`(moveRightsOnOtherMailboxes(from, to))
       .`then`(SFlux.fromIterable(teamMailboxCallbackSetScala)
         .flatMap(_.teamMailboxRenamed(from, to), ReactorUtils.DEFAULT_CONCURRENCY)
         .`then`())
@@ -224,6 +225,37 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
       .concatMap(path => SMono(mailboxManager.applyRightsCommandReactive(path, MailboxACL.command.forUser(to.self).rights(MailboxACL.FULL_RIGHTS).asAddition(), session))
         .`then`(SMono(mailboxManager.applyRightsCommandReactive(path, MailboxACL.command.forUser(from.self).rights(MailboxACL.FULL_RIGHTS).asRemoval(), session))))
       .`then`()
+
+  // Mailboxes of users or of other teams can be shared with the team address. The entries naming it follow the team mailbox:
+  // left behind, they would grant their rights to the next holder of the old address.
+  private def moveRightsOnOtherMailboxes(from: TeamMailbox, to: TeamMailbox): SMono[Unit] = {
+    val mailboxMapper = mailboxSessionMapperFactory.getMailboxMapper(mailboxManager.createSystemSession(from.self))
+    // Every right is looked up: a right without Lookup still grants access
+    SFlux.fromIterable(Right.values().toSeq)
+      .concatMap(right => SFlux(mailboxMapper.findNonPersonalMailboxes(from.self, right)))
+      .concatWith(SFlux(mailboxMapper.findNonPersonalMailboxesDenyingRights(from.self)))
+      .distinct(_.getMailboxId)
+      .concatMap(mailbox => moveRights(from, to, mailbox))
+      .`then`()
+  }
+
+  // The negative entry first: a right denied to the old address is never granted to the new one, even meanwhile
+  private def moveRights(from: TeamMailbox, to: TeamMailbox, mailbox: Mailbox): SMono[Unit] = {
+    val path = mailbox.generateAssociatedPath()
+    val ownerSession = mailboxManager.createSystemSession(mailbox.getUser)
+    SFlux.fromIterable(Seq(true, false))
+      .concatMap(negative => SMono.justOrEmpty(Option(mailbox.getACL.getEntries.get(EntryKey.createUserEntryKey(from.self, negative))))
+        .flatMap(rights => SMono(mailboxManager.applyRightsCommandReactive(path,
+            MailboxACL.command.key(EntryKey.createUserEntryKey(to.self, negative)).rights(rights).asAddition(), ownerSession))
+          .`then`(SMono(mailboxManager.applyRightsCommandReactive(path,
+            MailboxACL.command.key(EntryKey.createUserEntryKey(from.self, negative)).rights(rights).asRemoval(), ownerSession)))))
+      .`then`()
+      .onErrorResume {
+        // Deleted meanwhile
+        case _: MailboxNotFoundException => SMono.empty
+        case e => SMono.error(e)
+      }
+  }
 
   // Members, extra senders and extra ACL users keep their subscriptions, under the new name
   private def moveSubscriptions(from: TeamMailbox, to: TeamMailbox, renamedFolders: Seq[MailboxRenamedResult], session: MailboxSession): SMono[Unit] = {
