@@ -90,8 +90,7 @@ Kept, under the new name:
  - the JMAP identities of the users using the team mailbox address, their custom names and signatures included. The
  identities named after the team mailbox are renamed,
  - the messages of the deleted messages vault: they are restored with the vault routes of the new name, and are no longer
- available under the old one,
- - the rights granted to the team mailbox address on the mailboxes of users and of other team mailboxes.
+ available under the old one.
 
 Not handled:
 
@@ -109,9 +108,10 @@ quota root of the old name is then released: a failure there is logged too and d
 not read while no team mailbox holds the old name; the recomputation task repairs it once a team mailbox is created with
 this name again.
 
-A message of the deleted messages vault, or a right on another mailbox, that can not be moved is logged as an error, stays
-under the old address, and does not fail the renaming. The vault is not moved while it is disabled: rename with the vault
-enabled if it still holds messages. The renaming takes longer when the vault of the team mailbox is large. A message deleted right before the renaming may also reach the vault afterwards, under the old address.
+A message of the deleted messages vault that can not be moved is logged as an error, stays under the old address, and does
+not fail the renaming. The vault is not moved while it is disabled: rename with the vault enabled if it still holds
+messages. The renaming takes longer when the vault of the team mailbox is large. A message deleted right before the
+renaming may also reach the vault afterwards, under the old address.
 
 Return codes:
 
