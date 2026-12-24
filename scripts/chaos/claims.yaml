@@ -35,7 +35,7 @@ components:
     accidentRecovery: live
     requiredOnStartup: true
   rspamd:
-    downImpact: "No spam check done; every mail is delivered late, by up to rspamdTimeout"
+    downImpact: "No spam check done; mails to local users are delivered late, by up to rspamdTimeout"
     accidentRecovery: live
     requiredOnStartup: false
   ldap:
