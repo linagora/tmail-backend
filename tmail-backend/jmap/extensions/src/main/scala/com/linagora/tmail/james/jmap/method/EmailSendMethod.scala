@@ -269,7 +269,8 @@ class EmailSendMethod @Inject()(emailSetSerializer: EmailSetSerializer,
       mail <- SMono.fromCallable(() => {
         val mailImpl: MailImpl = MailImpl.builder()
           .name(submissionId.value.value)
-          .addRecipients(envelope.rcptTo.map(_.email).asJava)
+          // Duplicated recipients would make RecipientRewriteTable fail and the mail be lost for everyone
+          .addRecipients(envelope.rcptTo.map(_.email).distinct.asJava)
           .sender(envelope.mailFrom.email)
           .addAttribute(new Attribute(Mail.JMAP_AUTH_USER, AttributeValue.of(mailboxSession.getUser.asString())))
           .build()
