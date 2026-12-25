@@ -811,6 +811,76 @@ trait LinagoraEmailSendMethodContract {
   }
 
   @Test
+  def emailSendShouldDeliverOnceWhenImplicitEnvelopeHasTheSameAddressInToAndCc(server: GuiceJamesServer): Unit = {
+    val emailCreate: String =
+      s"""{
+         |  "from": [{"email": "${bobUsername.asString}"}],
+         |  "to": [{"email": "${andreUsername.asString}"}],
+         |  "cc": [{"email": "${andreUsername.asString}"}],
+         |  "mailboxIds": {"${getBobInboxId(server).serialize}": true},
+         |  "subject": "World domination",
+         |  "textBody": [{"partId": "a49d", "type": "text/plain"}],
+         |  "bodyValues": {"a49d": {"value": "Hello", "isTruncated": false, "isEncodingProblem": false}}
+         |}""".stripMargin
+
+    assertAndreReceivesASingleMail(server, emailCreate, "{}")
+  }
+
+  @Test
+  def emailSendShouldDeliverOnceWhenExplicitEnvelopeListsARecipientTwice(server: GuiceJamesServer): Unit = {
+    val emailCreate: String =
+      s"""{
+         |  "from": [{"email": "${bobUsername.asString}"}],
+         |  "to": [{"email": "${andreUsername.asString}"}],
+         |  "mailboxIds": {"${getBobInboxId(server).serialize}": true},
+         |  "subject": "World domination",
+         |  "textBody": [{"partId": "a49d", "type": "text/plain"}],
+         |  "bodyValues": {"a49d": {"value": "Hello", "isTruncated": false, "isEncodingProblem": false}}
+         |}""".stripMargin
+    val emailSubmission: String =
+      s"""{
+         |  "envelope": {
+         |    "mailFrom": {"email": "${bobUsername.asString}"},
+         |    "rcptTo": [{"email": "${andreUsername.asString}"}, {"email": "${andreUsername.asString}"}]
+         |  }
+         |}""".stripMargin
+
+    assertAndreReceivesASingleMail(server, emailCreate, emailSubmission)
+  }
+
+  private def assertAndreReceivesASingleMail(server: GuiceJamesServer, emailCreate: String, emailSubmission: String): Unit = {
+    val request: String =
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "urn:ietf:params:jmap:submission", "com:linagora:params:jmap:pgp"],
+         |  "methodCalls": [
+         |    ["Email/send", {
+         |      "accountId": "$bobAccountId",
+         |      "create": {"K87": {"email/create": $emailCreate, "emailSubmission/set": $emailSubmission}}
+         |    }, "c1"]
+         |  ]
+         |}""".stripMargin
+
+    val response: String = `given`
+      .body(request)
+    .when()
+      .post()
+    .`then`
+      .statusCode(HttpStatus.SC_OK)
+      .contentType(JSON)
+      .extract()
+      .body()
+      .asString()
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].created.K87")
+      .isObject
+
+    awaitAtMostTenSeconds.untilAsserted { () =>
+      assertThat(listAllMessageResult(server, andreUsername).size).isEqualTo(1)
+    }
+  }
+
+  @Test
   def emailSendShouldNotCreatedWhenMailboxIdInvalid(): Unit = {
     val request: String =
       s"""
