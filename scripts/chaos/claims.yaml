@@ -24,7 +24,7 @@ components:
     requiredOnStartup: true
   rabbitMQ:
     faultTolerance: 1
-    downImpact: "Cannot send / receive mails"
+    downImpact: "Cannot send / receive mails, cannot save drafts, cannot change flags (every mail write), no IMAP IDLE or JMAP push notifications"
     failFast: true
     accidentRecovery: live
     requiredOnStartup: true
@@ -35,10 +35,10 @@ components:
     accidentRecovery: live
     requiredOnStartup: true
   rspamd:
-    downImpact: "No spam check done"
+    downImpact: "No spam check done; mails to local users are delivered late, by up to rspamdTimeout"
     accidentRecovery: live
     requiredOnStartup: false
   ldap:
-    downImpact: "Mail receival and sending, new IMAP / SMTP connections, new token introspection fails"
+    downImpact: "Mail receival and sending, new IMAP / SMTP connections, new token introspection, Basic auth sign-in, WebAdmin users listing fail"
     accidentRecovery: live
     requiredOnStartup: false
