@@ -1,5 +1,5 @@
 # The chaos stack of Twake Mail: 1 tmail, 3 Cassandra, 3 OpenSearch, 3 RabbitMQ, 3 Redis (cluster), 1 S3, 1 Rspamd (and its own
-# Redis), 1 LemonLDAP (SSO), 1 OpenLDAP. Each container has a memory limit (the whole: ~12 GB). Every node of a replicated
+# Redis), 1 LemonLDAP (SSO), 1 OpenLDAP. Each container has a memory limit (the whole: ~13 GB). Every node of a replicated
 # component is its own service (cassandra1..3...): twake-chaos pauses, stops and restarts them one by one (topology.yaml).
 # Published on 127.0.0.1 only: what the control scripts reach (JMAP, WebAdmin, SMTP, IMAP, the SSO portal).
 
@@ -23,7 +23,7 @@ x-cassandra: &cassandra
 
 x-opensearch: &opensearch
   image: opensearchproject/opensearch:3.10.0
-  mem_limit: 1280m
+  mem_limit: 1536m  # 1280m: OOM-killed (exit 137) with its 640m heap
   ulimits:
     nofile: {soft: 65536, hard: 65536}
   environment: &opensearch-env
@@ -193,7 +193,7 @@ services:
 
   sso:
     image: yadd/lemonldap-ng-full
-    mem_limit: 384m
+    mem_limit: 768m  # 384m: its FastCGI workers OOM-killed, the token-based probes failing
     environment:
       SSODOMAIN: example.com
       PORTAL: http://sso.example.com
