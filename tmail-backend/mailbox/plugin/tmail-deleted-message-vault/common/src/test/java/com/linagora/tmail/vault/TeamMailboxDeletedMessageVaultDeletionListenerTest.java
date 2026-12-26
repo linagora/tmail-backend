@@ -89,7 +89,7 @@ class TeamMailboxDeletedMessageVaultDeletionListenerTest {
             .defaultBucketName()
             .passthrough();
         vault = new BlobStoreDeletedMessageVault(new RecordingMetricFactory(), new MemoryDeletedMessageMetadataVault(),
-            blobStore, blobStoreDAO, new BucketNameGenerator(clock), clock, VaultConfiguration.ENABLED_DEFAULT);
+            blobStore, blobStoreDAO, blobIdFactory, new BucketNameGenerator(clock), clock, VaultConfiguration.ENABLED_DEFAULT);
         messageIdManager = mock(MessageIdManager.class);
 
         headerBlobId = Mono.from(blobStore.save(blobStore.getDefaultBucketName(), HEADER.getBytes(StandardCharsets.UTF_8), BlobStore.StoragePolicy.LOW_COST)).block();

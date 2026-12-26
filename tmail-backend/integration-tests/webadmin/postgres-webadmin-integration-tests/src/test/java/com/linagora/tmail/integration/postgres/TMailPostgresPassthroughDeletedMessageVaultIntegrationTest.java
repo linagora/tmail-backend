@@ -73,11 +73,4 @@ public class TMailPostgresPassthroughDeletedMessageVaultIntegrationTest extends 
     public void vaultExportShouldExportZipContainsVaultMessagesToShareeWhenImapDeletedMailbox(GuiceJamesServer jmapServer) {
 
     }
-
-    @Test
-    @Override
-    @Disabled("TmailBlobStoreDeletedMessageVault does not support this case")
-    public void vaultDeleteShouldDeleteAllMessagesHavingSameBlobContent(GuiceJamesServer jmapServer) {
-
-    }
 }

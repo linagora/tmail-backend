@@ -115,6 +115,7 @@ public class TeamMailboxDeletedMessagesVaultRoutesTest {
             new MemoryDeletedMessageMetadataVault(),
             blobStore,
             blobStoreDAO,
+            blobIdFactory,
             new BucketNameGenerator(clock),
             clock,
             VaultConfiguration.ENABLED_DEFAULT);

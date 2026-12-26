@@ -130,13 +130,6 @@ public class TMailDistributedDeletedMessageVaultIntegrationTest extends DeletedM
     }
 
     @Test
-    @Override
-    @Disabled("TmailBlobStoreDeletedMessageVault does not support this case")
-    public void vaultDeleteShouldDeleteAllMessagesHavingSameBlobContent(GuiceJamesServer jmapServer) {
-
-    }
-
-    @Test
     void vaultPurgeShouldCleanupMessagesFromBothLegacyBucketsAndSingleBucket(GuiceJamesServer server, UpdatableTickingClock clock) throws Exception {
         TmailBlobStoreDeletedMessageVaultProbe vaultProbe = server.getProbe(TmailBlobStoreDeletedMessageVaultProbe.class);
         // The purge only cleans the single bucket for registered users
