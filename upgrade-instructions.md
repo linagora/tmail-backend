@@ -120,6 +120,8 @@ The deletion of a message's blobs is now coordinated with the deleted message va
 
 With the vault enabled, do not run old and new nodes side by side. Stop all nodes and upgrade them together, rather than doing a rolling upgrade.
 
+With deduplication turned off, nodes on the previous version never delete the header and body blobs of the messages they copy to the vault, and still lose the messages they delete before the vault copies them. Roll back all nodes together too.
+
 ### Rspamd 4.3.3 and per user Bayes statistics
 
 Concerned product: TMail with Rspamd
