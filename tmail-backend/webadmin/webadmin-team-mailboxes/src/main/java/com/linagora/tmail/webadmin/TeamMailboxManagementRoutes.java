@@ -831,9 +831,10 @@ public class TeamMailboxManagementRoutes implements Routes {
 
     public Route addMember() {
         return (request, response) -> {
-            TeamMailbox teamMailbox = new TeamMailbox(extractDomain(request), extractName(request));
             Username addUser = extractMemberUser(request);
             TeamMemberRole role = extractRole(request);
+            TeamMailbox teamMailbox = extractExistingTeamMailbox(request);
+            assertExistingUser(addUser, () -> userOfDifferentDomainException(teamMailbox, addUser));
             Mono.from(teamMailboxRepository.addMember(teamMailbox, TeamMailboxMember.of(addUser, role)))
                 .onErrorMap(TeamMailboxNotFoundException.class, e -> teamMailboxNotFoundException(teamMailbox, e))
                 .onErrorMap(TeamMailboxManagementRoutes::isCausedByDifferentDomain, e -> userOfDifferentDomainException(teamMailbox, addUser))

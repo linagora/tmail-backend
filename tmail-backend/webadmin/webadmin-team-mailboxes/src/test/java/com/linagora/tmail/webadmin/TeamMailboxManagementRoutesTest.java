@@ -724,10 +724,43 @@ public class TeamMailboxManagementRoutesTest {
     class AddMemberTest {
 
         @BeforeEach
-        void setUp() {
+        void setUp() throws Exception {
+            usersRepository.addUser(BOB, "secret");
             RestAssured.requestSpecification = WebAdminUtils.buildRequestSpecification(webAdminServer)
                 .setBasePath(String.format(TEAM_MEMBER_BASE_PATH, TEAM_MAILBOX_DOMAIN.asString(), TEAM_MAILBOX.mailboxName().asString()))
                 .build();
+        }
+
+        @Test
+        void addMemberShouldReturnNotFoundWhenUserDoesNotExist() {
+            Mono.from(teamMailboxRepository.createTeamMailbox(TEAM_MAILBOX)).block();
+            Map<String, Object> errors = given()
+                .queryParam("role", "member")
+                .put("/" + ANDRE.asString())
+            .then()
+                .statusCode(NOT_FOUND_404)
+                .contentType(JSON)
+                .extract()
+                .body()
+                .jsonPath()
+                .getMap(".");
+
+            assertThat(errors)
+                .containsEntry("statusCode", NOT_FOUND_404)
+                .containsEntry("type", "notFound")
+                .containsEntry("message", "User " + ANDRE.asString() + " does not exist");
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"member", "manager"})
+        void addMemberShouldNotAddUserThatDoesNotExist(String role) {
+            Mono.from(teamMailboxRepository.createTeamMailbox(TEAM_MAILBOX)).block();
+            given()
+                .queryParam("role", role)
+                .put("/" + ANDRE.asString());
+
+            assertThat(Flux.from(teamMailboxRepository.listMembers(TEAM_MAILBOX)).collectList().block())
+                .isEmpty();
         }
 
         @Test
