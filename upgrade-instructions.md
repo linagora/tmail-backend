@@ -14,6 +14,14 @@ You can also find more detailed instructions for releases under the respective s
 
 ## Unreleased
 
+### Upgrade all nodes together when the deleted message vault is enabled
+
+Concerned products: Distributed and Postgres TMail with the deleted message vault enabled and deduplication turned off
+
+Nodes on the previous version never delete the header and body blobs of the messages they copy to the vault, and they
+still lose the messages they delete before the vault copies them. Upgrade all nodes together, and roll back all nodes
+together, instead of a rolling upgrade.
+
 ### Vacation replies go to the envelope sender
 
 Concerned product: all TMail products
