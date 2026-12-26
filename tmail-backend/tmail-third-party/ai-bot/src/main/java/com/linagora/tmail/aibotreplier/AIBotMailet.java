@@ -42,8 +42,11 @@ import org.apache.james.mime4j.codec.DecodeMonitor;
 import org.apache.james.mime4j.message.DefaultMessageBuilder;
 import org.apache.james.mime4j.stream.MimeConfig;
 import org.apache.james.server.core.MimeMessageInputStream;
+import org.apache.james.user.api.UsersRepository;
 import org.apache.james.util.html.HtmlTextExtractor;
 import org.apache.james.util.mime.MessageContentExtractor;
+import org.apache.mailet.AttributeName;
+import org.apache.mailet.AttributeUtils;
 import org.apache.mailet.Mail;
 import org.apache.mailet.MailetException;
 import org.apache.mailet.base.GenericMailet;
@@ -102,6 +105,10 @@ import dev.langchain4j.model.output.Response;
  * </ul>
  * 
  * Other API-specific parameters should be put in the `ai.properties` file.
+ *
+ * <p>Model calls are counted against the SMTP or JMAP authenticated user when known, otherwise against the sender
+ * address stripped of its sub-address detail (<code>bob+detail@domain</code> is accounted as <code>bob@domain</code>),
+ * so that sub-addresses do not each get a fresh per-user AI quota.</p>
  */
 public class AIBotMailet extends GenericMailet {
     private static final Logger LOGGER = LoggerFactory.getLogger(AIBotMailet.class);
@@ -162,7 +169,7 @@ public class AIBotMailet extends GenericMailet {
 
     private void reply(Mail mail, MailAddress sender) {
         try {
-            String llmAnswer = askChatLanguageModel(mail, Username.fromMailAddress(sender));
+            String llmAnswer = askChatLanguageModel(mail, quotaUser(mail, sender));
             MimeMessage replyMimeMessage = evaluateReplyMimeMessage(mail, llmAnswer);
 
             getMailetContext()
@@ -176,6 +183,17 @@ public class AIBotMailet extends GenericMailet {
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
+    }
+
+    private Username quotaUser(Mail mail, MailAddress sender) {
+        return authenticatedUser(mail, Mail.SMTP_AUTH_USER)
+            .or(() -> authenticatedUser(mail, Mail.JMAP_AUTH_USER))
+            .orElseGet(() -> Username.fromMailAddress(sender.stripDetails(UsersRepository.LOCALPART_DETAIL_DELIMITER)));
+    }
+
+    private Optional<Username> authenticatedUser(Mail mail, AttributeName attributeName) {
+        return AttributeUtils.getValueAndCastFromMail(mail, attributeName, String.class)
+            .map(Username::of);
     }
 
     private void replyQuotaExceededOrFail(Mail mail, MailAddress sender, ExecutionException failure) {
