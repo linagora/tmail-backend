@@ -30,6 +30,7 @@ import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import nl.jqno.equalsverifier.EqualsVerifier;
@@ -156,6 +157,49 @@ class AmqpUriTest {
             .build();
 
         assertThat(rabbitMQConfiguration.getManagementUri()).isEqualTo(URI.create("http://other-management:8080"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "http://common-rabbitmq:15672/api, https://other-rabbitmq:15671/api",
+        "http://common-rabbitmq/api, https://other-rabbitmq:15671/api",
+        "http://common-rabbitmq:8080/api, https://other-rabbitmq:8080/api",
+        "https://common-rabbitmq:15672/api, https://other-rabbitmq:15672/api"
+    })
+    void toRabbitMqConfigurationShouldMoveTheCommonManagementUriToTlsForAnAmqpsUri(String commonManagementUri, String expected) {
+        RabbitMQConfiguration rabbitMQConfiguration = AmqpUri.from("amqps://other:secret@other-rabbitmq:5671/vhost")
+            .toRabbitMqConfiguration(commonRabbitMQ(commonManagementUri))
+            .build();
+
+        assertThat(rabbitMQConfiguration.getManagementUri()).isEqualTo(URI.create(expected));
+    }
+
+    @Test
+    void toRabbitMqConfigurationShouldApplyTheTlsSettingsToAManagementUriMovedToTls() {
+        RabbitMQConfiguration rabbitMQConfiguration = AmqpUri.from("amqps://other:secret@other-rabbitmq:5671/vhost")
+            .toRabbitMqConfiguration(commonRabbitMQ("http://common-rabbitmq:15672/api"))
+            .build();
+
+        assertThat(rabbitMQConfiguration.useSslManagement()).isTrue();
+    }
+
+    @Test
+    void toRabbitMqConfigurationShouldKeepAnExplicitPlainManagementUriForAnAmqpsUri() {
+        RabbitMQConfiguration rabbitMQConfiguration = AmqpUri.from("amqps://other:secret@other-rabbitmq:5671/vhost")
+            .toRabbitMqConfiguration(commonRabbitMQ("http://common-rabbitmq:15672"), Optional.of(URI.create("http://other-management:15672")))
+            .build();
+
+        assertThat(rabbitMQConfiguration.getManagementUri()).isEqualTo(URI.create("http://other-management:15672"));
+        assertThat(rabbitMQConfiguration.useSslManagement()).isFalse();
+    }
+
+    @Test
+    void toRabbitMqConfigurationShouldKeepThePlainManagementUriForAnAmqpUri() {
+        RabbitMQConfiguration rabbitMQConfiguration = AmqpUri.from("amqp://other:secret@other-rabbitmq:5672/vhost")
+            .toRabbitMqConfiguration(commonRabbitMQ("http://common-rabbitmq:15672/api"))
+            .build();
+
+        assertThat(rabbitMQConfiguration.getManagementUri()).isEqualTo(URI.create("http://other-rabbitmq:15672/api"));
     }
 
     @Test
