@@ -14,6 +14,16 @@ You can also find more detailed instructions for releases under the respective s
 
 ## Unreleased
 
+### JMAP upload from URL: total timeout and maximum of simultaneous imports
+
+Concerned product: all TMail products with `upload.from.url.enabled=true`
+
+A download from a URL now fails after 30 seconds, even while data continues to arrive. Raise `upload.from.url.source.total.timeout` in `jmap.properties` when users import large files from slow sources.
+
+It also fails when the source sends nothing for 10 seconds, instead of 1 minute: see `upload.from.url.source.response.timeout`.
+
+A TMail node runs at most 20 imports at once, as each one holds its file in memory: more are rejected with `429`. See `upload.from.url.max.concurrent.imports`.
+
 ### TWP RabbitMQ: `amqps` management URI default
 
 Concerned products: deployments using the TWP RabbitMQ consumers or Twake Space with an `amqps` URI, without `twp.rabbitmq.management.uri`

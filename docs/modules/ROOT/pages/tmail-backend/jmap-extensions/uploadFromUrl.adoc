@@ -109,10 +109,10 @@ Errors use Problem Details with matching HTTP and `status` values:
 | The decoded remote file exceeds the configured JMAP upload size.
 
 | `429`
-| Remote file transfer capacity is unavailable.
+| Remote file transfer capacity is unavailable: retry later. See `upload.from.url.max.concurrent.imports`.
 
 | `500`
-| The remote file could not be downloaded or persisted.
+| The remote file could not be downloaded or persisted, or the download exceeded `upload.from.url.source.total.timeout`.
 
 | `501`
 | The upload-from-URL capability is not available.

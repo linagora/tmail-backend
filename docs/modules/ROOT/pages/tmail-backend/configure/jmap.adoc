@@ -97,8 +97,18 @@ setting.
 
 | `upload.from.url.source.response.timeout`
 | Optional duration. Configures the maximum inactivity allowed between reads
-from the remote source response. Defaults to `1m`. This is not a total download
-deadline: a download can take longer while data continues to arrive.
+from the remote source response. Defaults to `10s`. This is not a total download
+deadline: see `upload.from.url.source.total.timeout`.
+
+| `upload.from.url.source.total.timeout`
+| Optional duration. Configures the maximum duration of the whole download from
+the remote source, even while data continues to arrive. Defaults to `30s`. Raise it when users import large files
+from slow sources.
+
+| `upload.from.url.max.concurrent.imports`
+| Optional integer. Configures the maximum number of simultaneous imports of a
+TMail node, each of them holding its file in memory. More are rejected with `429`.
+Defaults to `20`.
 
 | `upload.from.url.source.trust.all.ssl.certs`
 | Optional boolean. Defaults to `false`. When enabled, certificate-chain
