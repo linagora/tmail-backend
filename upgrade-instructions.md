@@ -14,6 +14,21 @@ You can also find more detailed instructions for releases under the respective s
 
 ## Unreleased
 
+### X-TWP-Message warnings of the senders are removed
+
+Concerned product: all TMail products
+
+Clients display the `X-TWP-Message` header as a warning of the server. The `root` processor of the shipped `mailetcontainer.xml` now removes it from every incoming email, whatever its warning code. Deployments with their own `mailetcontainer.xml` should add it at the start of their `root` processor:
+
+```xml
+<mailet match="All" class="RemoveMimeHeader">
+    <name>X-TWP-Message</name>
+    <onMailetException>ignore</onMailetException>
+</mailet>
+```
+
+`CalDavCollect` and `RestrictiveCalDavCollect` also remove the warnings of other codes: a mailet of yours setting its own `X-TWP-Message` must run after them.
+
 ### JMAP upload from URL: total timeout and maximum of simultaneous imports
 
 Concerned product: all TMail products with `upload.from.url.enabled=true`

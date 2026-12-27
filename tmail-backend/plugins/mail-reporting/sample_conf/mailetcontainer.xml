@@ -34,6 +34,11 @@
 
     <processors>
         <processor state="root" enableJmx="true">
+            <!-- Warnings the clients display as coming from the server, set by CalDavCollect: never trust the ones of the sender -->
+            <mailet match="All" class="RemoveMimeHeader">
+                <name>X-TWP-Message</name>
+                <onMailetException>ignore</onMailetException>
+            </mailet>
             <mailet match="All" class="PostmasterAlias"/>
             <mailet match="RelayLimit=30" class="Null"/>
             <mailet match="All" class="ToProcessor">
