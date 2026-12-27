@@ -55,7 +55,7 @@ Specify `any-local` to try to expend all local addresses which had a cost!
 - rejectedSenderProcessor: processor to handle rejected sender. Generally this consists of a bounce mailet explaining the
 rejection.
 - userMailCacheSize: Number of users DN to keep in the cache. This saves DN lookups on member to retrieve their mail address.
-- userMailCacheDuration: Time during which one should keep entries into the user DN => mailAddress cache.
+- userMailCacheDuration: Time during which one should keep entries into the user DN => mailAddress cache. It applies to each entry. The entry of a nested group is built from the ones, possibly cached, of the groups it contains: a change in a nested group can take this long per level of nesting to be taken into account.
 - mailAttributeForGroups: Attribute holding the mail address of a group. For easy testing this can be set to description
 but for production use a special LDAP schema needs to be crafted for using the mail attribute.
 - extraFilter: a LDAP filter to use when looking up the groups. None if not provided. Needs to match LDAP filter syntax.
