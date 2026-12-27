@@ -51,7 +51,10 @@ import spark.Service;
  * Repairs of the space extension: asking ldap-rest for a snapshot, and binding a team mailbox to a space.
  */
 public class SpaceRoutes implements Routes {
-    /** {@code deletedAt}, optional, binds a deleted space, like one migrated from the Twake Mail side service. */
+    /**
+     * {@code deletedAt}, optional, binds a deleted space, like one migrated from the Twake Mail side service. Only accepted
+     * on {@link #OPERATOR_BINDING_PATH}.
+     */
     public record SpaceBindingDTO(String organizationId, String spaceId, String deletedAt) {
     }
 
@@ -66,6 +69,9 @@ public class SpaceRoutes implements Routes {
     public static final String SPACES_PATH = "/spaces";
     public static final String BINDING_PATH = Constants.SEPARATOR + "domains" + Constants.SEPARATOR + DOMAIN_PARAM
         + Constants.SEPARATOR + "team-mailboxes" + Constants.SEPARATOR + NAME_PARAM + Constants.SEPARATOR + "space";
+    /** Out of the routes of a domain, which its administrator can call: closing a space ends in the deletion of its mails. */
+    public static final String OPERATOR_BINDING_PATH = SPACES_PATH + Constants.SEPARATOR + "bindings" + Constants.SEPARATOR
+        + DOMAIN_PARAM + Constants.SEPARATOR + NAME_PARAM;
     private static final JsonExtractor<SpaceBindingDTO> BINDING_EXTRACTOR = new JsonExtractor<>(SpaceBindingDTO.class);
 
     private final SpaceReconciler reconciler;
@@ -93,7 +99,8 @@ public class SpaceRoutes implements Routes {
     public void define(Service service) {
         service.post(SPACES_PATH, spacesAction(), jsonTransformer);
         service.get(BINDING_PATH, getBinding(), jsonTransformer);
-        service.put(BINDING_PATH, bind(), jsonTransformer);
+        service.put(BINDING_PATH, bindLive(), jsonTransformer);
+        service.put(OPERATOR_BINDING_PATH, bind(), jsonTransformer);
     }
 
     private Route spacesAction() {
@@ -135,30 +142,43 @@ public class SpaceRoutes implements Routes {
         };
     }
 
+    private Route bindLive() {
+        return (request, response) -> {
+            SpaceBindingDTO binding = extractBinding(request);
+            if (binding.deletedAt() != null) {
+                throw badRequest("'deletedAt' is only accepted by PUT " + SPACES_PATH + "/bindings/{domain}/{name}");
+            }
+            return bind(request, response, binding, Optional.empty());
+        };
+    }
+
     private Route bind() {
         return (request, response) -> {
             SpaceBindingDTO binding = extractBinding(request);
-            Optional<Instant> deletedAt = deletedAt(binding);
-            SpaceMailbox spaceMailbox = readTeamMailbox(request);
-            spaceMailbox.binding()
-                .filter(existing -> !existing.spaceId().equals(binding.spaceId()))
-                .ifPresent(existing -> {
-                    throw conflict("The team mailbox is bound to space " + existing.spaceId());
-                });
-            reconciler.indexedMailbox(spaceMailbox.teamMailbox().domain(), binding.spaceId())
-                .filter(indexed -> !indexed.teamMailbox().equals(spaceMailbox.teamMailbox()))
-                .blockOptional()
-                .ifPresent(indexed -> {
-                    throw conflict("Space " + binding.spaceId() + " already has the team mailbox "
-                        + indexed.teamMailbox().asMailAddress().asString());
-                });
-            SpaceRef space = new SpaceRef(binding.organizationId(), binding.spaceId());
-            deletedAt
-                .map(instant -> reconciler.bindClosed(spaceMailbox, space, instant))
-                .orElseGet(() -> reconciler.bind(spaceMailbox, space))
-                .block();
-            return Responses.returnNoContent(response);
+            return bind(request, response, binding, deletedAt(binding));
         };
+    }
+
+    private Object bind(Request request, Response response, SpaceBindingDTO binding, Optional<Instant> deletedAt) {
+        SpaceMailbox spaceMailbox = readTeamMailbox(request);
+        spaceMailbox.binding()
+            .filter(existing -> !existing.spaceId().equals(binding.spaceId()))
+            .ifPresent(existing -> {
+                throw conflict("The team mailbox is bound to space " + existing.spaceId());
+            });
+        reconciler.indexedMailbox(spaceMailbox.teamMailbox().domain(), binding.spaceId())
+            .filter(indexed -> !indexed.teamMailbox().equals(spaceMailbox.teamMailbox()))
+            .blockOptional()
+            .ifPresent(indexed -> {
+                throw conflict("Space " + binding.spaceId() + " already has the team mailbox "
+                    + indexed.teamMailbox().asMailAddress().asString());
+            });
+        SpaceRef space = new SpaceRef(binding.organizationId(), binding.spaceId());
+        deletedAt
+            .map(instant -> reconciler.bindClosed(spaceMailbox, space, instant))
+            .orElseGet(() -> reconciler.bind(spaceMailbox, space))
+            .block();
+        return Responses.returnNoContent(response);
     }
 
     private Optional<Instant> deletedAt(SpaceBindingDTO binding) {

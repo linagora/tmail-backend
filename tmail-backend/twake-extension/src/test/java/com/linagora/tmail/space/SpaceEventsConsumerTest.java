@@ -1195,7 +1195,7 @@ class SpaceEventsConsumerTest {
                 .body("""
                     {"organizationId": "org-1", "spaceId": "%s", "deletedAt": "%s"}""".formatted(SPACE, deletedAt))
             .when()
-                .put("/domains/acme.com/team-mailboxes/sales/space")
+                .put("/spaces/bindings/acme.com/sales")
             .then()
                 .statusCode(204);
 
@@ -1210,6 +1210,38 @@ class SpaceEventsConsumerTest {
         }
 
         @Test
+        void bindWithDeletedAtShouldBeRefusedOnTheRouteOfTheDomain() {
+            Mono.from(teamMailboxRepository.createTeamMailbox(teamMailbox("sales"))).block();
+            Mono.from(teamMailboxRepository.addMember(teamMailbox("sales"), TeamMailboxMember.asMember(CAROL))).block();
+
+            given()
+                .body("""
+                    {"organizationId": "org-1", "spaceId": "%s", "deletedAt": "2020-01-01T00:00:00Z"}""".formatted(SPACE))
+            .when()
+                .put("/domains/acme.com/team-mailboxes/sales/space")
+            .then()
+                .statusCode(400);
+
+            assertThat(spaceMailbox(teamMailbox("sales")).binding()).isEmpty();
+            assertThat(members(teamMailbox("sales"))).isNotEmpty();
+        }
+
+        @Test
+        void bindOnTheOperatorRouteWithoutDeletedAtShouldBindALiveSpace() {
+            Mono.from(teamMailboxRepository.createTeamMailbox(teamMailbox("sales"))).block();
+
+            given()
+                .body("""
+                    {"organizationId": "org-1", "spaceId": "%s"}""".formatted(SPACE))
+            .when()
+                .put("/spaces/bindings/acme.com/sales")
+            .then()
+                .statusCode(204);
+
+            assertThat(spaceMailbox(teamMailbox("sales")).isLiveFor(SPACE)).isTrue();
+        }
+
+        @Test
         void aSpaceBoundWithDeletedAtShouldBePurgedAfterTheRetention() {
             Mono.from(teamMailboxRepository.createTeamMailbox(teamMailbox("sales"))).block();
 
@@ -1217,7 +1249,7 @@ class SpaceEventsConsumerTest {
                 .body("""
                     {"organizationId": "org-1", "spaceId": "%s", "deletedAt": "%s"}""".formatted(SPACE, NOW.minus(Duration.ofDays(31))))
             .when()
-                .put("/domains/acme.com/team-mailboxes/sales/space")
+                .put("/spaces/bindings/acme.com/sales")
             .then()
                 .statusCode(204);
 
@@ -1233,7 +1265,7 @@ class SpaceEventsConsumerTest {
                 .body("""
                     {"organizationId": "org-1", "spaceId": "%s", "deletedAt": "yesterday"}""".formatted(SPACE))
             .when()
-                .put("/domains/acme.com/team-mailboxes/sales/space")
+                .put("/spaces/bindings/acme.com/sales")
             .then()
                 .statusCode(400);
 
