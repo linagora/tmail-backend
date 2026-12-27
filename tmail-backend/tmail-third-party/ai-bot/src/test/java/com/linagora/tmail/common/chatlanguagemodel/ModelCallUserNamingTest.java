@@ -34,11 +34,16 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
+import jakarta.mail.internet.AddressException;
+
 import org.apache.james.core.MailAddress;
 import org.apache.james.core.Username;
 import org.apache.james.core.builder.MimeMessageBuilder;
 import org.apache.james.jmap.utils.JsoupHtmlTextExtractor;
 import org.apache.james.server.core.MailImpl;
+import org.apache.mailet.Attribute;
+import org.apache.mailet.AttributeValue;
+import org.apache.mailet.Mail;
 import org.apache.mailet.MailetContext;
 import org.apache.mailet.base.test.FakeMailetConfig;
 import org.junit.jupiter.api.BeforeEach;
@@ -61,6 +66,7 @@ import dev.langchain4j.model.output.Response;
 class ModelCallUserNamingTest {
     private static final String CHAT_COMPLETIONS_ENDPOINT = "/v1/chat/completions";
     private static final Username BOB = Username.of("bob@domain.tld");
+    private static final MailAddress BOT_ADDRESS = mailAddress("bot@domain.tld");
     private static final String STREAMED_ANSWER = """
         data: {"id":"1","object":"chat.completion.chunk","created":1,"model":"model","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":null}]}
 
@@ -146,23 +152,53 @@ class ModelCallUserNamingTest {
 
     @Test
     void botShouldBeCountedAgainstTheSenderOfTheMail() throws Exception {
-        MailAddress botAddress = new MailAddress("bot@domain.tld");
-        AIBotMailet mailet = new AIBotMailet(llmConfig, botAddress, chatModelProvider, new JsoupHtmlTextExtractor());
-        mailet.init(FakeMailetConfig.builder()
-            .mailetContext(Mockito.mock(MailetContext.class))
-            .build());
+        serviceBot(mailFrom(BOB.asString()).build());
 
-        mailet.service(MailImpl.builder()
-            .name("mail-id")
-            .sender(new MailAddress(BOB.asString()))
-            .addRecipient(botAddress)
-            .mimeMessage(MimeMessageBuilder.mimeMessageBuilder()
-                .setSubject("Question")
-                .setText("How are you?")
-                .build())
+        wireMockExtension.verify(calledFor(AiCall.bot(BOB)));
+    }
+
+    @Test
+    void botShouldCountSubAddressesAgainstTheMainAddress() throws Exception {
+        serviceBot(mailFrom("bob+detail@domain.tld").build());
+
+        wireMockExtension.verify(calledFor(AiCall.bot(BOB)));
+    }
+
+    @Test
+    void botShouldBeCountedAgainstTheSmtpAuthenticatedUser() throws Exception {
+        serviceBot(mailFrom("alias@domain.tld")
+            .addAttribute(new Attribute(Mail.SMTP_AUTH_USER, AttributeValue.of(BOB.asString())))
             .build());
 
         wireMockExtension.verify(calledFor(AiCall.bot(BOB)));
+    }
+
+    @Test
+    void botShouldBeCountedAgainstTheJmapAuthenticatedUser() throws Exception {
+        serviceBot(mailFrom("alias@domain.tld")
+            .addAttribute(new Attribute(Mail.JMAP_AUTH_USER, AttributeValue.of(BOB.asString())))
+            .build());
+
+        wireMockExtension.verify(calledFor(AiCall.bot(BOB)));
+    }
+
+    private MailImpl.Builder mailFrom(String sender) throws Exception {
+        return MailImpl.builder()
+            .name("mail-id")
+            .sender(new MailAddress(sender))
+            .addRecipient(BOT_ADDRESS)
+            .mimeMessage(MimeMessageBuilder.mimeMessageBuilder()
+                .setSubject("Question")
+                .setText("How are you?")
+                .build());
+    }
+
+    private void serviceBot(Mail mail) throws Exception {
+        AIBotMailet mailet = new AIBotMailet(llmConfig, BOT_ADDRESS, chatModelProvider, new JsoupHtmlTextExtractor());
+        mailet.init(FakeMailetConfig.builder()
+            .mailetContext(Mockito.mock(MailetContext.class))
+            .build());
+        mailet.service(mail);
     }
 
     @Test
@@ -183,6 +219,14 @@ class ModelCallUserNamingTest {
             .build());
 
         wireMockExtension.verify(0, postRequestedFor(urlPathMatching(CHAT_COMPLETIONS_ENDPOINT)));
+    }
+
+    private static MailAddress mailAddress(String address) {
+        try {
+            return new MailAddress(address);
+        } catch (AddressException e) {
+            throw new IllegalArgumentException(e);
+        }
     }
 
     private RequestPatternBuilder calledFor(AiCall call) {
