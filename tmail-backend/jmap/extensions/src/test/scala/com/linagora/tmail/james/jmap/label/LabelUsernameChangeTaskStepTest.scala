@@ -57,6 +57,18 @@ class LabelUsernameChangeTaskStepTest {
   }
 
   @Test
+  def shouldMigrateLabelsAboveTheLimit(): Unit = {
+    val request: LabelCreationRequest = LabelCreationRequest(DisplayName("Label"), None, None)
+    SFlux(labelRepository.addLabels(BOB, java.util.Collections.nCopies(LabelLimit.MAX_LABELS_PER_USER, request))).collectSeq().block()
+    SMono(labelRepository.addLabel(ALICE, LABEL_1)).block()
+
+    SMono(testee.changeUsername(oldUsername = ALICE, newUsername = BOB)).block()
+
+    assertThat(SFlux(labelRepository.listLabels(BOB)).collectSeq().block().asJava).contains(LABEL_1)
+    assertThat(SFlux(labelRepository.listLabels(ALICE)).collectSeq().block().asJava).isEmpty()
+  }
+
+  @Test
   def shouldRemoveLabelsFromOldAccount(): Unit = {
     SMono(labelRepository.addLabel(ALICE, LABEL_1)).block()
     SMono(labelRepository.addLabel(ALICE, LABEL_2)).block()

@@ -33,6 +33,7 @@ import com.linagora.tmail.james.jmap.label.LabelRepository;
 import com.linagora.tmail.james.jmap.model.Label;
 import com.linagora.tmail.james.jmap.model.LabelCreationRequest;
 import com.linagora.tmail.james.jmap.model.LabelId;
+import com.linagora.tmail.james.jmap.model.TooManyLabelsException;
 
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -68,7 +69,11 @@ public class LabelCreateProcessor extends TMailExtensionProcessor<LabelRequests.
                     OptionConverters.toScala(request.getColor()), OptionConverters.toScala(request.getDescription()), false)))
                 .flatMap(label -> labelChangeNotifier.created(username, label.id())
                     .then(Mono.fromRunnable(() -> respondCreated(request, label, responder))))
-                .then());
+                .then())
+            .onErrorResume(TooManyLabelsException.class, e -> {
+                no(request, responder, new HumanReadableText("com.linagora.tmail.imap.TOO_MANY_LABELS", e.getMessage()));
+                return Mono.empty();
+            });
     }
 
     private Mono<Void> createWithKeyword(Username username, LabelRequests.CreateRequest request, String keyword, Responder responder) {

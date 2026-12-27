@@ -127,6 +127,7 @@ case class Label(id: LabelId, displayName: DisplayName, keyword: Keyword, color:
       description = newDescription.orElse(description))
 }
 
+case class TooManyLabelsException(limit: Int) extends IllegalArgumentException(s"A user can not have more than $limit labels")
 case class LabelNotFoundException(id: LabelId) extends RuntimeException
 case class LabelReadOnlyException(id: LabelId) extends RuntimeException(s"Label '${id.serialize}' is read-only and cannot be modified via JMAP")
 

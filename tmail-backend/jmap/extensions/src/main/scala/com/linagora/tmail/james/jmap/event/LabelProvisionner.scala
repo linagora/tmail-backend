@@ -87,7 +87,7 @@ class LabelProvisionner @Inject()(labelRepository: LabelRepository,
       .`then`()
 
   private def provisionLabel(username: Username, config: LabelConfig): Mono[Void] =
-    Mono.from(labelRepository.addLabel(username, toLabel(config)))
+    Mono.from(labelRepository.addLabelIgnoringLimit(username, toLabel(config)))
 
   private def toLabel(config: LabelConfig): Label = {
     val keyword: Keyword = config.keyword

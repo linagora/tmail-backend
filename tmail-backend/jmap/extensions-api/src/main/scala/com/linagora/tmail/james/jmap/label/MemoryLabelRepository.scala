@@ -36,24 +36,27 @@ class MemoryLabelRepository @Inject()(@Named("TMAIL_EVENT_BUS") eventBus: EventB
   private val labelsTable: Table[Username, Keyword, Label] = Tables.synchronizedTable(HashBasedTable.create())
   private val NO_REGISTRATION_KEYS: util.Set[RegistrationKey] = ImmutableSet.of
 
-  override def addLabel(username: Username, labelCreationRequest: LabelCreationRequest): Publisher[Label] = {
-    SMono.fromCallable(() => {
-      val label: Label = labelCreationRequest.toLabel
-      labelsTable.put(username, label.keyword, label)
-      label
-    }).flatMap(label =>
-      dispatch(LabelCreated(Event.EventId.random(), username, label))
-        .`then`(SMono.just(label)))
-  }
+  override def addLabel(username: Username, labelCreationRequest: LabelCreationRequest): Publisher[Label] =
+    addLabels(username, ImmutableList.of(labelCreationRequest))
 
   override def addLabel(username: Username, label: Label): Publisher[Void] =
-    SMono.fromCallable(() => labelsTable.put(username, label.keyword, label))
-      .`then`(dispatch(LabelCreated(Event.EventId.random(), username, label)))
+    LabelLimit.assertCanAdd(listLabels(username), ImmutableList.of(label))
+      .`then`(insert(username, label))
+      .`then`(SMono.empty)
+
+  override def addLabelIgnoringLimit(username: Username, label: Label): Publisher[Void] =
+    insert(username, label)
       .`then`(SMono.empty)
 
   override def addLabels(username: Username, labelCreationRequests: util.Collection[LabelCreationRequest]): Publisher[Label] =
-    SFlux.fromIterable(labelCreationRequests.asScala)
-      .concatMap(creationRequest => addLabel(username, creationRequest))
+    SMono.fromCallable(() => labelCreationRequests.asScala.map(_.toLabel).toSeq)
+      .flatMapMany(labels => LabelLimit.assertCanAdd(listLabels(username), labels.asJava)
+        .thenMany(SFlux.fromIterable(labels).concatMap(insert(username, _))))
+
+  private def insert(username: Username, label: Label): SMono[Label] =
+    SMono.fromCallable(() => labelsTable.put(username, label.keyword, label))
+      .`then`(dispatch(LabelCreated(Event.EventId.random(), username, label)))
+      .`then`(SMono.just(label))
 
   override def updateLabel(username: Username, labelId: LabelId, newDisplayName: Option[DisplayName] = None, newColor: Option[ColorUpdate] = None, newDescription: Option[DescriptionUpdate] = None): Publisher[Void] =
     SMono.justOrEmpty(labelsTable.get(username, labelId.toKeyword))

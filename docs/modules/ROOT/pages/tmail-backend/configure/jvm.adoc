@@ -32,6 +32,14 @@ Default to 50.
 
 Example: `tmail.jmap.max.firebase.registrations=100`.
 
+| `tmail.jmap.max.labels`
+| Optional. Maximum number of labels of a user: creating more with JMAP, IMAP or the WebAdmin labels API is rejected. The
+labels provisioned by the server, or migrated upon a username change, are not limited.
+
+Default to 1000.
+
+Example: `tmail.jmap.max.labels=2000`.
+
 | `tmail.jmap.max.filter.rules`
 | Optional. Maximum number of filtering rules of an account, accepted by the JMAP `Filter/set` method. An account already
 above it can edit its rules but can not add more.

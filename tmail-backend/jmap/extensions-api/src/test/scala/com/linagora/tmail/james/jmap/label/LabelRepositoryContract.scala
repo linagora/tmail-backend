@@ -20,8 +20,9 @@ package com.linagora.tmail.james.jmap.label
 
 import java.util.concurrent.CopyOnWriteArrayList
 
+import com.linagora.tmail.james.jmap.label.LabelLimit.MAX_LABELS_PER_USER
 import com.linagora.tmail.james.jmap.label.LabelRepositoryContract.{ALICE, BLUE, BOB, RED}
-import com.linagora.tmail.james.jmap.model.{Color, ColorUpdate, DescriptionUpdate, DisplayName, Label, LabelCreationRequest, LabelId, LabelNotFoundException, LabelReadOnlyException}
+import com.linagora.tmail.james.jmap.model.{Color, ColorUpdate, DescriptionUpdate, DisplayName, Label, LabelCreationRequest, LabelId, LabelNotFoundException, LabelReadOnlyException, TooManyLabelsException}
 import org.apache.james.core.Username
 import org.apache.james.events.EventListener.ExecutionMode
 import org.apache.james.events.{Event, EventBus, EventListener, Group}
@@ -122,6 +123,34 @@ trait LabelRepositoryContract {
 
     assertThat(labels.asJava).hasSize(2)
   }
+
+  @Test
+  def addLabelShouldRejectMoreLabelsThanTheMaximum(): Unit = {
+    val creationRequest: LabelCreationRequest = LabelCreationRequest(DisplayName("Important"), None, None)
+    fillLabels(ALICE)
+
+    assertThatThrownBy(() => SMono.fromPublisher(testee.addLabel(ALICE, creationRequest)).block())
+      .isInstanceOf(classOf[TooManyLabelsException])
+    assertThatThrownBy(() => SMono.fromPublisher(testee.addLabel(ALICE, creationRequest.toLabel)).block())
+      .isInstanceOf(classOf[TooManyLabelsException])
+    assertThatCode(() => SMono.fromPublisher(testee.addLabel(BOB, creationRequest)).block())
+      .doesNotThrowAnyException()
+    assertThat(SFlux.fromPublisher(testee.listLabels(ALICE)).count().block()).isEqualTo(MAX_LABELS_PER_USER)
+  }
+
+  @Test
+  def addLabelIgnoringLimitShouldExceedTheMaximum(): Unit = {
+    fillLabels(ALICE)
+
+    SMono.fromPublisher(testee.addLabelIgnoringLimit(ALICE, LabelCreationRequest(DisplayName("Important"), None, None).toLabel)).block()
+
+    assertThat(SFlux.fromPublisher(testee.listLabels(ALICE)).count().block()).isEqualTo(MAX_LABELS_PER_USER + 1)
+  }
+
+  private def fillLabels(username: Username): Seq[Label] =
+    SFlux.fromPublisher(testee.addLabels(username, java.util.Collections.nCopies(MAX_LABELS_PER_USER, LabelCreationRequest(DisplayName("Label"), None, None))))
+      .collectSeq()
+      .block()
 
   @Test
   def updateNonExistingLabelShouldThrowException(): Unit = {

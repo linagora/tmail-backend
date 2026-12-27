@@ -52,6 +52,9 @@ Creating or updating a label with a blank or too long `displayName` (more than 2
 `description` (more than 4096 characters) results in an `invalidArguments` error for that label. The same limits apply
 to the WebAdmin labels API.
 
+A user has at most 1000 labels (JVM property `tmail.jmap.max.labels`): creating more is rejected with `invalidArguments`, `NO`
+over IMAP and `400` for the WebAdmin labels API.
+
 == Label/changes
 
 Standard */changes* method as described in Section 5.2, RFC8620.
