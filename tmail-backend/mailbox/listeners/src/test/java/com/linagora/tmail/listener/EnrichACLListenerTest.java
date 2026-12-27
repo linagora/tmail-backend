@@ -23,18 +23,27 @@ import static org.apache.james.mailbox.model.MailboxACL.Right.Lookup;
 import static org.apache.james.mailbox.model.MailboxACL.Right.Read;
 import static org.apache.james.mailbox.model.MailboxACL.Right.Write;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.spy;
 
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.IntStream;
 
 import org.apache.james.core.Username;
 import org.apache.james.events.Event;
 import org.apache.james.events.EventBus;
 import org.apache.james.events.EventListener;
 import org.apache.james.events.Group;
+import org.apache.james.mailbox.MailboxManager;
 import org.apache.james.mailbox.MailboxSession;
+import org.apache.james.mailbox.acl.ACLDiff;
 import org.apache.james.mailbox.events.MailboxEvents.MailboxACLUpdated;
 import org.apache.james.mailbox.events.MailboxIdRegistrationKey;
+import org.apache.james.mailbox.exception.MailboxException;
 import org.apache.james.mailbox.inmemory.InMemoryMailboxManager;
 import org.apache.james.mailbox.inmemory.manager.InMemoryIntegrationResources;
 import org.apache.james.mailbox.model.Mailbox;
@@ -48,9 +57,11 @@ import org.apache.james.mailbox.store.event.EventFactory;
 import org.apache.james.mailbox.store.mail.MailboxMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.reactivestreams.Publisher;
 
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 class EnrichACLListenerTest {
     private static class CountingACLUpdatedListener implements EventListener.ReactiveGroupEventListener {
@@ -156,10 +167,103 @@ class EnrichACLListenerTest {
     }
 
     @Test
-    void shouldRewriteACLOnlyOnce() throws Exception {
+    void shouldNotRestoreAnEntryRevokedWhileEnriching() throws Exception {
+        assertThat(enrichStaleACL(new MailboxACL(new Entry(ALICE_LOCAL_PART, new Rfc4314Rights(Lookup, Read)))))
+            .containsOnly(Map.entry(ALICE, new Rfc4314Rights(Lookup, Read)));
+    }
+
+    @Test
+    void shouldNotGrantAnEntryRevokedBeforeItsEnrichment() throws Exception {
+        assertThat(enrichStaleACL(new MailboxACL(new Entry(DAVID, new Rfc4314Rights(Read)))))
+            .containsOnly(Map.entry(DAVID, new Rfc4314Rights(Read)));
+    }
+
+    @Test
+    void shouldNotGrantTheRightsRemovedBeforeTheEnrichment() throws Exception {
+        assertThat(enrichStaleACL(new MailboxACL(new Entry(ALICE_LOCAL_PART, new Rfc4314Rights(Lookup)))))
+            .containsOnly(Map.entry(ALICE, new Rfc4314Rights(Lookup)));
+    }
+
+    // Each command triggers the listener again before it completes
+    @Test
+    @Timeout(60)
+    void shouldEnrichMoreEntriesThanThreadsOfTheScheduler() throws Exception {
+        int entryCount = Schedulers.DEFAULT_BOUNDED_ELASTIC_SIZE + 1;
+        Entry[] entries = IntStream.range(0, entryCount)
+            .mapToObj(i -> new Entry(EntryKey.createUserEntryKey("user" + i), new Rfc4314Rights(Read)))
+            .toArray(Entry[]::new);
+
+        seedACL(bobInboxId, bobSession, new MailboxACL(entries));
+
+        assertThat(mailboxManager.listRights(bobInboxId, bobSession).getEntries().keySet())
+            .hasSize(entryCount)
+            .allMatch(key -> key.getName().endsWith("@domain.tld"));
+    }
+
+    @Test
+    void shouldNotGrantAPositiveEntryWhenItsNegativeOneCouldNotBeEnriched() throws Exception {
+        EntryKey negativeLocalPart = EntryKey.createUserEntryKey("alice", NEGATIVE_KEY);
+        EntryKey negative = EntryKey.createUserEntryKey(ALICE.getName(), NEGATIVE_KEY);
+        MailboxACL acl = new MailboxACL(
+            new Entry(ALICE_LOCAL_PART, new Rfc4314Rights(Lookup, Read, Write)),
+            new Entry(negativeLocalPart, new Rfc4314Rights(Write)));
+        MailboxManager failingMailboxManager = spy(mailboxManager);
+        doReturn(Mono.error(new MailboxException("Simulated failure"))).when(failingMailboxManager)
+            .applyRightsCommandReactive(any(MailboxPath.class), argThat(command -> command.getEntryKey().equals(negative)), any());
+
+        enrich(failingMailboxManager, acl);
+
+        assertThat(mailboxManager.listRights(bobInboxId, bobSession).getEntries())
+            .doesNotContainKey(ALICE);
+    }
+
+    // The ACL becomes currentACL after the listener read it
+    private Map<EntryKey, Rfc4314Rights> enrichStaleACL(MailboxACL currentACL) throws Exception {
+        MailboxManager racyMailboxManager = spy(mailboxManager);
+        MailboxACL staleACL = new MailboxACL(
+            new Entry(ALICE_LOCAL_PART, new Rfc4314Rights(Lookup, Read)),
+            new Entry(DAVID, new Rfc4314Rights(Read)));
+        doReturn(Mono.just(staleACL)).doCallRealMethod()
+            .when(racyMailboxManager).listRightsReactive(eq(bobInboxId), any());
+
+        enrich(racyMailboxManager, currentACL);
+        return mailboxManager.listRights(bobInboxId, bobSession).getEntries();
+    }
+
+    // Stores the ACL without event, then runs the listener on it
+    private void enrich(MailboxManager listenerMailboxManager, MailboxACL acl) throws Exception {
+        MailboxMapper mapper = mailboxManager.getMapperFactory().getMailboxMapper(bobSession);
+        Mailbox mailbox = mapper.findMailboxById(bobInboxId).block();
+        mapper.setACL(mailbox, acl).block();
+
+        Mono.from(new EnrichACLListener(listenerMailboxManager).reactiveEvent(EventFactory.aclUpdated()
+                .randomEventId()
+                .mailboxSession(bobSession)
+                .mailbox(mailbox)
+                .aclDiff(ACLDiff.computeDiff(MailboxACL.EMPTY, acl))
+                .build()))
+            .block();
+    }
+
+    @Test
+    void shouldEnrichSeveralEntries() throws Exception {
+        seedACL(bobInboxId, bobSession, new MailboxACL(
+            new Entry(ALICE_LOCAL_PART, new Rfc4314Rights(Lookup, Read)),
+            new Entry(EntryKey.createUserEntryKey("david"), new Rfc4314Rights(Read))));
+
+        assertThat(mailboxManager.listRights(bobInboxId, bobSession).getEntries())
+            .containsOnly(
+                Map.entry(ALICE, new Rfc4314Rights(Lookup, Read)),
+                Map.entry(DAVID, new Rfc4314Rights(Read)));
+    }
+
+    @Test
+    void shouldNotLoopOnItsOwnUpdates() throws Exception {
         seedACL(bobInboxId, bobSession, new MailboxACL(new Entry(ALICE_LOCAL_PART, new Rfc4314Rights(Lookup, Read))));
 
-        assertThat(countingListener.count.get()).isEqualTo(2);
+        // The initial update, the addition of the enriched entry, then the removal of the local-part-only one: done upon
+        // the event of the addition, and once more by the first execution
+        assertThat(countingListener.count.get()).isBetween(3, 4);
     }
 
     @Test
