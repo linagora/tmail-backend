@@ -27,7 +27,7 @@ import com.linagora.tmail.james.jmap.CheckedRefined.given
 import com.linagora.tmail.james.jmap.MailAddressOrder
 import com.linagora.tmail.james.jmap.json.ForwardSerializer
 import com.linagora.tmail.james.jmap.method.CapabilityIdentifier.LINAGORA_FORWARD
-import com.linagora.tmail.james.jmap.method.ForwardSetMethod.{ADDRESS_ORDERING, ForwardAddition, ForwardChange, ForwardRemoval, LOGGER}
+import com.linagora.tmail.james.jmap.method.ForwardSetMethod.{ADDRESS_ORDERING, ForwardAddition, ForwardChange, ForwardRemoval, LOGGER, MAX_FORWARDS}
 import com.linagora.tmail.james.jmap.model.{ForwardId, ForwardSetError, Forwards, ForwardSetRequest, ForwardSetResponse, ForwardSetUpdateFailure, ForwardSetUpdateResult, ForwardSetUpdateResults, ForwardSetUpdateSuccess, ForwardUpdateRequest}
 import eu.timepit.refined.auto._
 import jakarta.inject.Inject
@@ -65,6 +65,10 @@ class ForwardSetMethodModule extends AbstractModule {
 }
 
 object ForwardSetMethod {
+  // Forwards set by the users themselves: the ones an administrator adds through WebAdmin are not limited.
+  // Every incoming mail is sent to each forward: an unbounded list makes the account a mail amplifier
+  val MAX_FORWARDS: Int = Integer.getInteger("tmail.jmap.max.user.set.forwards", 20)
+
   private val LOGGER: Logger = LoggerFactory.getLogger(classOf[ForwardSetMethod])
   private val ADDRESS_ORDERING: Ordering[MailAddress] = Ordering.comparatorToOrdering(MailAddressOrder.CASE_INSENSITIVE)
 
@@ -155,9 +159,20 @@ class ForwardSetMethod @Inject()(recipientRewriteTable: RecipientRewriteTable,
     if (!forwards.localCopy.value && forwards.forwards.exists(_.value.equals(currentUser.asMailAddress()))) {
       Left(new IllegalArgumentException("'/forwards' property is not valid: the account owner address can not be part of forwards when localCopy is false"))
     } else {
-      validateAddedDestinationsAreResolvable(forwards, currentForwards)
+      validateForwardCount(forwards, currentForwards, currentUser)
+        .flatMap(validateAddedDestinationsAreResolvable(_, currentForwards))
         .flatMap(validateLocalCopyCanBeEnabled(_, currentForwards, currentUser))
     }
+
+  // An account already above the limit can still edit its forwards, as long as it does not add more of them
+  private def validateForwardCount(forwards: Forwards, currentForwards: Seq[MailAddress], currentUser: Username): Either[IllegalArgumentException, Forwards] = {
+    val self: MailAddress = currentUser.asMailAddress()
+    val forwardCount: Int = getForwardDestinations(forwards, currentUser).count(!_.equals(self))
+    val currentCount: Int = currentForwards.count(!_.equals(self))
+    Either.cond(forwardCount <= Math.max(MAX_FORWARDS, currentCount),
+      forwards,
+      new IllegalArgumentException(s"'/forwards' property is not valid: a user can not set more than $MAX_FORWARDS forwards"))
+  }
 
   // The recipient rewrite table can not resolve a forward to an address that is not a valid username (eg a local part
   // starting with '-' or '$'): storing it would break mail delivery to the account. Already stored forwards are tolerated

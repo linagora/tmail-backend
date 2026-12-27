@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 import com.google.common.hash.Hashing
 import com.linagora.tmail.james.common.LinagoraForwardSetMethodContract.{CALMLY_AWAIT, CEDRIC_PASSWORD, LEGACY_UNSUPPORTED_FORWARD}
+import com.linagora.tmail.james.jmap.method.ForwardSetMethod.MAX_FORWARDS
 import io.netty.handler.codec.http.HttpHeaderNames.ACCEPT
 import io.restassured.RestAssured.{`given`, requestSpecification}
 import io.restassured.http.ContentType.JSON
@@ -832,6 +833,50 @@ trait LinagoraForwardSetMethodContract {
       .inPath("methodResponses[1][1].list")
       .isEqualTo(s"""[{"id": "singleton", "localCopy": true, "forwards": ["${cedricUsername.asString()}"]}]""")
   }
+
+  @Test
+  def updateShouldAcceptTheMaximumCountOfForwards(): Unit = {
+    val response: String = setForwardsThenGet(localCopy = true, forwards = forwardAddresses(MAX_FORWARDS))
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].updated")
+      .isEqualTo("""{"singleton": {}}""")
+  }
+
+  @Test
+  def updateShouldRejectMoreForwardsThanTheMaximum(): Unit = {
+    val response: String = setForwardsThenGet(localCopy = false, forwards = forwardAddresses(MAX_FORWARDS + 1))
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].notUpdated.singleton")
+      .isEqualTo(
+        s"""{
+           |  "type": "invalidArguments",
+           |  "description": "'/forwards' property is not valid: a user can not set more than $MAX_FORWARDS forwards"
+           |}""".stripMargin)
+    assertThatJson(response)
+      .inPath("methodResponses[1][1].list[0].forwards")
+      .isEqualTo("[]")
+  }
+
+  @Test
+  def updateShouldAllowReducingForwardsStoredAboveTheMaximum(guiceJamesServer: GuiceJamesServer): Unit = {
+    forwardAddresses(MAX_FORWARDS + 3)
+      .foreach(forward => guiceJamesServer.getProbe(classOf[DataProbeImpl])
+        .addMapping(MappingSource.fromUser(bobUsername), Mapping.forward(forward)))
+
+    val response: String = setForwardsThenGet(localCopy = false, forwards = forwardAddresses(MAX_FORWARDS + 2))
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].updated")
+      .isEqualTo("""{"singleton": {}}""")
+    assertThatJson(response)
+      .inPath("methodResponses[1][1].list[0].forwards")
+      .isArray
+      .hasSize(MAX_FORWARDS + 2)
+  }
+
+  private def forwardAddresses(count: Int): Seq[String] = (1 to count).map(i => s"target$i@other.tld")
 
   // Stored without validation, as before unsupported destinations were rejected
   private def storeLegacyUnsupportedForwardForBob(guiceJamesServer: GuiceJamesServer): Unit =

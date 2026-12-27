@@ -25,6 +25,7 @@ import com.google.inject.multibindings.Multibinder
 import com.linagora.tmail.james.jmap.CheckedRefined.given
 import com.linagora.tmail.james.jmap.json.FilterSerializer
 import com.linagora.tmail.james.jmap.method.CapabilityIdentifier.LINAGORA_FILTER
+import com.linagora.tmail.james.jmap.method.FilterSetMethod.{MAX_FORWARD_ADDRESSES, MAX_RULES, forwardAddressCount}
 import com.linagora.tmail.james.jmap.model.{Condition, FilterSetError, FilterSetRequest, FilterSetResponse, FilterSetUpdateResponse, FilterState, FilterTypeName, RuleWithId, Update}
 import eu.timepit.refined.auto._
 import jakarta.inject.{Inject, Named}
@@ -101,6 +102,16 @@ case class FilterSetUpdateFailure(id: String, exception: Throwable) extends Filt
 }
 
 
+object FilterSetMethod {
+  // The rules are evaluated on every incoming mail, which each forward address gets a copy of
+  val MAX_RULES: Int = Integer.getInteger("tmail.jmap.max.filter.rules", 500)
+  val MAX_FORWARD_ADDRESSES: Int = Integer.getInteger("tmail.jmap.max.filter.forward.addresses", 50)
+
+  // Each matching rule sends its own copy: an address several rules forward to counts once per rule
+  private def forwardAddressCount(rules: List[Rule]): Int =
+    rules.flatMap(_.getAction.getForward.toScala).map(_.getAddresses.size()).sum
+}
+
 class ForwardRuleChangeForbiddenException extends RuntimeException("A delegate can not create, change nor remove a forward rule")
 
 class FilterSetMethod @Inject()(@Named(InjectionKeys.JMAP) eventBus: EventBus,
@@ -172,10 +183,29 @@ class FilterSetMethod @Inject()(@Named(InjectionKeys.JMAP) eventBus: EventBus,
       .flatMap[FilterSetUpdateResult](tuple =>
         tuple._2.flatMap(validateRules(_, mailboxSession))
           .map(update => SMono.fromCallable(() => RuleWithId.toJava(update.rules)))
-          .fold(SMono.error, rules => rules.flatMap(rule => updateRules(mailboxSession, rule, filterSetRequest.ifInState)))
+          .fold(SMono.error, rules => rules.flatMap(validateLimits(mailboxSession.getUser, _))
+            .flatMap(rule => updateRules(mailboxSession, rule, filterSetRequest.ifInState)))
           .onErrorResume(e => SMono.just(FilterSetUpdateFailure(tuple._1, e))))
       .map(updateResult => updateResult.asFilterSetUpdateResults)
       .foldWith[FilterSetUpdateResults](FilterSetUpdateResults.empty())(FilterSetUpdateResults.merge)
+
+  // Filter/set replaces the whole list: an account already above a limit can still edit its rules, as long as it does not
+  // go further above it
+  private def validateLimits(username: Username, rules: List[Rule]): SMono[List[Rule]] =
+    if (rules.size <= MAX_RULES && forwardAddressCount(rules) <= MAX_FORWARD_ADDRESSES) {
+      SMono.just(rules)
+    } else {
+      SMono(filteringManagement.listRulesForUser(username))
+        .map(_.getRules.asScala.toList)
+        .flatMap(currentRules =>
+          if (rules.size > Math.max(MAX_RULES, currentRules.size)) {
+            SMono.error(new IllegalArgumentException(s"An account can not have more than $MAX_RULES rules"))
+          } else if (forwardAddressCount(rules) > Math.max(MAX_FORWARD_ADDRESSES, forwardAddressCount(currentRules))) {
+            SMono.error(new IllegalArgumentException(s"The rules of an account can not forward to more than $MAX_FORWARD_ADDRESSES addresses"))
+          } else {
+            SMono.just(rules)
+          })
+    }
 
   def updateRules(mailboxSession: MailboxSession, validatedRules: List[Rule], ifInState: Option[FilterState]): SMono[FilterSetUpdateResult] =
     if (isDelegated(mailboxSession)) {

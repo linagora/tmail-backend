@@ -14,4 +14,30 @@ Default to false.
 
 Example: `imap.teamMailbox.fullDomain.enabled=false`.
 
+| `tmail.jmap.max.user.set.forwards`
+| Optional. Maximum number of user set forwards: the ones a user sets for their own account with the JMAP `Forward/set`
+method, their own address excluded. The forwards an administrator adds through WebAdmin are not limited, but count among
+the ones of the user when they change their forwards. A user already above the limit keeps their forwards but can not add
+more.
+
+Default to 20.
+
+Example: `tmail.jmap.max.user.set.forwards=50`.
+
+| `tmail.jmap.max.filter.rules`
+| Optional. Maximum number of filtering rules of an account, accepted by the JMAP `Filter/set` method. An account already
+above it can edit its rules but can not add more.
+
+Default to 500.
+
+Example: `tmail.jmap.max.filter.rules=1000`.
+
+| `tmail.jmap.max.filter.forward.addresses`
+| Optional. Maximum number of addresses the filtering rules of an account forward to in total, accepted by the JMAP
+`Filter/set` method. An address counts once per rule forwarding to it, as each matching rule sends its own copy. An account already above it can edit its rules but can not add more addresses.
+
+Default to 50.
+
+Example: `tmail.jmap.max.filter.forward.addresses=100`.
+
 |===
