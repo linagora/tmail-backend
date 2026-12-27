@@ -20,6 +20,7 @@ package com.linagora.tmail.james.jmap.firebase;
 
 import static com.linagora.tmail.james.jmap.firebase.FirebaseSubscriptionHelper.evaluateExpiresTime;
 import static com.linagora.tmail.james.jmap.firebase.FirebaseSubscriptionHelper.isInThePast;
+import static com.linagora.tmail.james.jmap.firebase.FirebaseSubscriptionHelper.makeRoomForSubscription;
 
 import java.time.Clock;
 import java.time.ZonedDateTime;
@@ -63,6 +64,7 @@ public class PostgresFirebaseSubscriptionRepository implements FirebaseSubscript
         PostgresFirebaseSubscriptionDAO subscriptionDAO = firebaseSubscriptionDAO(username);
 
         return validateInputExpires(request)
+            .then(makeRoomForSubscription(subscriptionDAO.listByUsername(username), clock, id -> revoke(username, id)))
             .then(Mono.defer(() -> {
                 FirebaseSubscription subscription = FirebaseSubscription.from(request,
                     evaluateExpiresTime(OptionConverters.toJava(request.expires().map(FirebaseSubscriptionExpiredTime::value)), clock));

@@ -24,7 +24,7 @@ import java.util.Optional
 
 import com.google.inject.multibindings.Multibinder
 import com.google.inject.{AbstractModule, Scopes}
-import com.linagora.tmail.james.jmap.firebase.FirebaseSubscriptionHelper.{evaluateExpiresTime, isInThePast}
+import com.linagora.tmail.james.jmap.firebase.FirebaseSubscriptionHelper.{evaluateExpiresTime, isInThePast, makeRoomForSubscription}
 import com.linagora.tmail.james.jmap.model.{DeviceClientIdInvalidException, ExpireTimeInvalidException, FirebaseSubscription, FirebaseSubscriptionCreationRequest, FirebaseSubscriptionExpiredTime, FirebaseSubscriptionId, FirebaseSubscriptionNotFoundException, TokenInvalidException}
 import jakarta.inject.Inject
 import org.apache.james.backends.cassandra.components.CassandraDataDefinition
@@ -71,6 +71,7 @@ class CassandraFirebaseSubscriptionRepository @Inject()(dao: CassandraFirebaseSu
         if (isDuplicatedToken) {
           sink.error(TokenInvalidException("token must be unique"))
         }})
+      .`then`(SMono(makeRoomForSubscription(dao.selectAll(username), clock, id => revoke(username, id))))
       .`then`(dao.insert(username, firebaseSubscription))
   }
 

@@ -21,7 +21,8 @@ package com.linagora.tmail.james.jmap.firebase
 import java.time.{Clock, Instant, ZoneId, ZonedDateTime}
 
 import com.linagora.tmail.james.jmap.firebase.FirebaseSubscriptionRepositoryContract.{ALICE, BOB, INVALID_EXPIRE, MAX_EXPIRE, SAMPLE_DEVICE_TOKEN_1, SAMPLE_DEVICE_TOKEN_2, VALID_EXPIRE}
-import com.linagora.tmail.james.jmap.model.{DeviceClientId, DeviceClientIdInvalidException, ExpireTimeInvalidException, FirebaseSubscription, FirebaseSubscriptionCreationRequest, FirebaseSubscriptionExpiredTime, FirebaseSubscriptionId, FirebaseSubscriptionNotFoundException, FirebaseToken, TokenInvalidException}
+import com.linagora.tmail.james.jmap.model.FirebaseSubscription.MAX_ACTIVE_SUBSCRIPTIONS
+import com.linagora.tmail.james.jmap.model.{DeviceClientId, DeviceClientIdInvalidException, ExpireTimeInvalidException, FirebaseSubscription, FirebaseSubscriptionCreationRequest, FirebaseSubscriptionExpiredTime, FirebaseSubscriptionId, FirebaseSubscriptionNotFoundException, FirebaseToken, TokenInvalidException, TooManyFirebaseSubscriptionsException}
 import org.apache.james.core.Username
 import org.apache.james.jmap.api.model.{State, TypeName}
 import org.apache.james.utils.UpdatableTickingClock
@@ -146,6 +147,43 @@ trait FirebaseSubscriptionRepositoryContract {
     assertThatThrownBy(() => SMono.fromPublisher(testee.save(ALICE, secondRequestWithDuplicatedDeviceToken)).block())
       .isInstanceOf(classOf[TokenInvalidException])
   }
+
+  @Test
+  def saveShouldRejectMoreActiveSubscriptionsThanTheMaximum(): Unit = {
+    saveSubscriptions(ALICE, 1 to MAX_ACTIVE_SUBSCRIPTIONS)
+
+    assertThatThrownBy(() => saveSubscriptions(ALICE, Seq(MAX_ACTIVE_SUBSCRIPTIONS + 1)))
+      .isInstanceOf(classOf[TooManyFirebaseSubscriptionsException])
+    assertThatCode(() => saveSubscriptions(BOB, Seq(MAX_ACTIVE_SUBSCRIPTIONS + 1)))
+      .doesNotThrowAnyException()
+  }
+
+  @Test
+  def saveShouldDeleteTheExpiredSubscriptionsWhenTheMaximumIsReached(): Unit = {
+    saveSubscriptions(ALICE, 1 to MAX_ACTIVE_SUBSCRIPTIONS)
+    clock.setInstant(MAX_EXPIRE.plusDays(1).toInstant)
+
+    val active: Seq[FirebaseSubscription] = saveSubscriptions(ALICE, Seq(MAX_ACTIVE_SUBSCRIPTIONS + 1))
+
+    assertThat(SFlux.fromPublisher(testee.list(ALICE)).map(_.id).collectSeq().block().asJava)
+      .containsExactly(active.head.id)
+  }
+
+  @Test
+  def saveShouldKeepTheExpiredSubscriptionsBelowTheMaximum(): Unit = {
+    saveSubscriptions(ALICE, 2 to MAX_ACTIVE_SUBSCRIPTIONS)
+    clock.setInstant(MAX_EXPIRE.plusDays(1).toInstant)
+
+    saveSubscriptions(ALICE, Seq(MAX_ACTIVE_SUBSCRIPTIONS + 1))
+
+    assertThat(SFlux.fromPublisher(testee.list(ALICE)).count().block()).isEqualTo(MAX_ACTIVE_SUBSCRIPTIONS)
+  }
+
+  private def saveSubscriptions(username: Username, devices: Seq[Int]): Seq[FirebaseSubscription] =
+    devices.map(device => SMono.fromPublisher(testee.save(username, FirebaseSubscriptionCreationRequest(
+      deviceClientId = DeviceClientId(s"device$device"),
+      token = FirebaseToken(s"token$device"),
+      types = Seq(CustomTypeName1)))).block())
 
   @Test
   def updateWithOutdatedExpiresShouldThrowException(): Unit = {

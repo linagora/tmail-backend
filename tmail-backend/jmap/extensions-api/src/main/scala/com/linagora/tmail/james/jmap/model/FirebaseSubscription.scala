@@ -85,6 +85,8 @@ case class FirebaseSubscriptionCreationRequest(deviceClientId: DeviceClientId,
 
 object FirebaseSubscription {
   val EXPIRES_TIME_MAX_DAY: Int = 7
+  // Each state change of the account is pushed to each subscription
+  val MAX_ACTIVE_SUBSCRIPTIONS: Int = Integer.getInteger("tmail.jmap.max.firebase.registrations", 50)
   val allProperties: Properties = Properties("id", "deviceClientId", "expires", "types")
   val idProperty: Properties = Properties("id")
 
@@ -114,6 +116,8 @@ case class ExpireTimeInvalidException(expires: ZonedDateTime, message: String) e
 case class DeviceClientIdInvalidException(deviceClientId: DeviceClientId, message: String) extends IllegalArgumentException(s"`${deviceClientId.value}` $message")
 
 case class TokenInvalidException(message: String) extends IllegalArgumentException(message)
+
+case class TooManyFirebaseSubscriptionsException(limit: Int) extends IllegalArgumentException(s"A user can not have more than $limit active subscriptions")
 
 case class MissingOrInvalidFirebaseCredentialException(message: String) extends IllegalArgumentException(message)
 
