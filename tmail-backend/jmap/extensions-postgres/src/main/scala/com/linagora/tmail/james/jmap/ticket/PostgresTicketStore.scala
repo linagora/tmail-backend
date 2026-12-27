@@ -19,7 +19,7 @@
 package com.linagora.tmail.james.jmap.ticket
 
 import java.net.InetAddress
-import java.time.{Clock, LocalDateTime, OffsetDateTime, ZonedDateTime}
+import java.time.{Clock, Duration, LocalDateTime, OffsetDateTime, ZonedDateTime}
 import java.util.UUID
 
 import com.google.inject.multibindings.Multibinder
@@ -36,6 +36,9 @@ import reactor.core.publisher.Mono
 import reactor.core.scala.publisher.SMono
 
 object PostgresTicketStore {
+  // Longer than the validity of a ticket, as the TTL of the Cassandra implementation
+  private val RETENTION: Duration = Duration.ofMinutes(2)
+
   private val TICKET_TABLE_NAME: Table[Record] = DSL.table("ticket")
 
   private val KEY: Field[UUID] = DSL.field("key", SQLDataType.UUID.notNull)
@@ -72,7 +75,17 @@ class PostgresTicketStore @Inject()(postgresExecutor: PostgresExecutor, clock: C
 
   import PostgresTicketStore._
 
+  // An unused ticket is never deleted by its owner: each new ticket purges the expired ones
   override def persist(ticket: Ticket): SMono[Unit] =
+    deleteExpired()
+      .`then`(insert(ticket))
+
+  private def deleteExpired(): SMono[Unit] =
+    SMono(postgresExecutor.executeVoid(dslContext => Mono.from(dslContext.deleteFrom(TICKET_TABLE_NAME)
+      .where(CREATED_DATE.lessThan(ZonedDateTime.now(clock).minus(RETENTION).toOffsetDateTime)))))
+      .`then`
+
+  private def insert(ticket: Ticket): SMono[Unit] =
     SMono(postgresExecutor.executeVoid(dslContext => Mono.from(dslContext.insertInto(TICKET_TABLE_NAME)
       .set(KEY, ticket.value.value)
       .set(CLIENT_ADDRESS, ticket.clientAddress.getHostAddress)
