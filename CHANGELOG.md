@@ -17,6 +17,11 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 - [ENHANCEMENT] Postgres: `ssl.channel.binding` (`disable`, `prefer`, `require`; `prefer` by default) configures SCRAM channel binding.
 - [ENHANCEMENT] Redis cluster: the topology refresh period is configurable, to follow a hung master within seconds.
 - [ENHANCEMENT] IMAP: experimental `compactUponInactivity` option (off by default, with `compactUponInactivityDelay` and `compactUponInactivityMinMessages`) compressing the UID to MSN mapping of inactive sessions.
+- [ENHANCEMENT] Mailets: a matcher for emails safe for relay, combining several existing matchers, so that no custom composite matcher is needed in most deployments.
+- [ENHANCEMENT] SMTP, LMTP: the shipped `smtpserver.xml` and `lmtpserver.xml` enable `MaxRcptHandler`, limiting a mail to 1000 recipients (the following ones are answered `452 4.5.3`, so that the client sends the mail again to them). Existing configurations are unchanged unless they declare the handler without `maxRcpt`, which now means 1000 (`0` means no limit). A limit below 100 recipients (RFC 5321) is logged at start.
+- [ENHANCEMENT] JMAP `EmailSubmission/set`: the new `MaxRcptEmailSubmissionSetValidation` rejects mails with more recipients than `send.max.rcpt` (1000 by default, `0` means no limit) with the `tooManyRecipients` error. The shipped `jmap.properties` list it in `send.extra.validations`; existing configurations have no limit.
+- [ENHANCEMENT] JMAP `Identity/set`: the `replyTo` and `bcc` of an identity are limited to 256 addresses by default (`identity.max.addresses` in `jmap.properties`, `0` means unlimited); creations and updates above it are rejected with `tooLarge`, while an identity already stored with more addresses can still be read, destroyed and updated.
+- [ENHANCEMENT] Mailboxes: the ACL entries users can set are limited to 1000 by default (IMAP `SETACL` answers `NO [LIMIT]`, JMAP `Mailbox/set` rejects the creation or update). An ACL already above the limit can still be read, and its entries changed or removed.
 
 #### Changes
 
@@ -26,8 +31,14 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 - [ENHANCEMENT] JMAP filter forward: emails with an `Auto-Submitted: auto-replied` header are kept locally and no longer forwarded, unless the `forwardAutoSubmittedEmails` `JMAPFiltering` parameter is `true`.
 - [ENHANCEMENT] WebAdmin: mail reprocessing and event redelivery with `limit=0` are refused with `400` instead of processing everything.
 - [UPGRADE] Rspamd 3.14.3 -> 4.3.3.
+- [UPGRADE] aircompressor 2.0.3 (CVE-2025-67721).
 - [ENHANCEMENT] RabbitMQ management API client logs at BASIC level instead of FULL (request headers and response bodies).
 - [ENHANCEMENT] SMTP `RSET` with an argument answers `501`, IMAP `LIST` refuses `RECURSIVEMATCH` alone or only with `REMOTE`, ManageSieve `HAVESPACE` refuses a signed size, and the sample configurations add `SanitizeMimeMessageId` for authenticated submissions.
+- [ENHANCEMENT] JMAP: requests are bounded. A method call with an object holding more keys than `request.object.max.keys` (1024 by default, raised to the highest of `get.max.size`, `set.max.size` and `email.get.full.max.size` when above) is rejected with `requestTooLarge`, as are more than 32 distinct keys sharing a hash code in one object (`notRequest` for `createdIds` and `using`). A request over `request.max.tokens` JSON tokens (250000 by default, HTTP and WebSocket) is rejected with `maxTokensInRequest`. Arguments nested over 64 levels are rejected with `invalidArguments`, and `Email/get` and `Email/parse` with more `properties` or `bodyProperties` than `request.object.max.keys` too.
+- [ENHANCEMENT] JMAP: `get.max.size` applies to `SearchSnippet/get`.
+- [ENHANCEMENT] IMAP: `FLAGS` and `PERMANENTFLAGS` announce at most 64 user flags per mailbox (the first ones in alphabetical order), and a `FETCH` requesting more than 256 distinct body part sections is answered `NO [LIMIT]`.
+- [ENHANCEMENT] When `mail.mime.address.strict` is false, address headers are read with the lenient parser of mime4j (as JMAP and IMAP show them), as the JMAP filters, the Sieve `vacation` action and `ContactExtractor` do.
+- [ENHANCEMENT] Cassandra: a mailbox ACL update stores the entry it changes instead of the whole ACL, and the ACL is snapshotted every 64 events, so that granting rights to many users no longer makes updates cost as much as the whole history.
 
 #### Fixes
 
@@ -49,6 +60,19 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 - [FIX] `SanitizeMimeMessageId` also adds a missing `Date`.
 - [FIX] `StripAttachment`: a malformed MIME structure is no longer a server error.
 - [FIX] `DNSJavaService`: unchecked dnsjava lookup failures are handled as `TRY_AGAIN`.
+- [FIX] IMAP: a `DONE` pipelined behind an `IDLE` queued behind a running request now ends it (#3598).
+- [FIX] RabbitMQ: the connection replaced by the pool is aborted, so that its recovery no longer brings back cancelled consumers, and the channel of an ended consumer is aborted even when still open.
+- [FIX] `FileBlobStoreDAO` no longer leaks a file descriptor when reading the metadata of a blob fails.
+- [FIX] SpamAssassin sample configuration: the SMTP servers verify the sender address against the authenticated user, as every other sample does, so that a user can no longer send as anyone through the submission ports (#3633).
+- [FIX] JMAP: requests that the JSON parser refuses to read are reported instead of failing to be answered when short, and WebSocket requests that are not valid UTF-8 are answered `notJSON` (the connection stays open).
+- [FIX] JMAP: the body structure of an email stops at 32 nested multiparts instead of failing `Email/get` with a `StackOverflowError` or a time quadratic in the depth; the parts that follow keep their part ids and blob ids.
+- [FIX] JMAP `EmailSubmission/set`: `onSuccessUpdateEmail` and `onSuccessDestroyEmail` hold at most `maxObjectsInSet` entries each.
+- [FIX] JMAP filters: an address given as the value of a rule is compared with the address of the mailbox, no longer with display names.
+- [FIX] SMTP: DSN parameters of refused recipients are ignored.
+- [FIX] IMAP `FETCH`: the profiles of a body part requested several times are merged (`FETCH 1 (BODY[1] BODY[1.MIME])` no longer answers empty MIME headers), and a mailbox name with an ampersand following non ASCII characters (such as `é&`) is read in the canonical form of RFC 3501 (`&AOk-&-`), the former form being still accepted.
+- [FIX] Mailbox ACL: an entry for a group named `anyone` no longer stands for everybody.
+- [FIX] Lifecycle management for Sieve scripts: scripts, the active script and the Sieve quota are deleted along with the user data and migrated upon username change (#3636).
+- [FIX] `ToPlainText` and `StripAttachment` stop at 32 levels of nested multiparts, instead of a time quadratic in the depth up to a `StackOverflowError` (#3635).
 
 ### TMail
 
@@ -92,12 +116,15 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 - [FIX] DMARC: a report subject is recognized in linear time (a long subject could hold a mail processing thread for minutes).
 - [FIX] RAG: attachments of a deeply nested mail are listed without exhausting the stack.
 - [FIX] Combined identity: a password check also binds to LDAP for an unknown account, so the response time no longer tells whether an account exists.
+- [FIX] AI tools and AI chat completion routes refuse a request body larger than the JMAP request limit (10 MB) with `413`, read as it arrives, instead of aggregating it in memory.
+- [FIX] Migration proxy: CR, LF and NUL are rejected in the replayed IMAP credentials.
+- [FIX] JMAP `Filter/set`: a non numeric `ifInState` no longer exposes a Java exception in the error description (#3371).
+- [FIX] JMAP `Email/send`: duplicated envelope recipients (the same address in `To` and `Cc`, or listed twice in `rcptTo`) are merged, instead of losing the mail for every recipient and bouncing with a Java stack trace (#3377, #3380).
+- [FIX] WebAdmin team mailbox: adding a member that does not exist is refused with `404`, so that an account created later with that name no longer gets access to the team mailbox (#3378, #3379).
 
-### Security
+### Kept from before
 
 - [FIX] TLS client authentication without a truststore no longer accepts any certificate issued by a public CA (see James above).
-
-Hmm — correction: the file's format puts `#### Security` inside each part, and I added a stray top-level `### Security`. Here is the section again with it removed, as it duplicates the James line and breaks the structure; the body is otherwise as above.
 
 ## [1.0.24] - 2026-12-15
 

@@ -111,6 +111,64 @@ Concerned product: all TMail products
 
 `PATCH /mailRepositories/{path}/mails?action=reprocess&limit=0` and the dead-letter event redelivery used to treat `limit=0` as unlimited. They now answer `400`. Update scripts that pass `limit=0`: omit `limit` to process everything, or pass a positive value.
 
+### JMAP requests: new size and structure limits
+
+Concerned product: all TMail products
+
+The James JMAP server now rejects requests that are too large or too complex:
+- `request.object.max.keys` (default `1024`, or the highest of `get.max.size`, `set.max.size` and `email.get.full.max.size` if that is larger) limits the keys of each object in the arguments of a method call, at any depth (for example `sharedWith` of a mailbox, `keywords` of an email). Over the limit, the call is rejected with `requestTooLarge`. It also limits the `properties` and `bodyProperties` of `Email/get` and `Email/parse`, rejected with `invalidArguments`.
+- More than 32 distinct keys sharing the same hash code in one object, map or set are rejected (`requestTooLarge`, `notRequest` or `invalidArguments` depending on where they appear).
+- Arguments nested over 64 levels are rejected with `invalidArguments`.
+- `request.max.tokens` (default `250000`) limits the JSON tokens of a request, over HTTP and WebSocket. Over the limit, the request is rejected with `maxTokensInRequest`.
+- `get.max.size` now also applies to `SearchSnippet/get`.
+- WebSocket messages that are not valid UTF-8 are answered `notJSON`.
+
+All of these are set in `jmap.properties`. Check that no client or integration exceeds them, or raise them.
+
+### JMAP Identity: at most 256 `replyTo` and `bcc` addresses
+
+Concerned product: all TMail products
+
+`Identity/set` rejects, with the `tooLarge` SetError, a creation or update setting more than `identity.max.addresses` addresses in `replyTo` or `bcc`. The default is `256`, and `0` means unlimited. Identities already stored above the limit can still be read, destroyed and updated. To change the limit, set `identity.max.addresses` in `jmap.properties`.
+
+### Recipient limit of 1000 per mail on SMTP, LMTP and JMAP submission
+
+Concerned product: all TMail products
+
+The shipped `smtpserver.xml` and `lmtpserver.xml` enable `MaxRcptHandler`, and the shipped `jmap.properties` lists `MaxRcptEmailSubmissionSetValidation` in `send.extra.validations`. Recipients beyond the 1000th are answered `452 4.5.3` over SMTP and LMTP, and the mail is rejected with `tooManyRecipients` on `EmailSubmission/set`.
+
+Existing configurations are unchanged and keep having no limit. Deployments with their own configuration files that want the limit should:
+- declare `MaxRcptHandler` in the handler chains of `smtpserver.xml` and `lmtpserver.xml`. When `maxRcpt` is missing, 1000 applies; `0` means no limit, and a value below 100 logs a warning at startup.
+- add `MaxRcptEmailSubmissionSetValidation` to `send.extra.validations` in `jmap.properties`, and set `send.max.rcpt` (default `1000`, `0` means no limit).
+
+### Stricter IMAP and mailbox limits
+
+Concerned product: all TMail products
+
+- IMAP `FLAGS` and `PERMANENTFLAGS` list at most the first 64 user flags of a mailbox (alphabetical order). A selected mailbox that has reached the limit ignores new ones.
+- An IMAP `FETCH` or `UID FETCH` requesting more than 256 distinct body part sections is answered `NO [LIMIT]`.
+- Users can set at most 1000 ACL entries on a mailbox, by default. IMAP `SETACL` answers `NO [LIMIT]`, and JMAP `Mailbox/set` rejects the change. An ACL already above the limit can still be read and reduced.
+
+Check that no client or integration relies on more than these values.
+
+### SpamAssassin sample: verify the identity of authenticated senders
+
+Concerned product: deployments built from the SpamAssassin sample configuration
+
+The SMTP servers of the SpamAssassin sample did not check the sender address against the authenticated user, so any user could send as anyone through the submission ports. The sample now verifies it. If your `smtpserver.xml` comes from that sample, set `<verifyIdentity>true</verifyIdentity>` on the submission servers.
+
+### WebAdmin: adding a team mailbox member requires an existing user
+
+Concerned product: all TMail products
+
+`PUT /domains/{dom}/team-mailboxes/{name}/members/{user}` now answers `404` when `{user}` does not exist, as it already does for extra senders and extra ACL. Before this, rights were granted to any username, so an account created later with that name could read and send as the team mailbox. Update scripts that add members before creating their accounts. Review the existing members of your team mailboxes for names that match no account.
+
+### AI routes: request body limited to the JMAP request size
+
+Concerned product: all TMail products running the AI features (`ai.properties`)
+
+The AI tools and AI chat completion routes refuse, with `413`, a request body larger than the JMAP request limit (10 MB), either upfront from its `Content-Length` or while it is read. Check that no client sends larger bodies.
+
 ## 1.0.24
 
 ### space.properties becomes twp.properties
