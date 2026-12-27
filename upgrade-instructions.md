@@ -14,6 +14,12 @@ You can also find more detailed instructions for releases under the respective s
 
 ## Unreleased
 
+### TWP RabbitMQ: `amqps` management URI default
+
+Concerned products: deployments using the TWP RabbitMQ consumers or Twake Space with an `amqps` URI, without `twp.rabbitmq.management.uri`
+
+With an `amqps://` `twp.rabbitmq.uri`, the default management URI always uses `https`: its credentials are no longer sent in clear. When the common management URI it derives from uses `http`, its port `15672`, or its absence of port, becomes `15671`. A custom port, or the port of a common management URI already using `https`, is kept. If the management API of this server only offers `http`, set `twp.rabbitmq.management.uri` explicitly.
+
 ### Vacation replies go to the envelope sender
 
 Concerned product: all TMail products

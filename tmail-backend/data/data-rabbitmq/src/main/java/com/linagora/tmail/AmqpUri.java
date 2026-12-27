@@ -47,6 +47,10 @@ import com.rabbitmq.client.ConnectionFactory;
  * </ul>
  */
 public final class AmqpUri {
+    private static final String HTTPS_SCHEME = "https";
+    private static final int DEFAULT_MANAGEMENT_PORT = 15672;
+    private static final int DEFAULT_MANAGEMENT_TLS_PORT = 15671;
+
     private final URI uri;
     private final AmqpUserInfo userInfo;
     private final Optional<String> vhost;
@@ -156,17 +160,22 @@ public final class AmqpUri {
 
     /**
      * The management API is called with the credentials of this AMQP URI: it must be the one of this server. Without
-     * an explicit management URI, the management URI of the common configuration is moved to the host of this AMQP URI.
+     * an explicit management URI, the management URI of the common configuration is moved to the host of this AMQP URI,
+     * over TLS when this AMQP URI asks for TLS: its credentials are never sent in clear to a server reached with
+     * {@code amqps://}.
      */
     public RabbitMQConfiguration.Builder toRabbitMqConfiguration(RabbitMQConfiguration commonRabbitMQConfiguration,
                                                                  Optional<URI> managementUri) {
+        boolean managementMovedToTls = managementUri.isEmpty() && isAmqps(uri) && !isHttps(commonRabbitMQConfiguration.getManagementUri());
+
         return RabbitMQConfiguration.builder()
             .amqpUri(uri)
-            .managementUri(managementUri.orElseGet(() -> withHost(commonRabbitMQConfiguration.getManagementUri(), getHost())))
+            .managementUri(managementUri.orElseGet(() -> defaultManagementUri(commonRabbitMQConfiguration.getManagementUri())))
             .managementCredentials(userInfo.asManagementCredentials())
             .vhost(getVhost())
             .useSsl(commonRabbitMQConfiguration.useSsl() || isAmqps(uri))
-            .useSslManagement(commonRabbitMQConfiguration.useSslManagement())
+            // The TLS settings of the AMQP link apply to the management link of the same server
+            .useSslManagement(commonRabbitMQConfiguration.useSslManagement() || managementMovedToTls)
             .sslConfiguration(commonRabbitMQConfiguration.getSslConfiguration())
             .useQuorumQueues(commonRabbitMQConfiguration.isQuorumQueuesUsed())
             .quorumQueueReplicationFactor(commonRabbitMQConfiguration.getQuorumQueueReplicationFactor())
@@ -195,15 +204,33 @@ public final class AmqpUri {
         return Optional.ofNullable(uri.getHost()).orElse(ConnectionFactory.DEFAULT_HOST);
     }
 
+    private URI defaultManagementUri(URI commonManagementUri) {
+        if (isAmqps(uri) && !isHttps(commonManagementUri)) {
+            return moveTo(commonManagementUri, HTTPS_SCHEME, getHost(), tlsManagementPort(commonManagementUri.getPort()));
+        }
+        return moveTo(commonManagementUri, commonManagementUri.getScheme(), getHost(), commonManagementUri.getPort());
+    }
+
+    private static int tlsManagementPort(int plainPort) {
+        return switch (plainPort) {
+            case -1, DEFAULT_MANAGEMENT_PORT -> DEFAULT_MANAGEMENT_TLS_PORT;
+            default -> plainPort;
+        };
+    }
+
+    private static boolean isHttps(URI uri) {
+        return HTTPS_SCHEME.equalsIgnoreCase(uri.getScheme());
+    }
+
     // Drops the user information, which would belong to another server. Keeps the raw path, query and fragment, so
     // that their escaped characters stay escaped.
-    private static URI withHost(URI uri, String host) {
-        String port = uri.getPort() == -1 ? "" : ":" + uri.getPort();
+    private static URI moveTo(URI uri, String scheme, String host, int targetPort) {
+        String port = targetPort == -1 ? "" : ":" + targetPort;
         String path = Optional.ofNullable(uri.getRawPath()).orElse("");
         String query = Optional.ofNullable(uri.getRawQuery()).map(rawQuery -> "?" + rawQuery).orElse("");
         String fragment = Optional.ofNullable(uri.getRawFragment()).map(rawFragment -> "#" + rawFragment).orElse("");
         try {
-            return new URI(uri.getScheme() + "://" + host + port + path + query + fragment);
+            return new URI(scheme + "://" + host + port + path + query + fragment);
         } catch (URISyntaxException e) {
             throw new IllegalArgumentException("Cannot build the management URI of host " + host, e);
         }
