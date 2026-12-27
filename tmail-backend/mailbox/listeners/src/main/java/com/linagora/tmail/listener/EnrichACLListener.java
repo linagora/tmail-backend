@@ -18,8 +18,7 @@
 
 package com.linagora.tmail.listener;
 
-import java.util.Collection;
-import java.util.Map;
+import java.util.Comparator;
 import java.util.Optional;
 
 import jakarta.inject.Inject;
@@ -31,8 +30,10 @@ import org.apache.james.events.EventListener;
 import org.apache.james.events.Group;
 import org.apache.james.mailbox.MailboxManager;
 import org.apache.james.mailbox.MailboxSession;
+import org.apache.james.mailbox.MessageManager;
 import org.apache.james.mailbox.events.MailboxEvents.MailboxACLUpdated;
 import org.apache.james.mailbox.model.MailboxACL;
+import org.apache.james.mailbox.model.MailboxACL.ACLCommand;
 import org.apache.james.mailbox.model.MailboxACL.EntryKey;
 import org.apache.james.mailbox.model.MailboxACL.NameType;
 import org.apache.james.mailbox.model.MailboxACL.Rfc4314Rights;
@@ -42,10 +43,9 @@ import org.reactivestreams.Publisher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.google.common.annotations.VisibleForTesting;
-import com.google.common.collect.ImmutableListMultimap;
-import com.google.common.collect.ImmutableMap;
+import com.github.fge.lambdas.Throwing;
 
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
@@ -102,46 +102,59 @@ public class EnrichACLListener implements EventListener.ReactiveGroupEventListen
         MailboxSession session = mailboxManager.createSystemSession(mailboxPath.getUser());
 
         return Mono.from(mailboxManager.listRightsReactive(mailboxId, session))
-            .filter(this::hasLocalPartOnlyUserEntry)
-            .map(acl -> enrich(acl, ownerDomain))
-            .flatMap(enrichedACL -> setRights(mailboxId, enrichedACL, session))
+            .flatMap(acl -> enrich(mailboxId, acl, ownerDomain, session))
             .onErrorResume(error -> {
                 LOGGER.error("Failed to enrich local-part-only ACL entries of {}", mailboxPath.asString(), error);
                 return Mono.empty();
             });
     }
 
-    private Mono<Void> setRights(MailboxId mailboxId, MailboxACL acl, MailboxSession session) {
-        return Mono.<Void>fromCallable(() -> {
-                mailboxManager.setRights(mailboxId, acl, session);
-                return null;
-            })
-            .subscribeOn(Schedulers.boundedElastic());
+    // One command per entry: writing back the whole ACL would restore the entries revoked since it was read.
+    // The negative entries first: a positive one is only effective, and only added, once what it is denied is.
+    private Mono<Void> enrich(MailboxId mailboxId, MailboxACL acl, Domain ownerDomain, MailboxSession session) {
+        return Flux.fromIterable(acl.getEntries().keySet())
+            .filter(this::isLocalPartOnlyUser)
+            .sort(Comparator.comparing(EntryKey::isNegative).reversed())
+            .concatMap(key -> enrich(mailboxId, key, ownerDomain, session))
+            .then();
     }
 
-    @VisibleForTesting
-    MailboxACL enrich(MailboxACL acl, Domain ownerDomain) {
-        ImmutableListMultimap<EntryKey, Rfc4314Rights> rightsByEnrichedKey = acl.getEntries().entrySet().stream()
-            .collect(ImmutableListMultimap.toImmutableListMultimap(
-                entry -> enrich(entry.getKey(), ownerDomain),
-                Map.Entry::getValue));
+    // Reads the entry again: it may have been revoked or reduced since the ACL was read. No lock is held: a revocation
+    // landing between this read and the addition is still missed.
+    private Mono<Void> enrich(MailboxId mailboxId, EntryKey key, Domain ownerDomain, MailboxSession session) {
+        return Mono.from(mailboxManager.listRightsReactive(mailboxId, session))
+            .flatMap(acl -> Mono.justOrEmpty(acl.getEntries().get(key))
+                .flatMap(rights -> replace(mailboxId, key, enrich(key, ownerDomain), rights, acl, session)));
+    }
 
-        return new MailboxACL(rightsByEnrichedKey.asMap().entrySet().stream()
-            .collect(ImmutableMap.toImmutableMap(Map.Entry::getKey, entry -> merge(entry.getValue()))));
+    // Adds before removing: a failure in between leaves both entries, and the next ACL update resumes from there
+    private Mono<Void> replace(MailboxId mailboxId, EntryKey key, EntryKey enrichedKey, Rfc4314Rights rights, MailboxACL acl, MailboxSession session) {
+        // The addition triggers this listener too: adding only the missing rights ends the recursion
+        Mono<Void> addition = holds(acl, enrichedKey, rights)
+            ? Mono.empty()
+            : applyRightsCommand(mailboxId, MailboxACL.command().key(enrichedKey).rights(rights).asAddition(), session);
+        return addition
+            .then(applyRightsCommand(mailboxId, MailboxACL.command().key(key).rights(rights).asRemoval(), session));
+    }
+
+    // Does not block: the event of the command can run this listener again before the command completes, and each level
+    // would hold a thread. Leaving the current thread keeps these levels from piling up on its stack.
+    private Mono<Void> applyRightsCommand(MailboxId mailboxId, ACLCommand command, MailboxSession session) {
+        return Mono.from(mailboxManager.getMailboxReactive(mailboxId, session))
+            .map(Throwing.function(MessageManager::getMailboxPath).sneakyThrow())
+            .flatMap(mailboxPath -> Mono.from(mailboxManager.applyRightsCommandReactive(mailboxPath, command, session)))
+            .subscribeOn(Schedulers.boundedElastic())
+            .publishOn(Schedulers.boundedElastic());
+    }
+
+    private boolean holds(MailboxACL acl, EntryKey key, Rfc4314Rights rights) {
+        return Optional.ofNullable(acl.getEntries().get(key))
+            .filter(present -> present.list().containsAll(rights.list()))
+            .isPresent();
     }
 
     private EntryKey enrich(EntryKey key, Domain ownerDomain) {
-        if (isLocalPartOnlyUser(key)) {
-            Username enrichedUser = Username.fromLocalPartWithDomain(key.getName(), ownerDomain);
-            return EntryKey.createUserEntryKey(enrichedUser, key.isNegative());
-        }
-        return key;
-    }
-
-    private Rfc4314Rights merge(Collection<Rfc4314Rights> rights) {
-        return Rfc4314Rights.of(rights.stream()
-            .flatMap(right -> right.list().stream())
-            .toList());
+        return EntryKey.createUserEntryKey(Username.fromLocalPartWithDomain(key.getName(), ownerDomain), key.isNegative());
     }
 
     private boolean hasLocalPartOnlyUserEntry(MailboxACL acl) {
