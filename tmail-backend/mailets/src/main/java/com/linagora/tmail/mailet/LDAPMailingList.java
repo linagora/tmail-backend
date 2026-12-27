@@ -53,6 +53,7 @@ import org.slf4j.LoggerFactory;
 import com.github.fge.lambdas.Throwing;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Predicate;
+import com.google.common.base.Ticker;
 import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.CacheLoader;
 import com.google.common.cache.LoadingCache;
@@ -84,7 +85,9 @@ import com.unboundid.ldap.sdk.SearchScope;
  *  <li>rejectedSenderProcessor: processor to handle rejected sender. Generally this is comprised of a bounce mailet explaining the
  *  rejection.</li>
  *  <li>userMailCacheSize: Number of users DN to keep in the cache. This saves DN lookups on member to retrieve their mail address.</li>
- *  <li>userMailCacheDuration: Time during which one should keep entries into the user DN => mailAddress cache.</li>
+ *  <li>userMailCacheDuration: Time during which one should keep entries into the user DN => mailAddress cache. Applies to each
+ *  entry. The entry of a nested group is built from the ones, possibly cached, of the groups it contains: a change in a nested
+ *  group can take this long per level of nesting to be taken into account.</li>
  *  <li>mailAttributeForGroups: Attribute holding the mail address of a group. For easy testing this can be set to description
  *  but for production use a special LDAP schema needs to be crafted for using the mail attribute.</li>
  *  <li>extraFilter: a LDAP filter to use when looking up the groups. None if not provided. Needs to match LDAP filter syntax.</li>
@@ -285,10 +288,7 @@ public class LDAPMailingList extends GenericMailet {
                 return ImmutableList.of(new MailAddress(entry.getAttribute(configuration.getUserIdAttribute()).getValue()));
             }
         };
-        this.userMailCache = CacheBuilder.newBuilder()
-            .maximumSize(userMailCacheSize)
-            .expireAfterAccess(userMailCacheDuration)
-            .build(cacheLoader);
+        this.userMailCache = userMailCache(userMailCacheSize, userMailCacheDuration, Ticker.systemTicker(), cacheLoader);
 
         this.listAttributes = ImmutableSet.builder()
             .add(mailAttributeForGroups)
@@ -296,6 +296,18 @@ public class LDAPMailingList extends GenericMailet {
             .add("owner")
             .add("businessCategory")
             .build().toArray(String[]::new);
+    }
+
+    // Expires after write: an entry read by each mail to an active list would otherwise never expire, and a member removed
+    // from the directory would keep receiving the mails of the list
+    @VisibleForTesting
+    static LoadingCache<String, List<MailAddress>> userMailCache(int maximumSize, Duration duration, Ticker ticker,
+                                                                 CacheLoader<String, List<MailAddress>> cacheLoader) {
+        return CacheBuilder.newBuilder()
+            .maximumSize(maximumSize)
+            .expireAfterWrite(duration)
+            .ticker(ticker)
+            .build(cacheLoader);
     }
 
     @Override
