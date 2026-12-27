@@ -531,6 +531,40 @@ class SpaceEventsConsumerTest {
         assertThat(rootEntry(sales, CAROL)).isEqualTo(new MailboxACL.Rfc4314Rights(MailboxACL.Right.Post));
     }
 
+    @Test
+    void aClosedSpaceShouldRevokeAUserHoldingRightsOnASubFolderOnly() throws Exception {
+        handle("twake.space.created", created(SPACE, "Sales", member(ALICE, "admin")));
+        TeamMailbox sales = teamMailbox("sales");
+        MailboxSession session = mailboxManager.createSystemSession(sales.owner());
+        mailboxManager.applyRightsCommand(sales.inboxPath(),
+            MailboxACL.command().forUser(BOB).rights(MailboxACL.Right.Lookup, MailboxACL.Right.Read).asAddition(), session);
+
+        handle("twake.space.deleted", """
+            {"organizationId": "org-1", "organizationDomain": "acme.com", "id": "%s"}
+            """.formatted(SPACE));
+
+        assertThat(mailboxManager.listRights(sales.inboxPath(), session).getEntries())
+            .doesNotContainKeys(MailboxACL.EntryKey.createUserEntryKey(ALICE), MailboxACL.EntryKey.createUserEntryKey(BOB));
+        assertThat(spaceMailbox(sales).isLive()).isFalse();
+    }
+
+    @Test
+    void syncedShouldReduceToAViewerAnEditorWhoseRemovalFailed() throws Exception {
+        handle("twake.space.created", created(SPACE, "Sales", member(ALICE, "admin"), member(BOB, "editor")));
+        TeamMailbox sales = teamMailbox("sales");
+        MailboxSession session = mailboxManager.createSystemSession(sales.owner());
+        // What a removal failing on the first sub folder leaves
+        mailboxManager.applyRightsCommand(sales.mailboxPath(),
+            MailboxACL.command().forUser(BOB).rights(MailboxACL.Right.CreateMailbox).asRemoval(), session);
+
+        handle("twake.space.synced", created(SPACE, "Sales", member(ALICE, "admin"), member(BOB, "viewer")));
+
+        MailboxACL.Rfc4314Rights readerRights = new MailboxACL.Rfc4314Rights(MailboxACL.Right.Lookup, MailboxACL.Right.Read);
+        assertThat(rootEntry(sales, BOB)).isEqualTo(readerRights);
+        assertThat(mailboxManager.listRights(sales.inboxPath(), session).getEntries())
+            .containsEntry(MailboxACL.EntryKey.createUserEntryKey(BOB), readerRights);
+    }
+
     private void grantLookupAndPost(TeamMailbox teamMailbox, Username username) throws Exception {
         mailboxManager.applyRightsCommand(teamMailbox.mailboxPath(),
             MailboxACL.command().forUser(username).rights(MailboxACL.Right.Lookup, MailboxACL.Right.Post).asAddition(),

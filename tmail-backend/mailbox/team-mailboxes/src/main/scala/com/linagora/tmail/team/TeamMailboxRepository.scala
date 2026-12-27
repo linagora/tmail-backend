@@ -23,7 +23,7 @@ import java.util.{Set => JavaSet}
 import com.google.common.collect.ImmutableSet
 import com.linagora.tmail.team.TeamMailbox.TEAM_MAILBOX_ADMIN_LOCAL_PART
 import com.linagora.tmail.team.TeamMailboxNameSpace.TEAM_MAILBOX_NAMESPACE
-import com.linagora.tmail.team.TeamMailboxRepositoryImpl.{BASIC_TEAM_MAILBOX_RIGHTS, TEAM_MAILBOX_EXTRA_SENDER_RIGHTS, TEAM_MAILBOX_MANAGER_RIGHTS, TEAM_MAILBOX_MEMBER_RIGHTS, TEAM_MAILBOX_MEMBER_RIGHTS_DELETE, TEAM_MAILBOX_QUERY, TEAM_MAILBOX_READER_RIGHTS, rightsOf}
+import com.linagora.tmail.team.TeamMailboxRepositoryImpl.{MAX_SWEEPS, TEAM_MAILBOX_EXTRA_SENDER_RIGHTS, TEAM_MAILBOX_MANAGER_RIGHTS, TEAM_MAILBOX_MEMBER_RIGHTS, TEAM_MAILBOX_MEMBER_RIGHTS_DELETE, TEAM_MAILBOX_QUERY, TEAM_MAILBOX_READER_RIGHTS, rightsOf}
 import com.linagora.tmail.team.TeamMailboxUserEntityValidator.TEAM_MAILBOX
 import com.linagora.tmail.team.TeamMemberRole.{ManagerRole, MemberRole, ReaderRole}
 import jakarta.inject.Inject
@@ -33,7 +33,7 @@ import org.apache.james.mailbox.MailboxManager.{MailboxRenamedResult, RenameOpti
 import org.apache.james.mailbox.exception.{MailboxExistsException, MailboxNotFoundException}
 import org.apache.james.mailbox.model.MailboxACL.{EntryKey, NameType, Right}
 import org.apache.james.mailbox.model.search.{MailboxQuery, PrefixedWildcard}
-import org.apache.james.mailbox.model.{MailboxACL, MailboxPath}
+import org.apache.james.mailbox.model.{Mailbox, MailboxACL, MailboxPath}
 import org.apache.james.mailbox.store.MailboxSessionMapperFactory
 import org.apache.james.mailbox.{MailboxManager, MailboxSession, SubscriptionManager}
 import org.apache.james.util.ReactorUtils
@@ -70,6 +70,12 @@ trait TeamMailboxRepository {
    * its own address: an extra sender holding only the Post right, which a removal keeps, is left out.
    */
   def listUsersWithRights(teamMailbox: TeamMailbox): Publisher[Username]
+
+  /**
+   * The users of listUsersWithRights, and the ones holding rights on another folder of the team mailbox only: a folder was
+   * shared with them, or their removal failed once they had left the root folder.
+   */
+  def listUsersWithRightsOnAnyFolder(teamMailbox: TeamMailbox): Publisher[Username]
 
   /** The role left to the user once the rights of its negative entry are taken off. Empty when it is not a member. */
   def memberRole(teamMailbox: TeamMailbox, username: Username): Publisher[TeamMemberRole]
@@ -119,6 +125,9 @@ object TeamMailboxRepositoryImpl {
   def rightsOf(mailboxACL: MailboxACL, name: String): MailboxACL.Rfc4314Rights =
     mailboxACL.getEntries.getOrDefault(EntryKey.createUserEntryKey(name), MailboxACL.NO_RIGHTS)
       .except(mailboxACL.getEntries.getOrDefault(EntryKey.createUserEntryKey(name, true), MailboxACL.NO_RIGHTS))
+
+  // Bounds the listings of a team mailbox whose folders keep being created while it is deleted or a member removed
+  private val MAX_SWEEPS: Int = 5
 
   // A bare name prefix also matches the folders of `teamX` when listing `team`
   def belongsTo(path: MailboxPath, teamMailbox: TeamMailbox): Boolean =
@@ -174,10 +183,15 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
         .collectSeq()
         .`then`(SMono.empty))
 
-  private def deleteTeamMailboxFoldersReliably(teamMailbox: TeamMailbox, session: MailboxSession) =
+  // Lists the folders again once deleted: a member may have created one meanwhile. Best effort: no lock is held.
+  private def deleteTeamMailboxFoldersReliably(teamMailbox: TeamMailbox, session: MailboxSession, remainingSweeps: Int = MAX_SWEEPS): SMono[Unit] =
     listMailboxPaths(teamMailbox)
-      .flatMap(mailboxPath => deleteReliably(mailboxPath, session), ReactorUtils.DEFAULT_CONCURRENCY)
-      .`then`()
+      .collectSeq()
+      .filter(mailboxPaths => mailboxPaths.nonEmpty && remainingSweeps > 0)
+      .flatMap(mailboxPaths => SFlux.fromIterable(mailboxPaths)
+        .flatMap(mailboxPath => deleteReliably(mailboxPath, session), ReactorUtils.DEFAULT_CONCURRENCY)
+        .`then`()
+        .`then`(SMono.defer(() => deleteTeamMailboxFoldersReliably(teamMailbox, session, remainingSweeps - 1))))
 
   private def deleteReliably(path: MailboxPath, session: MailboxSession) =
     SMono(mailboxManager.deleteMailboxReactive(path, session))
@@ -290,7 +304,11 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
 
   // The folders of a team are the folders of the team mailbox tree named after it. Listing what the team address can see
   // would also return the folders of other teams shared with that address, and act on them.
-  private def listMailboxPaths(teamMailbox: TeamMailbox): SFlux[MailboxPath] = {
+  private def listMailboxPaths(teamMailbox: TeamMailbox): SFlux[MailboxPath] =
+    listMailboxes(teamMailbox)
+      .map(_.generateAssociatedPath())
+
+  private def listMailboxes(teamMailbox: TeamMailbox): SFlux[Mailbox] = {
     val session = createSession(teamMailbox)
     SFlux(mailboxSessionMapperFactory.getMailboxMapper(session)
       .findMailboxWithPathLike(MailboxQuery.builder
@@ -299,8 +317,7 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
         .expression(new PrefixedWildcard(teamMailbox.mailboxName.asString()))
         .build
         .asUserBound))
-      .map(_.generateAssociatedPath())
-      .filter(path => TeamMailboxRepositoryImpl.belongsTo(path, teamMailbox))
+      .filter(mailbox => TeamMailboxRepositoryImpl.belongsTo(mailbox.generateAssociatedPath(), teamMailbox))
   }
 
   private def addRightForMember(teamMailbox: TeamMailbox, path: MailboxPath, user: Username, session: MailboxSession, teamMailboxRole: TeamMemberRole): SMono[Unit] =
@@ -348,29 +365,68 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
   // rights are revoked: the root folder is left as is when it holds no other.
   // One folder at a time, the deepest first, the root last: until a removal completes the user is still a member, and
   // removing it again finishes the job.
+  // The user can create folders, on which it gets the rights it has on their parent, while it is being removed: it is
+  // first prevented from doing so under the root, then the folders are listed again before and after leaving the root. Best effort:
+  // no lock is held, a creation accepted before and ending after the last listing is missed.
   override def removeMember(teamMailbox: TeamMailbox, user: Username): Publisher[Void] = {
     val session = createSession(teamMailbox)
     val memberSession = mailboxManager.createSystemSession(user)
     SMono.fromPublisher(exists(teamMailbox))
       .filter(mailboxExists => mailboxExists)
       .switchIfEmpty(SMono.error(TeamMailboxNotFoundException(teamMailbox)))
-      .flatMapMany(_ => listMailboxPaths(teamMailbox)
-        .collectSeq()
-        .flatMapIterable(mailboxPaths => deepestFirst(mailboxPaths, session.getPathDelimiter)))
-      .concatMap(mailboxPath => rightsToRevoke(teamMailbox, mailboxPath, user)
-        .flatMap(rights => removeRightForMember(mailboxPath, user, rights, session)
-          .`then`(unSubscribeForMember(mailboxPath, memberSession))))
-      .thenMany(SMono.empty)
+      .flatMap(_ => preventFolderCreationUnderRoot(teamMailbox, user, session, memberSession))
+      .`then`(listSubFolders(teamMailbox).collectSeq())
+      .flatMap(subFolders => revokeSubFolders(subFolders, user, session, memberSession))
+      .`then`(revokeMissedSubFolders(teamMailbox, user, session, memberSession))
+      .`then`(revokeRoot(teamMailbox, user, session, memberSession))
+      // The rights that listeners gave meanwhile, the root still telling the user was a member
+      .`then`(revokeMissedSubFolders(teamMailbox, user, session, memberSession))
+      .`then`(SMono.empty)
   }
 
-  // The root entry is read when the root folder is reached, last: what an extra sender keeps there follows its rights at
-  // that time, not before the other folders were visited. Empty to leave the root folder as is.
-  private def rightsToRevoke(teamMailbox: TeamMailbox, mailboxPath: MailboxPath, user: Username): SMono[MailboxACL.Rfc4314Rights] =
-    if (mailboxPath.equals(teamMailbox.mailboxPath)) {
-      rightsToRevokeOnRoot(teamMailbox, user).filter(rights => !rights.isEmpty)
-    } else {
-      SMono.just(TEAM_MAILBOX_MEMBER_RIGHTS_DELETE)
-    }
+  // A user who is not a member loses all its root rights at once: without CreateMailbox only, the ones left could be those
+  // of an extra sender, which keeps its Post right.
+  private def preventFolderCreationUnderRoot(teamMailbox: TeamMailbox, user: Username, session: MailboxSession, memberSession: MailboxSession): SMono[Unit] =
+    rootACL(teamMailbox)
+      .flatMap(mailboxACL => SMono.justOrEmpty(Option(mailboxACL.getEntries.get(EntryKey.createUserEntryKey(user)))))
+      .filter(_.contains(Right.CreateMailbox))
+      .flatMap(rights => if (isMember(rights)) {
+        removeRightForMember(teamMailbox.mailboxPath, user, new MailboxACL.Rfc4314Rights(Right.CreateMailbox), session)
+      } else {
+        removeRightForMember(teamMailbox.mailboxPath, user, TEAM_MAILBOX_MEMBER_RIGHTS_DELETE, session)
+          .`then`(unSubscribeForMember(teamMailbox.mailboxPath, memberSession))
+      })
+
+  private def listSubFolders(teamMailbox: TeamMailbox): SFlux[Mailbox] =
+    listMailboxes(teamMailbox)
+      .filter(mailbox => !mailbox.generateAssociatedPath().equals(teamMailbox.mailboxPath))
+
+  private def revokeSubFolders(subFolders: Seq[Mailbox], user: Username, session: MailboxSession, memberSession: MailboxSession): SMono[Unit] =
+    SFlux.fromIterable(deepestFirst(subFolders.map(_.generateAssociatedPath()), session.getPathDelimiter))
+      .concatMap(mailboxPath => removeRightForMember(mailboxPath, user, TEAM_MAILBOX_MEMBER_RIGHTS_DELETE, session)
+        .`then`(unSubscribeForMember(mailboxPath, memberSession)))
+      .`then`()
+
+  // Fails rather than leaving rights behind: removing the user again finishes the job, member of the root or not
+  private def revokeMissedSubFolders(teamMailbox: TeamMailbox, user: Username, session: MailboxSession, memberSession: MailboxSession, remainingSweeps: Int = MAX_SWEEPS): SMono[Unit] =
+    SMono.defer(() => listSubFolders(teamMailbox)
+      .filter(_.getACL.getEntries.containsKey(EntryKey.createUserEntryKey(user)))
+      .collectSeq())
+      .filter(_.nonEmpty)
+      .flatMap(missedSubFolders => if (remainingSweeps > 0) {
+        revokeSubFolders(missedSubFolders, user, session, memberSession)
+          .`then`(revokeMissedSubFolders(teamMailbox, user, session, memberSession, remainingSweeps - 1))
+      } else {
+        SMono.error(new IllegalStateException(s"${user.asString} still gets rights on folders of ${teamMailbox.asString()} while being removed"))
+      })
+
+  // The root entry is read once the other folders were visited: what an extra sender keeps there follows its rights at
+  // that time. The root folder is left as is when there is nothing to revoke.
+  private def revokeRoot(teamMailbox: TeamMailbox, user: Username, session: MailboxSession, memberSession: MailboxSession): SMono[Unit] =
+    SMono.defer(() => rightsToRevokeOnRoot(teamMailbox, user))
+      .filter(rights => !rights.isEmpty)
+      .flatMap(rights => removeRightForMember(teamMailbox.mailboxPath, user, rights, session)
+        .`then`(unSubscribeForMember(teamMailbox.mailboxPath, memberSession)))
 
   private def deepestFirst(mailboxPaths: Seq[MailboxPath], delimiter: Char): Seq[MailboxPath] =
     mailboxPaths.sortBy(mailboxPath => (-mailboxPath.getName.count(_ == delimiter), mailboxPath.getName))
@@ -415,6 +471,15 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
       .filter(username => !username.equals(teamMailbox.admin) && !username.equals(teamMailbox.self))
   }
 
+  override def listUsersWithRightsOnAnyFolder(teamMailbox: TeamMailbox): Publisher[Username] =
+    SFlux.fromPublisher(listUsersWithRights(teamMailbox))
+      .concatWith(SFlux.defer(listSubFolders(teamMailbox)
+        .flatMapIterable(_.getACL.getEntries.asScala.keys)
+        .filter(entryKey => NameType.user.equals(entryKey.getNameType) && !entryKey.isNegative)
+        .map(entryKey => Username.of(entryKey.getName))
+        .filter(username => !username.equals(teamMailbox.admin) && !username.equals(teamMailbox.self))))
+      .distinct()
+
   override def memberRole(teamMailbox: TeamMailbox, username: Username): Publisher[TeamMemberRole] =
     rootACL(teamMailbox)
       .filter(_ => !username.equals(teamMailbox.admin) && !username.equals(teamMailbox.self))
@@ -433,10 +498,11 @@ class TeamMailboxRepositoryImpl @Inject()(mailboxManager: MailboxManager,
   private def isMember(rights: MailboxACL.Rfc4314Rights): Boolean =
     rights.list().containsAll(TEAM_MAILBOX_READER_RIGHTS.list())
 
+  // A removal takes CreateMailbox off first: a member it failed on still holds the other rights of its role, and is no reader
   private def getTeamMemberRole(rights: MailboxACL.Rfc4314Rights): TeamMemberRole =
     if (rights.contains(Right.Administer)) {
       TeamMemberRole(ManagerRole)
-    } else if (rights.list().containsAll(BASIC_TEAM_MAILBOX_RIGHTS)) {
+    } else if (rights.list().containsAll(TEAM_MAILBOX_MEMBER_RIGHTS.except(new MailboxACL.Rfc4314Rights(Right.CreateMailbox)).list())) {
       TeamMemberRole(MemberRole)
     } else {
       TeamMemberRole(ReaderRole)
