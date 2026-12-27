@@ -31,8 +31,12 @@ object UploadFromUrlConfiguration {
   val ENABLED_PROPERTY: String = "upload.from.url.enabled"
   val ALLOWED_SOURCES_PROPERTY: String = "upload.from.url.allowed.sources"
   val SOURCE_RESPONSE_TIMEOUT_PROPERTY: String = "upload.from.url.source.response.timeout"
+  val SOURCE_TOTAL_TIMEOUT_PROPERTY: String = "upload.from.url.source.total.timeout"
   val SOURCE_TRUST_ALL_SSL_CERTS_PROPERTY: String = "upload.from.url.source.trust.all.ssl.certs"
-  val DEFAULT_SOURCE_RESPONSE_TIMEOUT: Duration = Duration.ofMinutes(1)
+  val MAX_CONCURRENT_IMPORTS_PROPERTY: String = "upload.from.url.max.concurrent.imports"
+  val DEFAULT_SOURCE_RESPONSE_TIMEOUT: Duration = Duration.ofSeconds(10)
+  val DEFAULT_SOURCE_TOTAL_TIMEOUT: Duration = Duration.ofSeconds(30)
+  val DEFAULT_MAX_CONCURRENT_IMPORTS: Int = 20
   val DISABLED: UploadFromUrlConfiguration = UploadFromUrlConfiguration(enabled = false,
     allowedSources = Seq.empty,
     sourceResponseTimeout = DEFAULT_SOURCE_RESPONSE_TIMEOUT)
@@ -63,20 +67,29 @@ object UploadFromUrlConfiguration {
     val sourceResponseTimeout: Duration = Option(configuration.getString(SOURCE_RESPONSE_TIMEOUT_PROPERTY, null))
       .map(DurationParser.parse(_, ChronoUnit.SECONDS))
       .getOrElse(DEFAULT_SOURCE_RESPONSE_TIMEOUT)
+    val sourceTotalTimeout: Duration = Option(configuration.getString(SOURCE_TOTAL_TIMEOUT_PROPERTY, null))
+      .map(DurationParser.parse(_, ChronoUnit.SECONDS))
+      .getOrElse(DEFAULT_SOURCE_TOTAL_TIMEOUT)
     val sourceTrustAllSslCerts = configuration.getBoolean(SOURCE_TRUST_ALL_SSL_CERTS_PROPERTY, false)
+    val maxConcurrentImports: Int = configuration.getInt(MAX_CONCURRENT_IMPORTS_PROPERTY, DEFAULT_MAX_CONCURRENT_IMPORTS)
+    require(maxConcurrentImports > 0, s"`$MAX_CONCURRENT_IMPORTS_PROPERTY` must be strictly positive")
     require(!sourceResponseTimeout.isZero && !sourceResponseTimeout.isNegative,
       s"`$SOURCE_RESPONSE_TIMEOUT_PROPERTY` must be strictly positive")
+    require(!sourceTotalTimeout.isZero && !sourceTotalTimeout.isNegative,
+      s"`$SOURCE_TOTAL_TIMEOUT_PROPERTY` must be strictly positive")
     require(!sourceTrustAllSslCerts || allowedSources.nonEmpty,
       s"`$SOURCE_TRUST_ALL_SSL_CERTS_PROPERTY` requires `$ALLOWED_SOURCES_PROPERTY`")
 
-    logWarnings(UploadFromUrlConfiguration(enabled, allowedSources, sourceResponseTimeout, sourceTrustAllSslCerts))
+    logWarnings(UploadFromUrlConfiguration(enabled, allowedSources, sourceResponseTimeout, sourceTrustAllSslCerts, sourceTotalTimeout, maxConcurrentImports))
   }
 }
 
 case class UploadFromUrlConfiguration(enabled: Boolean,
                                       allowedSources: Seq[AllowedRemoteSource],
                                       sourceResponseTimeout: Duration = UploadFromUrlConfiguration.DEFAULT_SOURCE_RESPONSE_TIMEOUT,
-                                      sourceTrustAllSslCerts: Boolean = false) {
+                                      sourceTrustAllSslCerts: Boolean = false,
+                                      sourceTotalTimeout: Duration = UploadFromUrlConfiguration.DEFAULT_SOURCE_TOTAL_TIMEOUT,
+                                      maxConcurrentImports: Int = UploadFromUrlConfiguration.DEFAULT_MAX_CONCURRENT_IMPORTS) {
   def isEnabled: Boolean = enabled
 
   def usesSsrfProtection: Boolean = allowedSources.isEmpty

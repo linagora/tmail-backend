@@ -23,6 +23,7 @@ import java.io.InputStream
 import org.apache.james.jmap.api.model.UploadMetaData
 import reactor.core.scala.publisher.SMono
 
+/** The content is already in memory: reading it does not block. */
 case class DownloadedRemoteFile(contentType: Option[String], content: InputStream)
 
 trait RemoteFileDownloader {

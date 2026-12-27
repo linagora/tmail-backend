@@ -34,7 +34,9 @@ class UploadFromUrlConfigurationTest {
 
     assertThat(configuration.enabled).isFalse
     assertThat(configuration.allowedSources.asJava).isEmpty
-    assertThat(configuration.sourceResponseTimeout).isEqualTo(Duration.ofMinutes(1))
+    assertThat(configuration.sourceResponseTimeout).isEqualTo(Duration.ofSeconds(10))
+    assertThat(configuration.sourceTotalTimeout).isEqualTo(Duration.ofSeconds(30))
+    assertThat(configuration.maxConcurrentImports).isEqualTo(20)
     assertThat(configuration.sourceTrustAllSslCerts).isFalse
   }
 
@@ -74,6 +76,41 @@ class UploadFromUrlConfigurationTest {
     assertThatThrownBy(() => UploadFromUrlConfiguration.from(properties)).asInstanceOf[ThrowableAssert[Throwable]]
       .isInstanceOf(classOf[IllegalArgumentException])
       .hasMessage("requirement failed: `upload.from.url.source.response.timeout` must be strictly positive")
+  }
+
+  @Test
+  def shouldParseMaxConcurrentImports(): Unit = {
+    val properties = new PropertiesConfiguration()
+    properties.setProperty(UploadFromUrlConfiguration.MAX_CONCURRENT_IMPORTS_PROPERTY, "3")
+
+    assertThat(UploadFromUrlConfiguration.from(properties).maxConcurrentImports).isEqualTo(3)
+  }
+
+  @Test
+  def shouldRejectNonPositiveMaxConcurrentImports(): Unit = {
+    val properties = new PropertiesConfiguration()
+    properties.setProperty(UploadFromUrlConfiguration.MAX_CONCURRENT_IMPORTS_PROPERTY, "0")
+
+    assertThatThrownBy(() => UploadFromUrlConfiguration.from(properties))
+      .hasMessage("requirement failed: `upload.from.url.max.concurrent.imports` must be strictly positive")
+  }
+
+  @Test
+  def shouldParseSourceTotalTimeout(): Unit = {
+    val properties = new PropertiesConfiguration
+    properties.setProperty(UploadFromUrlConfiguration.SOURCE_TOTAL_TIMEOUT_PROPERTY, "10m")
+
+    assertThat(UploadFromUrlConfiguration.from(properties).sourceTotalTimeout).isEqualTo(Duration.ofMinutes(10))
+  }
+
+  @Test
+  def shouldRejectNonPositiveSourceTotalTimeout(): Unit = {
+    val properties = new PropertiesConfiguration
+    properties.setProperty(UploadFromUrlConfiguration.SOURCE_TOTAL_TIMEOUT_PROPERTY, "0s")
+
+    assertThatThrownBy(() => UploadFromUrlConfiguration.from(properties)).asInstanceOf[ThrowableAssert[Throwable]]
+      .isInstanceOf(classOf[IllegalArgumentException])
+      .hasMessage("requirement failed: `upload.from.url.source.total.timeout` must be strictly positive")
   }
 
   @Test
