@@ -35,7 +35,7 @@ import org.apache.james.jmap.core.{Invocation, JmapRfc8621Configuration, Session
 import org.apache.james.jmap.json.ResponseSerializer
 import org.apache.james.jmap.method.{InvocationWithContext, MethodRequiringAccountId}
 import org.apache.james.jmap.routes.SessionSupplier
-import org.apache.james.mailbox.MailboxSession
+import org.apache.james.mailbox.{CrossDomainAccess, MailboxSession}
 import org.apache.james.metrics.api.MetricFactory
 import org.apache.james.user.api.UsersRepository
 import org.apache.james.util.ReactorUtils
@@ -92,7 +92,7 @@ class TeamMailboxMemberSetMethod @Inject()(val teamMailboxRepository: TeamMailbo
       requestWithValidSyntax <- validateSyntax(parsingRequestResult)
       presentMembers <- retrievePresentMembers(requestWithValidSyntax)
       requestWithAuthorizationValidation <- validateAuthorizations(username, requestWithValidSyntax)
-      requestWithUserExistenceValidation <- validateUsersExist(requestWithAuthorizationValidation)
+      requestWithUserExistenceValidation <- validateUsersExist(requestWithAuthorizationValidation, presentMembers)
       validatedRequest <- validateNoChangeToManagers(requestWithUserExistenceValidation, presentMembers)
       result <- updateMembers(validatedRequest)
     } yield {
@@ -117,15 +117,31 @@ class TeamMailboxMemberSetMethod @Inject()(val teamMailboxRepository: TeamMailbo
       case validatedRequest: ParsingRequestSuccess => SMono.just(validatedRequest)
     }
 
-  private def validateUsersExist(request: ParsingRequestSuccess): SMono[ParsingRequestSuccess] =
+  private def validateUsersExist(request: ParsingRequestSuccess, presentMembers: Map[Username, TeamMailboxMember]): SMono[ParsingRequestSuccess] =
     SFlux.fromIterable(request.impactedUsers)
-      .concatMap(username => SMono(usersRepository.containsReactive(username))
+      .filter(username => !isRemovalOfAnotherDomainUser(request, username, presentMembers))
+      .concatMap(username => userExists(request.teamMailbox, username, presentMembers)
         .filter(userExist => !userExist)
         .map(_ => username))
       .collectSeq()
       .filter(usernames => usernames.nonEmpty)
       .flatMap(usernames => SMono.error(NonExistingUsers(request.teamMailbox, usernames)))
       .defaultIfEmpty(request)
+
+  // They may hold rights left on some folders without being a member any more: removed without a lookup, whether they exist
+  private def isRemovalOfAnotherDomainUser(request: ParsingRequestSuccess, username: Username, presentMembers: Map[Username, TeamMailboxMember]): Boolean =
+    request.membersUpdateToRemove.contains(username) &&
+      !CrossDomainAccess.isAllowed(username, request.teamMailbox.self) &&
+      !presentMembers.contains(username)
+
+  // A user of another domain can not become a member: reported as missing without a lookup, so that the answer does not tell
+  // whether they exist. The present members, that the manager already sees, can still be managed.
+  private def userExists(teamMailbox: TeamMailbox, username: Username, presentMembers: Map[Username, TeamMailboxMember]): SMono[Boolean] =
+    if (CrossDomainAccess.isAllowed(username, teamMailbox.self) || presentMembers.contains(username)) {
+      SMono(usersRepository.containsReactive(username)).map(_.booleanValue())
+    } else {
+      SMono.just(false)
+    }
 
   private def validateAuthorizations(username: Username, request: ParsingRequestSuccess): SMono[ParsingRequestSuccess] =
     SMono(teamMailboxRepository.memberRole(request.teamMailbox, username))

@@ -34,6 +34,7 @@ import org.apache.james.core.Domain;
 import org.apache.james.core.Username;
 import org.apache.james.domainlist.api.DomainList;
 import org.apache.james.domainlist.api.DomainListException;
+import org.apache.james.mailbox.CrossDomainAccess;
 import org.apache.james.mailbox.MailboxManager;
 import org.apache.james.mailbox.MailboxSession;
 import org.apache.james.mailbox.exception.DifferentDomainException;
@@ -497,8 +498,25 @@ public class TeamMailboxManagementRoutes implements Routes {
         assertNotProtectedUser(sender, teamMailbox, "managed as an extra sender");
     }
 
-    private void assertExistingUser(Username user, Supplier<HaltException> unmanagedDomainError) throws DomainListException, UsersRepositoryException {
+    private boolean isMember(Username user, TeamMailbox teamMailbox) {
+        return Flux.from(teamMailboxRepository.listMembers(teamMailbox))
+            .any(member -> member.username().equals(user))
+            .block();
+    }
+
+    private boolean hasExtraAcl(Username user, MailboxPath folder, MailboxSession session) throws MailboxException {
+        return mailboxManager.listRights(folder, session)
+            .getEntries()
+            .containsKey(MailboxACL.EntryKey.createUserEntryKey(user));
+    }
+
+    // Domain administrators can call these routes: the answer must not tell whether a user of another domain exists. A user
+    // who already has access is not checked, so that the rights granted before cross domain access was disabled can be reduced
+    private void assertExistingUser(Username user, TeamMailbox teamMailbox, Supplier<HaltException> unmanagedDomainError) throws DomainListException, UsersRepositoryException {
         Optional<Domain> domain = user.getDomainPart();
+        if (!CrossDomainAccess.isAllowed(user, teamMailbox.self())) {
+            throw unmanagedDomainError.get();
+        }
         if (domain.isEmpty() || !domainList.containsDomain(domain.get())) {
             throw unmanagedDomainError.get();
         }
@@ -520,11 +538,7 @@ public class TeamMailboxManagementRoutes implements Routes {
                 .message(aclUser.asString() + " is a system user and cannot be " + action)
                 .haltError();
         }
-        boolean isMember = Flux.from(teamMailboxRepository.listMembers(teamMailbox))
-            .map(member -> member.username().asString())
-            .any(aclUser.asString()::equals)
-            .block();
-        if (isMember) {
+        if (isMember(aclUser, teamMailbox)) {
             throw ErrorResponder.builder()
                 .statusCode(HttpStatus.BAD_REQUEST_400)
                 .type(ErrorResponder.ErrorType.INVALID_ARGUMENT)
@@ -598,7 +612,9 @@ public class TeamMailboxManagementRoutes implements Routes {
             MailboxSession session = mailboxManager.createSystemSession(teamMailbox.admin());
             try {
                 mailboxManager.getMailbox(teamMailbox.mailboxPath(folderName), session);
-                assertExistingUser(aclUser, () -> userOfDifferentDomainException(teamMailbox, aclUser));
+                if (!hasExtraAcl(aclUser, teamMailbox.mailboxPath(folderName), session)) {
+                    assertExistingUser(aclUser, teamMailbox, () -> userOfDifferentDomainException(teamMailbox, aclUser));
+                }
                 mailboxManager.applyRightsCommand(
                     teamMailbox.mailboxPath(folderName),
                     MailboxACL.command().forUser(aclUser).rights(rights).asReplacement(),
@@ -834,7 +850,9 @@ public class TeamMailboxManagementRoutes implements Routes {
             Username addUser = extractMemberUser(request);
             TeamMemberRole role = extractRole(request);
             TeamMailbox teamMailbox = extractExistingTeamMailbox(request);
-            assertExistingUser(addUser, () -> userOfDifferentDomainException(teamMailbox, addUser));
+            if (!isMember(addUser, teamMailbox)) {
+                assertExistingUser(addUser, teamMailbox, () -> userOfDifferentDomainException(teamMailbox, addUser));
+            }
             Mono.from(teamMailboxRepository.addMember(teamMailbox, TeamMailboxMember.of(addUser, role)))
                 .onErrorMap(TeamMailboxNotFoundException.class, e -> teamMailboxNotFoundException(teamMailbox, e))
                 .onErrorMap(TeamMailboxManagementRoutes::isCausedByDifferentDomain, e -> userOfDifferentDomainException(teamMailbox, addUser))
@@ -911,7 +929,7 @@ public class TeamMailboxManagementRoutes implements Routes {
 
             Username senderUser = extractExtraSender(request);
             assertNotProtectedExtraSender(senderUser, teamMailbox);
-            assertExistingUser(senderUser, () -> extraSenderOfDifferentDomainError(teamMailbox).haltError());
+            assertExistingUser(senderUser, teamMailbox, () -> extraSenderOfDifferentDomainError(teamMailbox).haltError());
 
             MailboxSession session = mailboxManager.createSystemSession(teamMailbox.admin());
             try {
