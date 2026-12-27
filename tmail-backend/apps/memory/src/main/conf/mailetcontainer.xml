@@ -35,6 +35,11 @@
 
     <processors>
         <processor state="root" enableJmx="true">
+            <!-- Warnings the clients display as coming from the server, set by CalDavCollect: never trust the ones of the sender -->
+            <mailet match="All" class="RemoveMimeHeader">
+                <name>X-TWP-Message</name>
+                <onMailetException>ignore</onMailetException>
+            </mailet>
             <!-- Set by the SuspiciousDisplayName and SuspiciousDomainInDisplayName matchers: never trust the ones of the sender.
                  First thing, so that a matcher placed anywhere sets them -->
             <mailet match="All" class="RemoveMimeHeader">

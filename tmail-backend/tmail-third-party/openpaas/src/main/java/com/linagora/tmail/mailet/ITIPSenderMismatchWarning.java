@@ -19,18 +19,13 @@
 package com.linagora.tmail.mailet;
 
 import java.io.StringReader;
-import java.util.Arrays;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
 
-import org.apache.commons.lang3.ArrayUtils;
-import org.apache.commons.lang3.StringUtils;
 import org.apache.james.core.MailAddress;
-import org.apache.james.mime4j.util.MimeUtil;
 import org.apache.mailet.AttributeName;
 import org.apache.mailet.AttributeUtils;
 import org.apache.mailet.AttributeValue;
@@ -49,7 +44,7 @@ import net.fortuna.ical4j.model.Calendar;
 /**
  * Adds a warning when an external sender is not aligned with the invitation's organizer.
  * Local domains rely on upstream sender authentication; REPLY messages are not invitations.
- * Incoming headers of this warning code are removed first so only the server supplies the warning.
+ * Incoming headers, whatever their warning code, are removed first so only the server supplies warnings.
  */
 public final class ITIPSenderMismatchWarning {
     public static final String TWP_MESSAGE_HEADER = "X-TWP-Message";
@@ -97,27 +92,13 @@ public final class ITIPSenderMismatchWarning {
         }
     }
 
-    // The warnings of this kind a mail holds on arrival were written by its sender
+    // Clients display any warning as coming from the server: the ones a mail holds on arrival were written by its sender
     private static boolean removeReceivedWarnings(MimeMessage message) throws MessagingException {
-        String[] twpMessages = ArrayUtils.nullToEmpty(message.getHeader(TWP_MESSAGE_HEADER));
-        List<String> othersWarnings = Arrays.stream(twpMessages)
-            .filter(value -> !isOwnWarning(value))
-            .toList();
-        if (othersWarnings.size() == twpMessages.length) {
+        if (message.getHeader(TWP_MESSAGE_HEADER) == null) {
             return false;
         }
         message.removeHeader(TWP_MESSAGE_HEADER);
-        for (String warning : othersWarnings) {
-            message.addHeader(TWP_MESSAGE_HEADER, warning);
-        }
         return true;
-    }
-
-    // The fields of a X-TWP-Message are space separated: level:<level> code:<code> <fallback text>
-    private static boolean isOwnWarning(String twpMessage) {
-        return Arrays.stream(StringUtils.split(MimeUtil.unfold(twpMessage)))
-            .limit(2)
-            .anyMatch(("code:" + WARNING_CODE)::equalsIgnoreCase);
     }
 
     private static Optional<Mismatch> firstMismatch(Mail mail, AttributeName sourceAttributeName, AlignmentMode alignmentMode, MailetContext mailetContext) {

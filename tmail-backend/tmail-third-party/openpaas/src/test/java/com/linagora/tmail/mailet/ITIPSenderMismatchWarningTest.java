@@ -35,6 +35,8 @@ import org.apache.mailet.MailetContext;
 import org.apache.mailet.base.test.FakeMail;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -253,16 +255,19 @@ class ITIPSenderMismatchWarningTest {
                 + " but was sent by " + EXTERNAL_SENDER + ".");
     }
 
-    @Test
-    void shouldKeepTheWarningsOfOtherCodes() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "level:info code:suspicious-sender From outside",
+        "level:info level:warn code:calendar-sender-mismatch Forged",
+        "=?utf-8?Q?level:warn_code:calendar-sender-mismatch_Forged?="})
+    void shouldRemoveAnyWarningASenderWrote(String forged) throws Exception {
         Mail mail = mailWithCalendar(ics(ImmutableMethod.REQUEST.getValue(), ORGANIZER), EXTERNAL_SENDER);
-        mail.getMessage().addHeader(ITIPSenderMismatchWarning.TWP_MESSAGE_HEADER, "level:info code:suspicious-sender From outside");
+        mail.getMessage().addHeader(ITIPSenderMismatchWarning.TWP_MESSAGE_HEADER, forged);
 
         apply(mail);
 
         assertThat(mail.getMessage().getHeader(ITIPSenderMismatchWarning.TWP_MESSAGE_HEADER))
-            .containsExactly("level:info code:suspicious-sender From outside",
-                "level:warn code:calendar-sender-mismatch This invitation is organized by " + ORGANIZER + " but was sent by " + EXTERNAL_SENDER + ".");
+            .containsExactly("level:warn code:calendar-sender-mismatch This invitation is organized by " + ORGANIZER + " but was sent by " + EXTERNAL_SENDER + ".");
     }
 
     @Test

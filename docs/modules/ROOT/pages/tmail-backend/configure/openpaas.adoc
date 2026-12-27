@@ -85,8 +85,9 @@ For an external sender, both `CalDavCollect` and `RestrictiveCalDavCollect` also
 `X-TWP-Message: level:warn code:calendar-sender-mismatch <fallback text>` for a client warning banner.
 The fallback text includes the sender and, when available, the organizer.
 +
-Local senders and `REPLY` messages are not flagged. Incoming `X-TWP-Message` headers with this
-warning code are removed before the server computes its warning; warnings with other codes are preserved.
+Local senders and `REPLY` messages are not flagged. Incoming `X-TWP-Message` headers, whatever their
+warning code, are removed before the server computes its warning. The default `mailetcontainer.xml` also removes them from
+every incoming email, first thing in the `root` processor.
 +
 Answering an invitation (`CalendarEvent/accept`, `maybe`, `reject`) imports it if missing from the user's calendar.
 Import requires a source email with a valid `From`. If the sender is not aligned with the organizer or its delegate,
