@@ -141,7 +141,7 @@ class DownloadAllRoutes @Inject()(@Named(InjectionKeys.RFC_8621) val authenticat
           respondDetails(response, ProblemDetails(status = NOT_FOUND, detail = "The resource could not be found"))
         case e =>
           LOGGER.error("Unexpected error upon download {}", request.uri(), e)
-          respondDetails(response, ProblemDetails(status = INTERNAL_SERVER_ERROR, detail = e.getMessage))
+          respondDetails(response, ProblemDetails(status = INTERNAL_SERVER_ERROR, detail = "Internal server error"))
       }
       .subscribeOn(ReactorUtils.BLOCKING_CALL_WRAPPER)
       .asJava()
