@@ -20,6 +20,12 @@ Concerned product: all TMail products with the Twake Space extension
 
 `PUT /domains/{domain}/team-mailboxes/{name}/space` now refuses `deletedAt` with `400`: a domain administrator could have a team mailbox purged at once. Scripts binding deleted spaces, like the one of the migration from the Twake Mail side service below, must use `PUT /spaces/bindings/{domain}/{name}`, with the same body. If a proxy in front of WebAdmin opens routes to domain administrators, do not open the ones under `/spaces`.
 
+### X-SMIME-Status is removed in the root processor
+
+Concerned product: all TMail products
+
+The shipped `mailetcontainer.xml` now removes the `X-SMIME-Status` header of incoming emails first thing in the `root` processor instead of the `transport` one, so that no mailet runs with the value of the sender, and a `SMIMECheckSignature` can be placed anywhere. Deployments with their own `mailetcontainer.xml` should move this `RemoveMimeHeader` too. A message written straight into a mailbox (IMAP `APPEND`, JMAP `Email/import`) does not go through the mailet container and keeps its header.
+
 ### X-TWP-Message warnings of the senders are removed
 
 Concerned product: all TMail products

@@ -36,6 +36,12 @@
 
     <processors>
         <processor state="root" enableJmx="true">
+            <!-- Verdict of SMIMECheckSignature, which clients display next to the sender: never trust the one of the sender.
+                 First thing, so that a SMIMECheckSignature placed anywhere sets it -->
+            <mailet match="All" class="RemoveMimeHeader">
+                <name>X-SMIME-Status</name>
+                <onMailetException>ignore</onMailetException>
+            </mailet>
             <!-- Warnings the clients display as coming from the server, set by CalDavCollect: never trust the ones of the sender -->
             <mailet match="All" class="RemoveMimeHeader">
                 <name>X-TWP-Message</name>
@@ -96,10 +102,6 @@
             </mailet>
             <mailet match="All" class="RemoveMimeHeader">
                 <name>bcc</name>
-                <onMailetException>ignore</onMailetException>
-            </mailet>
-            <mailet match="All" class="RemoveMimeHeader">
-                <name>X-SMIME-Status</name>
                 <onMailetException>ignore</onMailetException>
             </mailet>
             <mailet match="All" class="RecipientRewriteTable">

@@ -39,6 +39,12 @@
                 <name>X-TWP-Message</name>
                 <onMailetException>ignore</onMailetException>
             </mailet>
+            <!-- Verdict of SMIMECheckSignature, which clients display next to the sender: never trust the one of the sender.
+                 First thing, so that a SMIMECheckSignature placed anywhere sets it -->
+            <mailet match="All" class="RemoveMimeHeader">
+                <name>X-SMIME-Status</name>
+                <onMailetException>ignore</onMailetException>
+            </mailet>
             <mailet match="All" class="PostmasterAlias"/>
             <mailet match="RelayLimit=30" class="Null"/>
             <mailet match="All" class="ToProcessor">
@@ -67,10 +73,6 @@
 
             <mailet match="All" class="RemoveMimeHeader">
                 <name>bcc</name>
-                <onMailetException>ignore</onMailetException>
-            </mailet>
-            <mailet match="All" class="RemoveMimeHeader">
-                <name>X-SMIME-Status</name>
                 <onMailetException>ignore</onMailetException>
             </mailet>
             <mailet match="All" class="RecipientRewriteTable">
