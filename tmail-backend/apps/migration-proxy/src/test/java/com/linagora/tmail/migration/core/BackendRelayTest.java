@@ -34,6 +34,9 @@ import java.util.concurrent.CompletableFuture;
 
 import org.apache.james.metrics.tests.RecordingMetricFactory;
 import org.apache.james.protocols.api.ProxyInformation;
+import org.apache.james.protocols.netty.ConnectionLimitUpstreamHandler;
+import org.apache.james.protocols.netty.ConnectionPerIpLimitUpstreamHandler;
+import org.apache.james.protocols.netty.HandlerConstants;
 import org.apache.james.util.Host;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -186,6 +189,71 @@ class BackendRelayTest {
         }
     }
 
+    @Test
+    void shouldNotBufferWhatASlowClientDidNotReadYet() throws Exception {
+        int payloadSize = 64 * 1024 * 1024;
+        backend = new StubBackendServer("* OK backend ready")
+            .reply(LOGIN_PREFIX, ImapBackendDialog.PROXY_TAG + " OK LOGIN completed")
+            .replyThenClose("a1 FETCH", "x".repeat(payloadSize));
+        Backend target = new Backend("new", Host.from("127.0.0.1", backend.start()), false, false, false, Optional.empty());
+
+        try (Socket clientSocket = new Socket("127.0.0.1", startClientFacingServer())) {
+            Channel clientChannel = acceptedClientChannel.get();
+            relay.takeOverClient(clientChannel, authenticate(clientChannel, target), target);
+            clientSocket.getOutputStream().write("a1 FETCH\r\n".getBytes(StandardCharsets.UTF_8));
+
+            await().atMost(Duration.ofSeconds(10)).until(() -> !clientChannel.isWritable());
+            await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(5))
+                .untilAsserted(() -> assertThat(clientChannel.bytesBeforeWritable()).isLessThan(1024 * 1024));
+
+            // Nothing is lost once the client reads, the backend closing included
+            assertThat(clientSocket.getInputStream().transferTo(OutputStream.nullOutputStream()))
+                .isEqualTo(payloadSize + "\r\n".length());
+        }
+    }
+
+    @Test
+    void shouldCloseAClientThatStoppedReading() throws Exception {
+        relay = new BackendRelay(new MigrationProxyMetrics(new RecordingMetricFactory()), Duration.ofSeconds(1));
+        backend = new StubBackendServer("* OK backend ready")
+            .reply(LOGIN_PREFIX, ImapBackendDialog.PROXY_TAG + " OK LOGIN completed")
+            .replyThenClose("a1 FETCH", "x".repeat(64 * 1024 * 1024));
+        Backend target = new Backend("new", Host.from("127.0.0.1", backend.start()), false, false, false, Optional.empty());
+
+        try (Socket clientSocket = new Socket("127.0.0.1", startClientFacingServer())) {
+            Channel clientChannel = acceptedClientChannel.get();
+            Channel backendChannel = authenticate(clientChannel, target);
+            relay.takeOverClient(clientChannel, backendChannel, target);
+            clientSocket.getOutputStream().write("a1 FETCH\r\n".getBytes(StandardCharsets.UTF_8));
+
+            await().atMost(Duration.ofSeconds(10))
+                .until(() -> !clientChannel.isOpen() && !backendChannel.isOpen());
+        }
+    }
+
+    @Test
+    void takeOverShouldKeepCountingTheConnectionInTheConnectionLimits() throws Exception {
+        backend = new StubBackendServer("* OK backend ready")
+            .reply(LOGIN_PREFIX, ImapBackendDialog.PROXY_TAG + " OK LOGIN completed");
+        Backend target = new Backend("new", Host.from("127.0.0.1", backend.start()), false, false, false, Optional.empty());
+
+        try (Socket clientSocket = new Socket("127.0.0.1", startClientFacingServer())) {
+            Channel clientChannel = acceptedClientChannel.get();
+            relay.takeOverClient(clientChannel, authenticate(clientChannel, target), target);
+
+            assertThat(clientChannel.pipeline().names())
+                .contains(HandlerConstants.CONNECTION_LIMIT_HANDLER, HandlerConstants.CONNECTION_LIMIT_PER_IP_HANDLER)
+                .doesNotContain("framer", "coreHandler");
+        }
+    }
+
+    private Channel authenticate(Channel clientChannel, Backend target) {
+        return relay.connectAndAuthenticate(clientChannel,
+                new BackendRelay.RelayRequest(target, () -> new ImapBackendDialog("bob@domain.tld", "secret"),
+                    Optional.empty(), Duration.ofSeconds(10), Optional.empty()))
+            .orElseThrow();
+    }
+
     private int startClientFacingServer() throws InterruptedException {
         clientFacingServer = new ServerBootstrap()
             .group(clientFacingGroup)
@@ -194,6 +262,10 @@ class BackendRelayTest {
                 @Override
                 protected void initChannel(SocketChannel channel) {
                     // Mimic the James protocol pipeline the relay strips on takeover.
+                    ConnectionLimitUpstreamHandler.forCount(10)
+                        .ifPresent(handler -> channel.pipeline().addLast(HandlerConstants.CONNECTION_LIMIT_HANDLER, handler));
+                    ConnectionPerIpLimitUpstreamHandler.forCount(10)
+                        .ifPresent(handler -> channel.pipeline().addLast(HandlerConstants.CONNECTION_LIMIT_PER_IP_HANDLER, handler));
                     channel.pipeline().addLast("framer", new LineBasedFrameDecoder(65536, false, false));
                     channel.pipeline().addLast("coreHandler", new ChannelInboundHandlerAdapter());
                     acceptedClientChannel.complete(channel);
