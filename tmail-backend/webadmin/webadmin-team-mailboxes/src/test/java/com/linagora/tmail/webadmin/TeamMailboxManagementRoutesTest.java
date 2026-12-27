@@ -59,6 +59,7 @@ import org.apache.james.mailbox.model.MailboxMetaData;
 import org.apache.james.mailbox.model.MailboxPath;
 import org.apache.james.mailbox.model.search.MailboxQuery;
 import org.apache.james.mailbox.store.StoreSubscriptionManager;
+import org.apache.james.mailbox.store.mail.MailboxMapper;
 import org.apache.james.rrt.api.MappingConflictException;
 import org.apache.james.rrt.api.RecipientRewriteTableConfiguration;
 import org.apache.james.rrt.lib.MappingSource;
@@ -123,6 +124,8 @@ public class TeamMailboxManagementRoutesTest {
         );
     }
 
+    private static final Domain OTHER_MANAGED_DOMAIN = Domain.of("other-managed.tld");
+
     private WebAdminServer webAdminServer;
     private TeamMailboxRepositoryImpl teamMailboxRepository;
     private InMemoryMailboxManager mailboxManager;
@@ -137,6 +140,7 @@ public class TeamMailboxManagementRoutesTest {
         MemoryDomainList domainList = new MemoryDomainList(dnsService);
         domainList.configure(DomainListConfiguration.DEFAULT);
         domainList.addDomain(TEAM_MAILBOX_DOMAIN);
+        domainList.addDomain(OTHER_MANAGED_DOMAIN);
         recipientRewriteTable.setDomainList(domainList);
         recipientRewriteTable.setConfiguration(RecipientRewriteTableConfiguration.DEFAULT_ENABLED);
         usersRepository = MemoryUsersRepository.withVirtualHosting(domainList);
@@ -171,6 +175,25 @@ public class TeamMailboxManagementRoutesTest {
     @AfterEach
     void tearDown() {
         webAdminServer.destroy();
+    }
+
+    // Bypasses the right manager: a grant made while cross domain access was allowed
+    private void storeRights(MailboxPath path, Username user, MailboxACL.Rfc4314Rights rights) {
+        MailboxMapper mapper = mailboxManager.getMapperFactory()
+            .getMailboxMapper(mailboxManager.createSystemSession(TEAM_MAILBOX.owner()));
+        mapper.findMailboxByPath(path)
+            .flatMap(mailbox -> mapper.updateACL(mailbox, MailboxACL.command().forUser(user).rights(rights).asAddition()))
+            .block();
+    }
+
+    private void copyRights(Username from, Username to) throws Exception {
+        MailboxSession session = mailboxManager.createSystemSession(TEAM_MAILBOX.owner());
+        for (MailboxPath path : mailboxManager.list(session)) {
+            MailboxACL.Rfc4314Rights rights = mailboxManager.listRights(path, session).getEntries().get(MailboxACL.EntryKey.createUserEntryKey(from));
+            if (rights != null) {
+                storeRights(path, to, rights);
+            }
+        }
     }
 
     @Nested
@@ -732,6 +755,23 @@ public class TeamMailboxManagementRoutesTest {
         }
 
         @Test
+        void addMemberShouldReduceTheRoleOfAPresentManagerOfAnotherDomain() throws Exception {
+            Username manager = Username.of("eve@other-managed.tld");
+            Mono.from(teamMailboxRepository.createTeamMailbox(TEAM_MAILBOX)).block();
+            Mono.from(teamMailboxRepository.addMember(TEAM_MAILBOX, TeamMailboxMember.asManager(BOB))).block();
+            copyRights(BOB, manager);
+
+            given()
+                .queryParam("role", "member")
+                .put("/" + manager.asString())
+            .then()
+                .statusCode(NO_CONTENT_204);
+
+            assertThat(Flux.from(teamMailboxRepository.listMembers(TEAM_MAILBOX)).collectList().block())
+                .contains(TeamMailboxMember.asMember(manager));
+        }
+
+        @Test
         void addMemberShouldReturnNotFoundWhenUserDoesNotExist() {
             Mono.from(teamMailboxRepository.createTeamMailbox(TEAM_MAILBOX)).block();
             Map<String, Object> errors = given()
@@ -840,6 +880,19 @@ public class TeamMailboxManagementRoutesTest {
                 .containsEntry("statusCode", BAD_REQUEST_400)
                 .containsEntry("type", "InvalidArgument")
                 .containsEntry("message", "olivia@example.org does not belong to the domain of the team mailbox " + TEAM_MAILBOX.self().asString());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"existing@other-managed.tld", "missing@other-managed.tld"})
+        void addMemberShouldNotTellWhetherAUserOfAnotherManagedDomainExists(String user) throws Exception {
+            usersRepository.addUser(Username.of("existing@other-managed.tld"), "secret");
+            Mono.from(teamMailboxRepository.createTeamMailbox(TEAM_MAILBOX)).block();
+
+            given()
+                .put("/" + user)
+            .then()
+                .statusCode(BAD_REQUEST_400)
+                .body("message", is(user + " does not belong to the domain of the team mailbox " + TEAM_MAILBOX.self().asString()));
         }
 
         @Test
@@ -1837,6 +1890,36 @@ public class TeamMailboxManagementRoutesTest {
         }
 
         @Test
+        void setExtraAclUserShouldReduceTheRightsOfAPresentUserOfAnotherDomain() throws Exception {
+            Username user = Username.of("eve@other-managed.tld");
+            Mono.from(teamMailboxRepository.createTeamMailbox(TEAM_MAILBOX)).block();
+            storeRights(TEAM_MAILBOX.inboxPath(), user, MailboxACL.Rfc4314Rights.deserialize("lrs"));
+
+            given()
+                .body("lr")
+                .put("/extraAcl/" + user.asString())
+            .then()
+                .statusCode(NO_CONTENT_204);
+
+            assertThat(mailboxManager.listRights(TEAM_MAILBOX.inboxPath(), mailboxManager.createSystemSession(TEAM_MAILBOX.admin())).getEntries())
+                .containsEntry(MailboxACL.EntryKey.createUserEntryKey(user), MailboxACL.Rfc4314Rights.deserialize("lr"));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"existing@other-managed.tld", "missing@other-managed.tld"})
+        void setExtraAclUserShouldNotTellWhetherAUserOfAnotherManagedDomainExists(String user) throws Exception {
+            Mono.from(teamMailboxRepository.createTeamMailbox(TEAM_MAILBOX)).block();
+            usersRepository.addUser(Username.of("existing@other-managed.tld"), "secret");
+
+            given()
+                .body("lr")
+                .put("/extraAcl/" + user)
+            .then()
+                .statusCode(BAD_REQUEST_400)
+                .body("message", is(user + " does not belong to the domain of the team mailbox " + TEAM_MAILBOX.self().asString()));
+        }
+
+        @Test
         void setExtraAclUserShouldReturn400WhenUserHasNoDomain() {
             Mono.from(teamMailboxRepository.createTeamMailbox(TEAM_MAILBOX)).block();
 
@@ -2519,6 +2602,19 @@ public class TeamMailboxManagementRoutesTest {
                 .containsEntry("statusCode", BAD_REQUEST_400)
                 .containsEntry("type", "InvalidArgument")
                 .containsEntry("message", "Extra senders must belong to " + TEAM_MAILBOX_DOMAIN.asString());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"existing@other-managed.tld", "missing@other-managed.tld"})
+        void addExtraSenderShouldNotTellWhetherAUserOfAnotherManagedDomainExists(String user) throws Exception {
+            usersRepository.addUser(Username.of("existing@other-managed.tld"), "secret");
+            Mono.from(teamMailboxRepository.createTeamMailbox(TEAM_MAILBOX)).block();
+
+            given()
+                .put("/" + user)
+            .then()
+                .statusCode(BAD_REQUEST_400)
+                .body("message", is("Extra senders must belong to " + TEAM_MAILBOX_DOMAIN.asString()));
         }
 
         @Test
