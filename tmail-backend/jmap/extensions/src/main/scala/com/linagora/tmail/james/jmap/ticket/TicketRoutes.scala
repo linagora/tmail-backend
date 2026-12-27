@@ -174,7 +174,7 @@ class TicketRoutes @Inject() (@Named(InjectionKeys.RFC_8621) val authenticator: 
     case e =>
       LOGGER.error("Unexpected error upon uploads", e)
       respondDetails(response,
-        ProblemDetails(status = INTERNAL_SERVER_ERROR, detail = e.getMessage),
+        ProblemDetails(status = INTERNAL_SERVER_ERROR, detail = "Internal server error"),
         INTERNAL_SERVER_ERROR)
   }
 

@@ -95,7 +95,7 @@ class PublicAssetRoutes @Inject()(val publicAssetRepository: PublicAssetReposito
         case _: PublicAssetNotFoundException => returnNotFound(request, response)
         case e =>
           LOGGER.error("Unexpected error upon downloading public asset {}", request.uri(), e)
-          respondDetails(response, ProblemDetails(status = INTERNAL_SERVER_ERROR, detail = e.getMessage), INTERNAL_SERVER_ERROR)
+          respondDetails(response, ProblemDetails(status = INTERNAL_SERVER_ERROR, detail = "Internal server error"), INTERNAL_SERVER_ERROR)
       }
       .subscribeOn(ReactorUtils.BLOCKING_CALL_WRAPPER)
       .asJava()

@@ -107,7 +107,7 @@ class LinagoraServicesDiscoveryRoutes @Inject()(val servicesDiscoveryConfigurati
         case e =>
           LOGGER.error("Unexpected error upon service discovering", e)
           respondDetails(response,
-            ProblemDetails(status = INTERNAL_SERVER_ERROR, detail = e.getMessage), INTERNAL_SERVER_ERROR)
+            ProblemDetails(status = INTERNAL_SERVER_ERROR, detail = "Internal server error"), INTERNAL_SERVER_ERROR)
       }
 
   private def respondDetails(httpServerResponse: HttpServerResponse, problemDetails: ProblemDetails, statusCode: HttpResponseStatus): Mono[Void] =

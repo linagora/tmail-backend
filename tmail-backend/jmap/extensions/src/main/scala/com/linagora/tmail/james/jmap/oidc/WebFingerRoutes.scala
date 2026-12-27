@@ -162,7 +162,7 @@ class WebFingerRoutes @Inject()(configuration: WebFingerConfiguration) extends J
     case e =>
       LOGGER.error("Unexpected error upon WebFinger resolution", e)
       respondDetails(response,
-        ProblemDetails(status = INTERNAL_SERVER_ERROR, detail = e.getMessage),
+        ProblemDetails(status = INTERNAL_SERVER_ERROR, detail = "Internal server error"),
         INTERNAL_SERVER_ERROR)
   }
 
