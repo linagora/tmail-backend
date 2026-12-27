@@ -31,6 +31,7 @@ import org.apache.james.events.EventBus;
 import org.apache.james.events.RegistrationKey;
 import org.reactivestreams.Publisher;
 
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.linagora.tmail.james.jmap.model.Color;
 import com.linagora.tmail.james.jmap.model.ColorUpdate;
@@ -61,25 +62,37 @@ public class PostgresLabelRepository implements LabelRepository {
 
     @Override
     public Publisher<Label> addLabel(Username username, LabelCreationRequest labelCreationRequest) {
-        return labelDAO(username)
-            .insert(username, labelCreationRequest.toLabel())
-            .flatMap(label -> dispatch(new LabelCreated(Event.EventId.random(), username, label))
-                .thenReturn(label));
+        return addLabels(username, ImmutableList.of(labelCreationRequest));
     }
 
     @Override
     public Publisher<Void> addLabel(Username username, Label label) {
-        return labelDAO(username)
-            .insert(username, label)
-            .then(dispatch(new LabelCreated(Event.EventId.random(), username, label)))
+        return Mono.from(LabelLimit.assertCanAdd(listLabels(username), ImmutableList.of(label)))
+            .then(insert(username, label))
             .then();
     }
 
     @Override
     public Publisher<Label> addLabels(Username username, Collection<LabelCreationRequest> labelCreationRequests) {
+        ImmutableList<Label> labels = labelCreationRequests.stream()
+            .map(LabelCreationRequest::toLabel)
+            .collect(ImmutableList.toImmutableList());
 
-        return Flux.fromIterable(labelCreationRequests)
-            .concatMap(labelCreationRequest -> Mono.from(addLabel(username, labelCreationRequest)));
+        return Mono.from(LabelLimit.assertCanAdd(listLabels(username), labels))
+            .thenMany(Flux.fromIterable(labels)
+                .concatMap(label -> insert(username, label)));
+    }
+
+    @Override
+    public Publisher<Void> addLabelIgnoringLimit(Username username, Label label) {
+        return insert(username, label).then();
+    }
+
+    private Mono<Label> insert(Username username, Label label) {
+        return labelDAO(username)
+            .insert(username, label)
+            .then(dispatch(new LabelCreated(Event.EventId.random(), username, label)))
+            .thenReturn(label);
     }
 
     @Override

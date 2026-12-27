@@ -45,6 +45,6 @@ class LabelUsernameChangeTaskStep @Inject() (labelRepository: LabelRepository) e
     if (newUserKeywords.contains(label.keyword)) {
       SMono.empty
     } else {
-      SMono(labelRepository.addLabel(newUsername, label)).`then`()
+      SMono(labelRepository.addLabelIgnoringLimit(newUsername, label)).`then`()
     }
 }

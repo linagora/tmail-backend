@@ -23,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.IntStream;
 import java.util.concurrent.TimeUnit;
 
 import org.apache.james.GuiceJamesServer;
@@ -47,6 +48,7 @@ import com.google.inject.multibindings.Multibinder;
 import com.linagora.tmail.james.app.MemoryConfiguration;
 import com.linagora.tmail.james.app.MemoryServer;
 import com.linagora.tmail.james.common.probe.JmapGuiceLabelProbe;
+import com.linagora.tmail.james.jmap.label.LabelLimit;
 import com.linagora.tmail.james.jmap.model.Color;
 import com.linagora.tmail.james.jmap.model.DisplayName;
 import com.linagora.tmail.james.jmap.model.Label;
@@ -184,6 +186,18 @@ class IMAPLabelIntegrationTest {
         assertThat(server.getProbe(JmapGuiceLabelProbe.class).listLabels(ALICE))
             .singleElement()
             .satisfies(label -> assertThat(label.keyword()).isEqualTo("work"));
+    }
+
+    @Test
+    void createShouldFailWhenTheUserHasTheMaximumCountOfLabels(GuiceJamesServer server) throws Exception {
+        IntStream.range(0, LabelLimit.MAX_LABELS_PER_USER())
+            .forEach(i -> createLabel(server, ALICE, "Label " + i, null, false));
+
+        TestIMAPClient client = aliceClient();
+        assertThat(client.sendCommand("X-TMAIL-LABEL-CREATE \"Work\""))
+            .contains("NO X-TMAIL-LABEL-CREATE A user can not have more than 1000 labels");
+        assertThat(client.sendCommand("X-TMAIL-LABEL-CREATE \"Work\" NIL \"work\""))
+            .contains("NO X-TMAIL-LABEL-CREATE A user can not have more than 1000 labels");
     }
 
     @Test

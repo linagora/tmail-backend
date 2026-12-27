@@ -21,7 +21,7 @@ package com.linagora.tmail.james.jmap.label
 import java.io.FileNotFoundException
 import java.util
 
-import com.google.common.collect.ImmutableSet
+import com.google.common.collect.{ImmutableList, ImmutableSet}
 import com.google.inject.multibindings.Multibinder
 import com.google.inject.name.Named
 import com.google.inject.{AbstractModule, Provides, Scopes}
@@ -36,25 +36,32 @@ import org.apache.james.utils.PropertiesProvider
 import org.reactivestreams.Publisher
 import reactor.core.scala.publisher.{SFlux, SMono}
 
-import scala.jdk.CollectionConverters.CollectionHasAsScala
+import scala.jdk.CollectionConverters._
 
 class CassandraLabelRepository @Inject()(dao: CassandraLabelDAO, @Named("TMAIL_EVENT_BUS") eventBus: EventBus) extends LabelRepository {
   private val NO_REGISTRATION_KEYS: util.Set[RegistrationKey] = ImmutableSet.of
 
   override def addLabel(username: Username, labelCreationRequest: LabelCreationRequest): Publisher[Label] =
-    SMono.fromPublisher(dao.insert(username, labelCreationRequest.toLabel))
-      .flatMap(label =>
-        dispatch(LabelCreated(Event.EventId.random(), username, label))
-          .`then`(SMono.just(label)))
+    addLabels(username, ImmutableList.of(labelCreationRequest))
 
   override def addLabel(username: Username, label: Label): Publisher[Void] =
-    dao.insert(username, label)
-      .`then`(dispatch(LabelCreated(Event.EventId.random(), username, label)))
+    LabelLimit.assertCanAdd(dao.selectAll(username), ImmutableList.of(label))
+      .`then`(insert(username, label))
+      .`then`(SMono.empty)
+
+  override def addLabelIgnoringLimit(username: Username, label: Label): Publisher[Void] =
+    insert(username, label)
       .`then`(SMono.empty)
 
   override def addLabels(username: Username, labelCreationRequests: java.util.Collection[LabelCreationRequest]): Publisher[Label] =
-    SFlux.fromIterable(labelCreationRequests.asScala)
-      .concatMap(addLabel(username, _))
+    SMono.fromCallable(() => labelCreationRequests.asScala.map(_.toLabel).toSeq)
+      .flatMapMany(labels => LabelLimit.assertCanAdd(dao.selectAll(username), labels.asJava)
+        .thenMany(SFlux.fromIterable(labels).concatMap(insert(username, _))))
+
+  private def insert(username: Username, label: Label): SMono[Label] =
+    dao.insert(username, label)
+      .`then`(dispatch(LabelCreated(Event.EventId.random(), username, label)))
+      .`then`(SMono.just(label))
 
   override def updateLabel(username: Username, labelId: LabelId, newDisplayName: Option[DisplayName], newColor: Option[ColorUpdate], newDescription: Option[DescriptionUpdate]): Publisher[Void] =
     dao.selectOne(username, labelId.toKeyword)

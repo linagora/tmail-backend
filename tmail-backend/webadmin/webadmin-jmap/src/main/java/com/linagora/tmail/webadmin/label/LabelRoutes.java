@@ -44,6 +44,7 @@ import com.linagora.tmail.james.jmap.model.DisplayName;
 import com.linagora.tmail.james.jmap.model.Label;
 import com.linagora.tmail.james.jmap.model.LabelId;
 import com.linagora.tmail.james.jmap.model.LabelNotFoundException;
+import com.linagora.tmail.james.jmap.model.TooManyLabelsException;
 
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -108,16 +109,27 @@ public class LabelRoutes implements Routes {
         assertUserExists(username);
         CreateLabelRequest body = createExtractor.parse(request.body());
 
-        Label created = body.validatedKeyword()
+        try {
+            Label created = addLabel(username, body);
+            response.status(HttpStatus.CREATED_201);
+            return LabelDTO.from(created);
+        } catch (TooManyLabelsException e) {
+            throw ErrorResponder.builder()
+                .statusCode(HttpStatus.BAD_REQUEST_400)
+                .type(ErrorResponder.ErrorType.INVALID_ARGUMENT)
+                .message(e.getMessage())
+                .haltError();
+        }
+    }
+
+    private Label addLabel(Username username, CreateLabelRequest body) {
+        return body.validatedKeyword()
             .map(keyword -> {
                 Label label = body.asLabel();
                 Mono.from(labelRepository.addLabel(username, label)).block();
                 return label;
             })
             .orElseGet(() -> Mono.from(labelRepository.addLabel(username, body.toCreationRequest())).block());
-
-        response.status(HttpStatus.CREATED_201);
-        return LabelDTO.from(created);
     }
 
     private void updateLabel(Request request) throws UsersRepositoryException, JsonExtractException {

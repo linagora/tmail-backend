@@ -29,6 +29,9 @@ trait LabelRepository {
 
   def addLabel(username: Username, label: Label): Publisher[Void]
 
+  /** For the labels the server adds by itself, migrating or provisioning a user: {@link LabelLimit} does not apply. */
+  def addLabelIgnoringLimit(username: Username, label: Label): Publisher[Void]
+
   def addLabels(username: Username, labelCreationRequests: util.Collection[LabelCreationRequest]): Publisher[Label]
 
   def updateLabel(username: Username, labelId: LabelId, newDisplayName: Option[DisplayName] = None, newColor: Option[ColorUpdate] = None, newDescription: Option[DescriptionUpdate] = None): Publisher[Void]

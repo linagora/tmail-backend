@@ -32,6 +32,7 @@ import static org.hamcrest.Matchers.is;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.util.Collections;
 import java.util.Optional;
 
 import org.apache.james.core.Username;
@@ -49,6 +50,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import com.linagora.tmail.james.jmap.label.LabelLimit;
 import com.linagora.tmail.james.jmap.label.LabelRepository;
 import com.linagora.tmail.james.jmap.label.MemoryLabelRepository;
 import com.linagora.tmail.james.jmap.model.Color;
@@ -58,6 +60,7 @@ import com.linagora.tmail.james.jmap.model.LabelCreationRequest;
 import com.linagora.tmail.james.jmap.model.LabelDescription;
 
 import io.restassured.RestAssured;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import scala.Option;
 import scala.Option$;
@@ -211,6 +214,22 @@ class LabelRoutesTest {
             assertThatJson(response).node("displayName").isEqualTo("\"Work\"");
             assertThatJson(response).node("color").isEqualTo("\"#ff0000\"");
             assertThatJson(response).node("description").isEqualTo("\"work emails\"");
+        }
+
+        @Test
+        void createLabelReturns400WhenTheUserHasTheMaximumCountOfLabels() {
+            Flux.from(labelRepository.addLabels(BOB, Collections.nCopies(LabelLimit.MAX_LABELS_PER_USER(),
+                    new LabelCreationRequest(new DisplayName("Label"), noColor(), noDescription(), false))))
+                .blockLast();
+
+            given()
+                .contentType(JSON)
+                .body("{\"displayName\": \"Work\"}")
+            .when()
+                .post(BOB_LABELS_PATH)
+            .then()
+                .statusCode(BAD_REQUEST_400)
+                .body("message", is("A user can not have more than 1000 labels"));
         }
 
         @Test
