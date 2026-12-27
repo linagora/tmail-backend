@@ -34,10 +34,15 @@ import org.apache.james.protocols.netty.HandlerConstants;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.google.common.annotations.VisibleForTesting;
+import com.google.common.collect.ImmutableSet;
+
 import io.netty.bootstrap.Bootstrap;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.Channel;
+import io.netty.channel.ChannelFuture;
+import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelInitializer;
@@ -48,6 +53,7 @@ import io.netty.channel.socket.nio.NioSocketChannel;
 import io.netty.handler.codec.LineBasedFrameDecoder;
 import io.netty.handler.ssl.SslContext;
 import io.netty.handler.ssl.SslHandler;
+import io.netty.handler.timeout.WriteTimeoutHandler;
 import io.netty.util.CharsetUtil;
 
 /**
@@ -69,12 +75,26 @@ public class BackendRelay {
     private static final Logger LOGGER = LoggerFactory.getLogger(BackendRelay.class);
     private static final int MAX_LINE_LENGTH = 65536;
     private static final String CRLF = "\r\n";
+    private static final ImmutableSet<String> HANDLERS_KEPT_WHILE_RELAYING = ImmutableSet.of(
+        HandlerConstants.SSL_HANDLER,
+        HandlerConstants.CONNECTION_LIMIT_HANDLER,
+        HandlerConstants.CONNECTION_LIMIT_PER_IP_HANDLER);
+
+    // Each write is at most one read of the other side: only a peer that stopped reading takes this long
+    private static final Duration STALLED_WRITE_TIMEOUT = Duration.ofMinutes(5);
 
     private final MigrationProxyMetrics metrics;
+    private final Duration stalledWriteTimeout;
 
     @jakarta.inject.Inject
     public BackendRelay(MigrationProxyMetrics metrics) {
+        this(metrics, STALLED_WRITE_TIMEOUT);
+    }
+
+    @VisibleForTesting
+    BackendRelay(MigrationProxyMetrics metrics, Duration stalledWriteTimeout) {
         this.metrics = metrics;
+        this.stalledWriteTimeout = stalledWriteTimeout;
     }
 
     /**
@@ -158,10 +178,17 @@ public class BackendRelay {
             // forwards each inbound buffer to the backend raw. We deliberately do not re-frame the client
             // stream by lines - a LineBasedFrameDecoder capped at MAX_LINE_LENGTH would reject large IMAP
             // literals (e.g. a multi-megabyte APPEND) that legitimately carry no CRLF for many bytes.
-            clientChannel.pipeline().addLast(new RelayHandler(backendChannel,
+            installRelay(clientChannel, new RelayHandler(backendChannel,
                 bytes -> metrics.recordBytesToBackend(backend, bytes)));
             clientChannel.config().setAutoRead(true);
         });
+    }
+
+    // A channel that stopped reading pauses the reads of its peer, whose closing then goes unnoticed: the write timeout
+    // closes both, or they would be held, and counted in the connection limits, for as long as the channel stays open
+    private void installRelay(Channel channel, RelayHandler relayHandler) {
+        channel.pipeline().addLast(new WriteTimeoutHandler(stalledWriteTimeout.toMillis(), TimeUnit.MILLISECONDS));
+        channel.pipeline().addLast(relayHandler);
     }
 
     private void runOnEventLoop(Channel channel, Runnable runnable) {
@@ -224,7 +251,7 @@ public class BackendRelay {
         private void activateBackendSide(Channel backendChannel) {
             backendChannel.pipeline().remove("framer");
             backendChannel.pipeline().remove("handshake");
-            backendChannel.pipeline().addLast(new RelayHandler(clientChannel,
+            installRelay(backendChannel, new RelayHandler(clientChannel,
                 bytes -> metrics.recordBytesToClient(backend, bytes)));
             result.complete(backendChannel);
         }
@@ -298,12 +325,13 @@ public class BackendRelay {
      * Turns the protocol server pipeline into a bare byte pipe. Every inbound decoder / protocol handler
      * (the IMAP {@code requestDecoder} that would parse the relayed bytes into an {@code ImapMessage}, the
      * framer, the timeout and core handlers, ...) would otherwise consume or transform the raw stream, so
-     * we drop them all and keep only the SSL handler (when TLS is in use) below our {@link RelayHandler}.
+     * we drop them all and keep only, below our {@link RelayHandler}, the SSL handler (when TLS is in use) and the
+     * connection limits, which need to see the connection close to stop counting it.
      */
     private static void stripProtocolStack(ChannelPipeline pipeline) {
         pipeline.names().stream()
             .filter(name -> pipeline.get(name) != null)
-            .filter(name -> !HandlerConstants.SSL_HANDLER.equals(name))
+            .filter(name -> !HANDLERS_KEPT_WHILE_RELAYING.contains(name))
             .forEach(name -> removeIfPresent(pipeline, name));
     }
 
@@ -316,6 +344,9 @@ public class BackendRelay {
     /**
      * Forwards every inbound byte buffer to the peer channel, accounting the relayed volume, and
      * propagates connection close in both directions.
+     *
+     * <p>A peer slower than this channel stops the reads of this channel until it caught up, so that the bytes it did not
+     * read yet do not pile up in the memory of the proxy.</p>
      */
     private static final class RelayHandler extends ChannelInboundHandlerAdapter {
         private final Channel peer;
@@ -331,18 +362,28 @@ public class BackendRelay {
             ByteBuf buffer = (ByteBuf) msg;
             volumeRecorder.accept(buffer.readableBytes());
             if (peer.isActive()) {
-                peer.writeAndFlush(buffer);
+                relay(ctx.channel(), buffer);
             } else {
                 buffer.release();
                 ctx.close();
             }
         }
 
+        private void relay(Channel source, ByteBuf buffer) {
+            ChannelFuture write = peer.writeAndFlush(buffer)
+                .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
+            if (!peer.isWritable()) {
+                source.config().setAutoRead(false);
+                // Writes complete in order: the bytes relayed so far left the proxy once this one completes
+                write.addListener(future -> source.config().setAutoRead(true));
+            }
+        }
+
         @Override
         public void channelInactive(ChannelHandlerContext ctx) {
             if (peer.isActive()) {
-                peer.flush();
-                peer.close();
+                // Closes once the bytes already relayed are written: closing right away drops them
+                peer.writeAndFlush(Unpooled.EMPTY_BUFFER).addListener(ChannelFutureListener.CLOSE);
             }
         }
 
