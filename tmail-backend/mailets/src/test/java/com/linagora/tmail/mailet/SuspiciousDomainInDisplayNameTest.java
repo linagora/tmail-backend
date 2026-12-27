@@ -116,6 +116,38 @@ class SuspiciousDomainInDisplayNameTest {
     }
 
     @Test
+    void shouldMatchWhenOnlyTheLastFromHeaderIsSuspicious() throws Exception {
+        assertThat(testee.match(mailWithFromHeaders("Newsletter <news@evil.org>", "\"John from linagora.com\" <attacker@evil.org>")))
+            .containsOnly(RECIPIENT);
+    }
+
+    @Test
+    void shouldMatchWhenOnlyTheLastAddressOfTheFromHeaderIsSuspicious() throws Exception {
+        assertThat(testee.match(mailWithFromHeaders("Newsletter <news@evil.org>, \"John from linagora.com\" <attacker@evil.org>")))
+            .containsOnly(RECIPIENT);
+    }
+
+    @Test
+    void shouldNotMatchWhenNoFromHeaderIsSuspicious() throws Exception {
+        assertThat(testee.match(mailWithFromHeaders("Newsletter <news@evil.org>", "\"John from linagora.com\" <john@linagora.com>")))
+            .isEmpty();
+    }
+
+    private static FakeMail mailWithFromHeaders(String... fromHeaders) throws Exception {
+        MimeMessage message = MimeMessageBuilder.mimeMessageBuilder().setText("text").build();
+        message.removeHeader("From");
+        for (String fromHeader : fromHeaders) {
+            message.addHeader("From", fromHeader);
+        }
+        return FakeMail.builder()
+            .name("test")
+            .sender(SENDER)
+            .recipient(RECIPIENT)
+            .mimeMessage(message)
+            .build();
+    }
+
+    @Test
     void shouldMatchWhenEnvelopeDomainIsLocalButFromHeaderDomainIsNot() throws Exception {
         // MAIL FROM: attacker@linagora.com, From: "John from linagora.com" <attacker@evil.org>
         // Envelope domain matches, but From header address domain doesn't → suspicious

@@ -18,6 +18,7 @@
 
 package com.linagora.tmail.mailet;
 
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Optional;
 import java.util.stream.Stream;
@@ -69,36 +70,31 @@ public class SuspiciousDomainInDisplayName extends GenericMatcher {
 
     @Override
     public Collection<MailAddress> match(Mail mail) throws MessagingException {
-        Optional<Mailbox> fromMailbox = extractFromMailbox(mail);
-
-        Optional<Domain> fromAddressDomain = fromMailbox
-            .map(Mailbox::getDomain)
-            .filter(domain -> domain != null && !domain.isBlank())
-            .flatMap(this::tryParseDomain);
-
-        boolean suspicious = fromMailbox
-            .map(Mailbox::getName)
-            .filter(name -> name != null && !name.isBlank())
-            .map(this::extractDomains)
-            .orElse(Stream.empty())
-            .filter(domain -> fromAddressDomain.map(fromDomain -> !fromDomain.equals(domain)).orElse(true))
-            .anyMatch(domain -> getMailetContext().isLocalServer(domain));
-
-        return Optional.of(mail.getRecipients())
-            .filter(recipients -> suspicious)
-            .orElse(ImmutableList.of());
+        if (fromMailboxes(mail).anyMatch(this::isSuspicious)) {
+            return mail.getRecipients();
+        }
+        return ImmutableList.of();
     }
 
-    private Optional<Mailbox> extractFromMailbox(Mail mail) throws MessagingException {
-        String[] fromHeaders = mail.getMessage().getHeader("From");
-        if (fromHeaders == null || fromHeaders.length == 0) {
-            return Optional.empty();
-        }
-        return LenientAddressParser.DEFAULT
-            .parseAddressList(fromHeaders[0])
-            .flatten()
+    private boolean isSuspicious(Mailbox fromMailbox) {
+        Optional<Domain> fromAddressDomain = Optional.ofNullable(fromMailbox.getDomain())
+            .filter(domain -> !domain.isBlank())
+            .flatMap(this::tryParseDomain);
+
+        return Optional.ofNullable(fromMailbox.getName())
+            .filter(name -> !name.isBlank())
             .stream()
-            .findFirst();
+            .flatMap(this::extractDomains)
+            .filter(domain -> fromAddressDomain.map(fromDomain -> !fromDomain.equals(domain)).orElse(true))
+            .anyMatch(domain -> getMailetContext().isLocalServer(domain));
+    }
+
+    // Which one a client displays is unknown when there are several From headers, or several addresses in one
+    private Stream<Mailbox> fromMailboxes(Mail mail) throws MessagingException {
+        return Optional.ofNullable(mail.getMessage().getHeader("From"))
+            .stream()
+            .flatMap(Arrays::stream)
+            .flatMap(fromHeader -> LenientAddressParser.DEFAULT.parseAddressList(fromHeader).flatten().stream());
     }
 
     private Stream<Domain> extractDomains(String displayName) {

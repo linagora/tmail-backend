@@ -581,7 +581,8 @@ Examples of suspicious display names when `linagora.com` is a local domain:
 
 For each email the matcher:
 
-1. Parses the `From` header display name using MIME4J
+1. Parses the display name of every address of every `From` header using MIME4J: which one a client displays is unknown
+   when there are several
 2. Splits the display name on whitespace, common punctuation and `@` using Guava `CharMatcher`;
    leading/trailing dots and commas are trimmed from each token
 3. Retains only tokens that contain a dot (domain-like candidates)
