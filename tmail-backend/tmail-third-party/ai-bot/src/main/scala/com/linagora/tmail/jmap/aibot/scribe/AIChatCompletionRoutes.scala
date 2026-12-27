@@ -22,12 +22,13 @@ import java.nio.charset.StandardCharsets
 import java.util.stream
 import java.util.stream.Stream
 import com.linagora.tmail.james.jmap.event.ApplyWhenFilter
-import com.linagora.tmail.jmap.aibot.scribe.AIChatCompletionRoutes.LOGGER
+import com.linagora.tmail.jmap.aibot.scribe.AIChatCompletionRoutes.{LOGGER, RELAYED_HEADERS}
 import com.linagora.tmail.jmap.aibot.{BoundedRequestBody, RequestBodyTooLargeException}
 import com.linagora.tmail.scribe.{ChatCompletionResult, ScribeClient}
-import io.netty.handler.codec.http.HttpHeaderNames.{CONTENT_LENGTH, CONTENT_TYPE}
+import io.netty.handler.codec.http.HttpHeaderNames.{CACHE_CONTROL, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER}
 import io.netty.handler.codec.http.HttpMethod
 import io.netty.handler.codec.http.HttpResponseStatus.{BAD_REQUEST, INTERNAL_SERVER_ERROR, REQUEST_ENTITY_TOO_LARGE, UNAUTHORIZED}
+import io.netty.util.AsciiString
 import jakarta.inject.{Inject, Named}
 import org.apache.james.core.Username
 import org.apache.james.jmap.HttpConstants.JSON_CONTENT_TYPE
@@ -46,6 +47,9 @@ import reactor.netty.http.server.{HttpServerRequest, HttpServerResponse}
 
 object AIChatCompletionRoutes {
   val LOGGER: Logger = LoggerFactory.getLogger(classOf[AIChatCompletionRoutes])
+
+  // The other headers of the gateway describe its internals: spend of the API key, provider, URL of the model, cookies...
+  private val RELAYED_HEADERS: Seq[AsciiString] = Seq(CONTENT_TYPE, CONTENT_ENCODING, CACHE_CONTROL, RETRY_AFTER)
 }
 
 class AIChatCompletionRoutes @Inject()(@Named(InjectionKeys.RFC_8621) val authenticator: Authenticator,
@@ -84,7 +88,7 @@ class AIChatCompletionRoutes @Inject()(@Named(InjectionKeys.RFC_8621) val authen
           respondDetails(response, ProblemDetails(status = REQUEST_ENTITY_TOO_LARGE, detail = e.getMessage))
         case e =>
           LOGGER.error("Unexpected error upon calling LLM chat completion {}", request.uri(), e)
-          respondDetails(response, ProblemDetails(status = INTERNAL_SERVER_ERROR, detail = e.getMessage))
+          respondDetails(response, ProblemDetails(status = INTERNAL_SERVER_ERROR, detail = "Unexpected error upon calling the AI service"))
       }
       .asJava()
       .`then`
@@ -100,7 +104,9 @@ class AIChatCompletionRoutes @Inject()(@Named(InjectionKeys.RFC_8621) val authen
   private def sendResponse(response: HttpServerResponse, chatCompletionResult: ChatCompletionResult): SMono[Void] = {
     val result = response.status(chatCompletionResult.status())
 
-    chatCompletionResult.headers().entries().forEach(header => result.addHeader(header.getKey, header.getValue))
+    RELAYED_HEADERS.foreach(name => chatCompletionResult.headers().getAll(name)
+      .forEach(value => result.addHeader(name, value)))
+    result.header(CONTENT_LENGTH, Integer.toString(chatCompletionResult.body().length))
 
     SMono.fromPublisher(result.sendByteArray(SMono.just(chatCompletionResult.body()))
       .`then`())

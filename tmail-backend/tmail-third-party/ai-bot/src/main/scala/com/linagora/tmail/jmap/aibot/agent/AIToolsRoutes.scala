@@ -135,7 +135,7 @@ private def withEligibleSession(request: HttpServerRequest, response: HttpServer
         respondDetails(response, ProblemDetails(status = NOT_IMPLEMENTED, detail = e.getMessage))
       case e =>
         LOGGER.error("Unexpected error on AI tools route {}", request.uri(), e)
-        respondDetails(response, ProblemDetails(status = INTERNAL_SERVER_ERROR, detail = e.getMessage))
+        respondDetails(response, ProblemDetails(status = INTERNAL_SERVER_ERROR, detail = "Unexpected error"))
     }
 
   private def respondDetails(httpServerResponse: HttpServerResponse, details: ProblemDetails): SMono[Unit] =
