@@ -14,6 +14,12 @@ You can also find more detailed instructions for releases under the respective s
 
 ## Unreleased
 
+### Twake Space: closing a space moves out of the routes of the domain
+
+Concerned product: all TMail products with the Twake Space extension
+
+`PUT /domains/{domain}/team-mailboxes/{name}/space` now refuses `deletedAt` with `400`: a domain administrator could have a team mailbox purged at once. Scripts binding deleted spaces, like the one of the migration from the Twake Mail side service below, must use `PUT /spaces/bindings/{domain}/{name}`, with the same body. If a proxy in front of WebAdmin opens routes to domain administrators, do not open the ones under `/spaces`.
+
 ### X-TWP-Message warnings of the senders are removed
 
 Concerned product: all TMail products
