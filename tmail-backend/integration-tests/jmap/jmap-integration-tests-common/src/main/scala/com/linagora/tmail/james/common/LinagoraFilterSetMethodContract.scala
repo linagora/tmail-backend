@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicReference
 import com.google.common.hash.Hashing
 import com.linagora.tmail.james.common.LinagoraFilterSetMethodContract.firebasePushClient
 import com.linagora.tmail.james.jmap.firebase.{FirebasePushClient, FirebasePushRequest}
+import com.linagora.tmail.james.jmap.method.FilterSetMethod.{MAX_FORWARD_ADDRESSES, MAX_RULES}
 import io.netty.handler.codec.http.HttpHeaderNames.ACCEPT
 import io.restassured.RestAssured.{`given`, requestSpecification}
 import io.restassured.builder.RequestSpecBuilder
@@ -544,6 +545,66 @@ trait LinagoraFilterSetMethodContract {
          |	]
          |}""".stripMargin)
   }
+
+  @Test
+  def updateRulesShouldRejectMoreRulesThanTheMaximum(): Unit =
+    assertThatJson(setRules((1 to MAX_RULES + 1).map(rule(_, forwards = Seq()))))
+      .inPath("methodResponses[0][1].notUpdated.singleton")
+      .isEqualTo(s"""{"type": "invalidArguments", "description": "An account can not have more than $MAX_RULES rules"}""")
+
+  @Test
+  def updateRulesShouldRejectMoreForwardAddressesThanTheMaximum(): Unit = {
+    val addresses: Seq[String] = (1 to MAX_FORWARD_ADDRESSES).map(i => s"target$i@other.tld")
+
+    assertThatJson(setRules(Seq(rule(1, addresses), rule(2, Seq("another@other.tld")))))
+      .inPath("methodResponses[0][1].notUpdated.singleton")
+      .isEqualTo(s"""{"type": "invalidArguments", "description": "The rules of an account can not forward to more than $MAX_FORWARD_ADDRESSES addresses"}""")
+  }
+
+  @Test
+  def updateRulesShouldAcceptTheMaximumCountOfRulesAndForwardAddresses(): Unit = {
+    val addresses: Seq[String] = (1 to MAX_FORWARD_ADDRESSES).map(i => s"target$i@other.tld")
+
+    assertThatJson(setRules(rule(1, addresses) +: (2 to MAX_RULES).map(rule(_, forwards = Seq()))))
+      .inPath("methodResponses[0][1].updated")
+      .isEqualTo("""{"singleton": {}}""")
+  }
+
+  @Test
+  def updateRulesShouldCountAnAddressOncePerRuleForwardingToIt(): Unit =
+    assertThatJson(setRules((1 to MAX_FORWARD_ADDRESSES + 1).map(rule(_, Seq("assistant@other.tld")))))
+      .inPath("methodResponses[0][1].notUpdated.singleton.type")
+      .isEqualTo("invalidArguments")
+
+  private def rule(id: Int, forwards: Seq[String]): String = {
+    val forwardTo: String = if (forwards.isEmpty) "" else
+      s""", "forwardTo": {"addresses": [${forwards.map(address => s""""$address"""").mkString(",")}], "keepACopy": true}"""
+    s"""{
+       |  "id": "$id",
+       |  "name": "rule $id",
+       |  "condition": {"field": "subject", "comparator": "contains", "value": "question"},
+       |  "action": {"appendIn": {"mailboxIds": []}$forwardTo}
+       |}""".stripMargin
+  }
+
+  private def setRules(rules: Seq[String]): String =
+    `given`()
+      .header(ACCEPT.toString, ACCEPT_RFC8621_VERSION_HEADER)
+      .body(
+        s"""{
+           |  "using": ["com:linagora:params:jmap:filter"],
+           |  "methodCalls": [["Filter/set", {
+           |    "accountId": "$bobAccountId",
+           |    "update": {"singleton": [${rules.mkString(",")}]}
+           |  }, "c1"]]
+           |}""".stripMargin)
+    .when()
+      .post()
+    .`then`
+      .statusCode(HttpStatus.SC_OK)
+      .extract()
+      .body()
+      .asString()
 
   @Test
   def updateRulesShouldFailWhenActionForwardContainsMailAddressOfCurrentUser(): Unit = {

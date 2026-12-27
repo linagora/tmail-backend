@@ -95,6 +95,10 @@ This is a standard `/set` call for the Filter object.
  - `oldState` and `newState` are accurate.
  - As this is a singleton object, `create` and `destroy` are not supported for filters.
 
+An account has at most 500 rules (JVM property `tmail.jmap.max.filter.rules`), forwarding to at most 50 addresses
+in total (JVM property `tmail.jmap.max.filter.forward.addresses`): more are rejected with `invalidArguments`. An address
+counts once per rule forwarding to it, as each matching rule sends its own copy. An account already above a limit can still edit its rules, as long as it does not go further above it.
+
 === Push data types
 
 A client can register for updates on the `Filter` datatype using either eventsource or websockets.
