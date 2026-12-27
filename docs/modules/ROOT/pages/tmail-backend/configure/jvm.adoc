@@ -24,6 +24,14 @@ Default to 20.
 
 Example: `tmail.jmap.max.user.set.forwards=50`.
 
+| `tmail.jmap.max.firebase.registrations`
+| Optional. Maximum number of active (non expired) FirebaseRegistrations of a user: creating more with the JMAP
+`FirebaseRegistration/set` method is rejected.
+
+Default to 50.
+
+Example: `tmail.jmap.max.firebase.registrations=100`.
+
 | `tmail.jmap.max.filter.rules`
 | Optional. Maximum number of filtering rules of an account, accepted by the JMAP `Filter/set` method. An account already
 above it can edit its rules but can not add more.

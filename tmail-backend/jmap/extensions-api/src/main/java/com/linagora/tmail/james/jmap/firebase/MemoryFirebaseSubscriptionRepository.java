@@ -20,6 +20,7 @@ package com.linagora.tmail.james.jmap.firebase;
 
 import static com.linagora.tmail.james.jmap.firebase.FirebaseSubscriptionHelper.evaluateExpiresTime;
 import static com.linagora.tmail.james.jmap.firebase.FirebaseSubscriptionHelper.isInThePast;
+import static com.linagora.tmail.james.jmap.firebase.FirebaseSubscriptionHelper.makeRoomForSubscription;
 
 import java.time.Clock;
 import java.time.ZonedDateTime;
@@ -73,6 +74,7 @@ public class MemoryFirebaseSubscriptionRepository implements FirebaseSubscriptio
                     sink.error(new TokenInvalidException("deviceToken must be unique"));
                 }
             })
+            .then(makeRoomForSubscription(list(username), clock, id -> revoke(username, id)))
             .thenReturn(FirebaseSubscription.from(request,
                 evaluateExpiresTime(OptionConverters.toJava(request.expires().map(FirebaseSubscriptionExpiredTime::value)),
                     clock)))

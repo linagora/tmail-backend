@@ -109,6 +109,10 @@ as push subscriptions are not tied to specific accounts. It also does **not** ta
 The client may update the *expires* property to extend (or, less commonly, shorten) the lifetime of a push subscription.
 The server MAY modify the proposed new expiry time to enforce server-defined limits.
 
+A user has at most 50 active (non expired) FirebaseRegistrations (JVM property `tmail.jmap.max.firebase.registrations`):
+creating more is rejected with `invalidArguments`. The expired ones are deleted once a user reaches this number of
+FirebaseRegistrations.
+
 Clients SHOULD NOT update or destroy a push subscription that they did not create (i.e., has a *deviceClientId* that
 they do not recognise).
 
