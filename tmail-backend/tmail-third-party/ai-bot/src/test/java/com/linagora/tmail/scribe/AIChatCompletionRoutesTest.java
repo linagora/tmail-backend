@@ -33,6 +33,7 @@ import static org.apache.james.jmap.JMAPTestingConstants.ALICE_PASSWORD;
 import static org.apache.james.jmap.rfc8621.contract.Fixture.authScheme;
 import static org.apache.james.jmap.rfc8621.contract.Fixture.baseRequestSpecBuilder;
 import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.nullValue;
 
 import java.io.ByteArrayInputStream;
 
@@ -47,6 +48,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
 import com.github.tomakehurst.wiremock.client.WireMock;
+import com.github.tomakehurst.wiremock.http.Fault;
 import com.google.inject.util.Modules;
 import com.linagora.tmail.extension.WireMockAiServerExtension;
 import com.linagora.tmail.james.app.MemoryConfiguration;
@@ -220,6 +222,50 @@ class AIChatCompletionRoutesTest {
             .asString();
 
         assertThatJson(response).isEqualTo(refusal);
+    }
+
+    @Test
+    void jmapAiChatCompletionsRouteShouldNotExposeTheHeadersOfTheGateway() {
+        WireMock.stubFor(WireMock.post(WireMock.urlPathMatching("/v1/chat/completions"))
+            .willReturn(WireMock.aResponse()
+                .withStatus(SC_OK)
+                .withHeader("Content-Type", "application/json")
+                .withHeader("Cache-Control", "no-store")
+                .withHeader("Set-Cookie", "gateway=secret")
+                .withHeader("Server", "uvicorn")
+                .withHeader("x-litellm-key-spend", "42.5")
+                .withHeader("x-litellm-model-api-base", "https://internal.provider.tld")
+                .withHeader("llm_provider-x-request-id", "abc")
+                .withBody("{}")));
+
+        given()
+            .body("{\"messages\": []}")
+        .when()
+            .post()
+        .then()
+            .statusCode(SC_OK)
+            .contentType("application/json")
+            .header("Cache-Control", "no-store")
+            .header("Content-Length", "2")
+            .header("Set-Cookie", nullValue())
+            .header("Server", nullValue())
+            .header("x-litellm-key-spend", nullValue())
+            .header("x-litellm-model-api-base", nullValue())
+            .header("llm_provider-x-request-id", nullValue());
+    }
+
+    @Test
+    void jmapAiChatCompletionsRouteShouldNotExposeTheFailureOfTheCallToTheGateway() {
+        WireMock.stubFor(WireMock.post(WireMock.urlPathMatching("/v1/chat/completions"))
+            .willReturn(WireMock.aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)));
+
+        given()
+            .body("{\"messages\": []}")
+        .when()
+            .post()
+        .then()
+            .statusCode(SC_INTERNAL_SERVER_ERROR)
+            .body("detail", equalTo("Unexpected error upon calling the AI service"));
     }
 
     @Test
