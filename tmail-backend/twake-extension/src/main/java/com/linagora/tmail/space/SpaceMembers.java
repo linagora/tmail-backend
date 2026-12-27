@@ -106,10 +106,12 @@ public class SpaceMembers {
 
     /**
      * Revokes the rights of every user on the team mailbox, members or not, but its system accounts. The extra senders keep
-     * their Post right.
+     * their Post right. Every folder is looked at: a user whose removal failed may have left the root folder only.
      */
     public Mono<Void> removeAll(TeamMailbox teamMailbox) {
-        return usersWithRights(teamMailbox)
+        return Flux.from(teamMailboxRepository.listUsersWithRightsOnAnyFolder(teamMailbox))
+            .filter(username -> !isSystemAccount(teamMailbox, username))
+            .collectList()
             .flatMapMany(Flux::fromIterable)
             .concatMap(username -> remove(teamMailbox, username))
             .then();
