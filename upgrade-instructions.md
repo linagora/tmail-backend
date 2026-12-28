@@ -23,8 +23,8 @@ through the `/domains/{domain}/migration-proxy` WebAdmin routes. Existing domain
 
 **IMPORTANT: These commands must be executed BEFORE deploying the new version**, in the TMail keyspace for Cassandra
 (`USE <keyspace>;` first), and in the schema set by `database.schema` of `postgres.properties` for Postgres (`public`
-by default). Without the column, Distributed TMail does not start with the SaaS module. A deployment enabling the SaaS
-module later must run them first too.
+by default). Without the column, with the SaaS module, Distributed TMail does not start, and Postgres TMail answers
+`500` on these routes. A deployment enabling the SaaS module later must run them first too.
 
 #### Cassandra
 
