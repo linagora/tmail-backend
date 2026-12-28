@@ -248,7 +248,66 @@ Defaults to the PostgreSQL users repository. To use *LDAP* instead, declare a re
 | `GET /migratedUsers` | list the migrated users
 | `HEAD /migratedUsers/{user}` | `204` if the user is migrated, `404` otherwise
 | `PUT /domains/{domain}` | declare a managed (local) domain
+| `GET /domains/{domain}/migrationSettings` | read the migration settings of a domain, `404` if it has none
+| `PUT /domains/{domain}/migrationSettings` | create or replace them, and have the proxy manage the domain
+| `DELETE /domains/{domain}/migrationSettings` | delete them, and have the proxy stop managing the domain
 |===
+
+=== Migration settings of a domain
+
+A proxy serving several customers knows the old system of each of them through the migration settings of its
+domain. They are stored in PostgreSQL and apply without a restart.
+
+NOTE: The proxy stores the SMTP relay but does not deliver through it yet: mails of non-migrated users still go to
+the old gateway of `mailetcontainer.xml`.
+
+[source,bash]
+----
+curl -XPUT http://proxy:8000/domains/customer.tld/migrationSettings -d '{
+  "smtpRelay": {
+    "host": "smtp.old.example",
+    "port": 587,
+    "tls": "starttls",
+    "username": "relay",
+    "password": "enc:v1:..."
+  }
+}'
+----
+
+[options="header"]
+|===
+| Field of `smtpRelay` | Description
+| `host` | host name or IP address of the SMTP relay of the old system
+| `port` | its port
+| `tls` | `none`, `starttls`, or `ssl` for implicit TLS
+| `username` | optional, requires `tls` to be `starttls` or `ssl`. Without it, the stored login is removed
+| `password` | encrypted by the Twake migrator (`enc:v1:` envelope), a password in clear is refused. Without it, the stored password is kept
+|===
+
+`PUT` answers `204`, or `400` if the domain or a field is invalid. It also declares the domain as managed: port 25
+then accepts its mails.
+
+`GET` never returns the password, only whether one is set:
+
+[source,json]
+----
+{
+  "smtpRelay": {
+    "host": "smtp.old.example",
+    "port": 587,
+    "tls": "starttls",
+    "username": "relay",
+    "passwordSet": true
+  }
+}
+----
+
+To list the settings of all the domains, read those of each domain of `GET /domains`.
+
+`DELETE` answers `204`. Port 25 then refuses the mails of the domain, *including those of its migrated users*: run
+it as the last cleanup step, once the MX of the domain points to Twake. To change a relay, use `PUT`. Deleting the
+settings of the default domain of `domainlist.xml` answers `400`, and a domain listed in its `domainnames` is
+managed again at the next restart: do not list there the domains that have migration settings.
 
 == TLS provider
 
