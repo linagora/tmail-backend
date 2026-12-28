@@ -1,0 +1,164 @@
+/********************************************************************
+ *  As a subpart of Twake Mail, this file is edited by Linagora.    *
+ *                                                                  *
+ *  https://twake-mail.com/                                         *
+ *  https://linagora.com                                            *
+ *                                                                  *
+ *  This file is subject to The Affero Gnu Public License           *
+ *  version 3.                                                      *
+ *                                                                  *
+ *  https://www.gnu.org/licenses/agpl-3.0.en.html                   *
+ *                                                                  *
+ *  This program is distributed in the hope that it will be         *
+ *  useful, but WITHOUT ANY WARRANTY; without even the implied      *
+ *  warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR         *
+ *  PURPOSE. See the GNU Affero General Public License for          *
+ *  more details.                                                   *
+ ********************************************************************/
+
+package com.linagora.tmail.migration;
+
+import static io.restassured.RestAssured.given;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.is;
+
+import java.io.File;
+import java.util.Base64;
+
+import org.apache.james.GuiceJamesServer;
+import org.apache.james.backends.postgres.PostgresExtension;
+import org.apache.james.server.core.configuration.Configuration;
+import org.apache.james.utils.WebAdminGuiceProbe;
+import org.apache.james.webadmin.WebAdminUtils;
+import org.apache.james.webadmin.mdc.LoggingRequestFilter;
+import org.eclipse.jetty.http.HttpStatus;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import io.restassured.RestAssured;
+
+class MigrationSettingsIntegrationTest {
+    private static final int PUBLIC_SMTP_PORT = 10025;
+    private static final String CUSTOMER_SETTINGS = "/domains/customer.tld/migrationSettings";
+    private static final String LEGACY_USER = "legacy@customer.tld";
+    private static final String MIGRATED_USER = "migrated@customer.tld";
+    private static final String ENCRYPTED_PASSWORD = "enc:v1:" + Base64.getEncoder().encodeToString(new byte[40]);
+    private static final String SETTINGS = """
+        {
+          "smtpRelay": {
+            "host": "smtp.old.example",
+            "port": 587,
+            "tls": "starttls",
+            "username": "relay",
+            "password": "%s"
+          }
+        }""".formatted(ENCRYPTED_PASSWORD);
+
+    @RegisterExtension
+    static PostgresExtension postgresExtension = PostgresExtension.empty();
+
+    @TempDir
+    File workingDirectory;
+
+    private GuiceJamesServer proxy;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        startProxy();
+    }
+
+    @AfterEach
+    void tearDown() {
+        proxy.stop();
+        RestAssured.reset();
+    }
+
+    @Test
+    void publicPortShouldAcceptMailsOfADomainOnceItsRelayIsAdded() throws Exception {
+        assertThat(rcptTo(LEGACY_USER)).startsWith("5");
+
+        given().body(SETTINGS).put(CUSTOMER_SETTINGS).then().statusCode(HttpStatus.NO_CONTENT_204);
+
+        assertThat(rcptTo(LEGACY_USER)).startsWith("250 ");
+        assertThat(rcptTo("bob@other.tld")).startsWith("5");
+    }
+
+    @Test
+    void publicPortShouldRefuseMailsOfADomainOnceItsSettingsAreDeleted() throws Exception {
+        given().body(SETTINGS).put(CUSTOMER_SETTINGS).then().statusCode(HttpStatus.NO_CONTENT_204);
+        given().put("/migratedUsers/" + MIGRATED_USER).then().statusCode(HttpStatus.NO_CONTENT_204);
+        assertThat(rcptTo(MIGRATED_USER)).startsWith("250 ");
+
+        given().delete(CUSTOMER_SETTINGS).then().statusCode(HttpStatus.NO_CONTENT_204);
+
+        assertThat(rcptTo(LEGACY_USER)).startsWith("5");
+        assertThat(rcptTo(MIGRATED_USER)).startsWith("5");
+    }
+
+    @Test
+    void settingsShouldSurviveARestart() throws Exception {
+        given().body(SETTINGS).put(CUSTOMER_SETTINGS).then().statusCode(HttpStatus.NO_CONTENT_204);
+
+        proxy.stop();
+        startProxy();
+
+        given()
+            .get(CUSTOMER_SETTINGS)
+        .then()
+            .statusCode(HttpStatus.OK_200)
+            .body("smtpRelay.host", equalTo("smtp.old.example"))
+            .body("smtpRelay.passwordSet", is(true));
+        assertThat(rcptTo(LEGACY_USER)).startsWith("250 ");
+    }
+
+    @Test
+    void passwordShouldNotBeLogged() {
+        Logger rootLogger = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
+        Logger webAdminLogger = (Logger) LoggingRequestFilter.LOGGER;
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        rootLogger.addAppender(logs);
+        webAdminLogger.setLevel(Level.DEBUG);
+        try {
+            given().body(SETTINGS).put(CUSTOMER_SETTINGS).then().statusCode(HttpStatus.NO_CONTENT_204);
+        } finally {
+            rootLogger.detachAppender(logs);
+            webAdminLogger.setLevel(null);
+        }
+
+        assertThat(logs.list).extracting(ILoggingEvent::getFormattedMessage)
+            .contains("WebAdmin request received: migration settings request");
+        assertThat(logs.list).noneMatch(event -> (event.getFormattedMessage() + event.getMDCPropertyMap()).contains(ENCRYPTED_PASSWORD));
+    }
+
+    private void startProxy() throws Exception {
+        Configuration configuration = Configuration.builder()
+            .workingDirectory(workingDirectory)
+            .configurationFromClasspath()
+            .build();
+        proxy = MigrationProxyServer.createServer(configuration)
+            .overrideWith(postgresExtension.getModule());
+        proxy.start();
+
+        RestAssured.requestSpecification = WebAdminUtils.buildRequestSpecification(
+            proxy.getProbe(WebAdminGuiceProbe.class).getWebAdminPort()).build();
+    }
+
+    private static String rcptTo(String recipient) throws Exception {
+        try (ProxySmtpClient client = ProxySmtpClient.plain(PUBLIC_SMTP_PORT)) {
+            client.greeting();
+            client.command("EHLO mx.sender.example");
+            client.command("MAIL FROM:<alice@sender.example>");
+            return client.reply("RCPT TO:<" + recipient + ">");
+        }
+    }
+}
