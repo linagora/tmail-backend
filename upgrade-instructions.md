@@ -14,6 +14,30 @@ You can also find more detailed instructions for releases under the respective s
 
 ## Unreleased
 
+### Migration proxy flag of a domain
+
+Concerned product: Distributed TMail, Postgres TMail running the SaaS module
+
+Add a `migration_proxy` column to the `domains` table. It tells which domains are migrating to Twake Mail, and is managed
+through the `/domains/{domain}/migration-proxy` WebAdmin routes. Existing domains have no value, which means `false`.
+
+**IMPORTANT: These commands must be executed BEFORE deploying the new version**, in the TMail keyspace for Cassandra
+(`USE <keyspace>;` first), and in the schema set by `database.schema` of `postgres.properties` for Postgres (`public`
+by default). Without the column, Distributed TMail does not start with the SaaS module. A deployment enabling the SaaS
+module later must run them first too.
+
+#### Cassandra
+
+```cql
+ALTER TABLE domains ADD migration_proxy boolean;
+```
+
+#### Postgres
+
+```sql
+ALTER TABLE domains ADD COLUMN IF NOT EXISTS migration_proxy BOOLEAN;
+```
+
 ### Twake Space: closing a space moves out of the routes of the domain
 
 Concerned product: all TMail products with the Twake Space extension
