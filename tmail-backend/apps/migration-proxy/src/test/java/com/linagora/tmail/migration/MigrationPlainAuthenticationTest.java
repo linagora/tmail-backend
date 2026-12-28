@@ -23,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import java.io.File;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
@@ -200,7 +201,8 @@ class MigrationPlainAuthenticationTest {
                 .collect(Collectors.joining("\r\n")));
 
             assertThat(client.tagged("a3")).startsWith("a3 NO");
-            assertThatThrownBy(client::readLine).isNotNull();
+            // A read timeout would mean that the connection was left open
+            assertThatThrownBy(client::readLine).isNotInstanceOf(SocketTimeoutException.class);
         }
         assertThat(oldBackend.receivedLines())
             .filteredOn(line -> line.startsWith(loginPrefix(REJECTED_USER)))

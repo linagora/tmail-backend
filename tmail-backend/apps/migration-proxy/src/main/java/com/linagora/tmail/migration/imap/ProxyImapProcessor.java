@@ -386,6 +386,9 @@ public class ProxyImapProcessor implements ImapProcessor {
             // Track the live session so it can be force-closed if this user gets migrated, forcing a
             // reconnection onto the (now) resolved backend rather than staying pinned to the old one.
             connectionRegistry.register(username, clientChannel);
+        } else if (gssapi.isPresent()) {
+            // The client did authenticate: only the backend session, opened as the administrator, failed
+            writeLine(clientChannel, tag + " NO " + command + " failed against backend.");
         } else {
             rejectAuthentication(clientChannel, tag + " NO " + command + " failed against backend.");
         }

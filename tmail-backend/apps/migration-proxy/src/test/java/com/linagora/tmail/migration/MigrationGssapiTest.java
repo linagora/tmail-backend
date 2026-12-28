@@ -186,6 +186,29 @@ class MigrationGssapiTest {
         }
     }
 
+    @Test
+    void backendFailuresShouldNotCloseTheConnectionOfAnAuthenticatedClient() throws Exception {
+        oldBackend.reply(expectedDelegation(), ImapBackendDialog.PROXY_TAG + " NO backend unavailable");
+        try (ProxyImapClient client = new ProxyImapClient(proxyImapPort)) {
+            for (int i = 1; i <= 4; i++) {
+                assertThat(authenticateGssapi(client, "a" + i))
+                    .isEqualTo("a" + i + " NO AUTHENTICATE failed against backend.");
+            }
+            oldBackend.reply(expectedDelegation(), ImapBackendDialog.PROXY_TAG + " OK AUTHENTICATE completed");
+
+            assertThat(authenticateGssapi(client, "a5")).startsWith("a5 OK");
+        } finally {
+            oldBackend.reply(expectedDelegation(), ImapBackendDialog.PROXY_TAG + " OK AUTHENTICATE completed");
+        }
+    }
+
+    private static String authenticateGssapi(ProxyImapClient client, String tag) throws Exception {
+        try (GssapiTestClient gssapiClient = kerberos.client(SERVICE)) {
+            client.send(tag + " AUTHENTICATE GSSAPI " + encode(gssapiClient.initialResponse()));
+            return completeGssapiExchange(client, gssapiClient);
+        }
+    }
+
     private static String encode(byte[] token) {
         return Base64.getEncoder().encodeToString(token);
     }
