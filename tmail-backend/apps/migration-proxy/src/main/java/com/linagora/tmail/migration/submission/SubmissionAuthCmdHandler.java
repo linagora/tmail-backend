@@ -49,6 +49,7 @@ import org.slf4j.LoggerFactory;
 import com.google.common.base.Joiner;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
+import com.linagora.tmail.migration.core.AuthenticationFailures;
 import com.linagora.tmail.migration.imap.ProxySaslAuthenticator;
 
 /**
@@ -188,7 +189,7 @@ public class SubmissionAuthCmdHandler implements CommandHandler<SMTPSession>, Eh
 
     private Response terminate(SMTPSession session, ProxySaslAuthenticator authenticator, SaslStep step) {
         try {
-            return switch (step) {
+            Response response = switch (step) {
                 // PLAIN never carries final server data: a success is terminal.
                 case SaslStep.Success success -> handover.handover(session, success.identity().authorizationId(),
                     authenticator.capturedPassword()
@@ -204,9 +205,26 @@ public class SubmissionAuthCmdHandler implements CommandHandler<SMTPSession>, Eh
                 }
                 case SaslStep.Challenge ignored -> throw new IllegalStateException("A challenge is not a terminal SASL step");
             };
+            return limitFailures(session, response);
         } finally {
             close(session);
         }
+    }
+
+    // Do not offer an unlimited password guessing channel. A temporary failure tells nothing about the password.
+    private static Response limitFailures(SMTPSession session, Response response) {
+        if (response == SubmissionBackendHandover.CREDENTIALS_REJECTED
+            && AuthenticationFailures.record(SubmissionBackendHandover.clientChannel(session))) {
+            LOGGER.info("Too many submission authentication failures, closing the connection");
+            return tooManyAuthenticationFailures();
+        }
+        return response;
+    }
+
+    private static Response tooManyAuthenticationFailures() {
+        SMTPResponse response = new SMTPResponse("421", "4.7.0 Too many authentication failures, closing connection");
+        response.setEndSession(true);
+        return response;
     }
 
     private static Response challengeResponse(SaslStep.Challenge challenge) {

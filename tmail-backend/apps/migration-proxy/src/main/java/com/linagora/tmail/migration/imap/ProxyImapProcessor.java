@@ -50,6 +50,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.linagora.tmail.migration.core.AdminCredentials;
+import com.linagora.tmail.migration.core.AuthenticationFailures;
 import com.linagora.tmail.migration.core.Backend;
 import com.linagora.tmail.migration.core.BackendDialog;
 import com.linagora.tmail.migration.core.BackendRelay;
@@ -61,6 +62,7 @@ import com.linagora.tmail.migration.core.ReflectiveChannelAccessor;
 
 import io.netty.buffer.Unpooled;
 import io.netty.channel.Channel;
+import io.netty.channel.ChannelFutureListener;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
@@ -143,6 +145,10 @@ public class ProxyImapProcessor implements ImapProcessor {
     private void handle(ImapMessage message, ImapSession session) {
         Channel clientChannel = ReflectiveChannelAccessor.extract(session);
         if (!(message instanceof ImapRequest request)) {
+            return;
+        }
+        if (AuthenticationFailures.limitReached(clientChannel)) {
+            // Pipelined behind the last allowed attempt: the connection is being closed
             return;
         }
         String tag = Optional.ofNullable(request.getTag()).map(Tag::asString).orElse("*");
@@ -316,7 +322,7 @@ public class ProxyImapProcessor implements ImapProcessor {
                 case SaslStep.Success success -> relayAuthenticated(pending, success.identity().authorizationId());
                 case SaslStep.Failure failure -> {
                     LOGGER.info("AUTHENTICATE rejected: {} ({})", failure.failure().reason(), failure.failure().type());
-                    writeLine(pending.clientChannel(), pending.tag() + " NO AUTHENTICATE failed.");
+                    rejectAuthentication(pending.clientChannel(), pending.tag() + " NO AUTHENTICATE failed.");
                 }
                 case SaslStep.Challenge ignored ->
                     throw new IllegalStateException("A challenge is not a terminal SASL step");
@@ -381,7 +387,19 @@ public class ProxyImapProcessor implements ImapProcessor {
             // reconnection onto the (now) resolved backend rather than staying pinned to the old one.
             connectionRegistry.register(username, clientChannel);
         } else {
-            writeLine(clientChannel, tag + " NO " + command + " failed against backend.");
+            rejectAuthentication(clientChannel, tag + " NO " + command + " failed against backend.");
+        }
+    }
+
+    // Do not offer an unlimited password guessing channel
+    private void rejectAuthentication(Channel clientChannel, String response) {
+        if (AuthenticationFailures.record(clientChannel)) {
+            LOGGER.info("Too many IMAP authentication failures, closing the connection");
+            writeLine(clientChannel, "* BYE Too many authentication failures, closing connection.");
+            writeLine(clientChannel, response);
+            clientChannel.writeAndFlush(Unpooled.EMPTY_BUFFER).addListener(ChannelFutureListener.CLOSE);
+        } else {
+            writeLine(clientChannel, response);
         }
     }
 
