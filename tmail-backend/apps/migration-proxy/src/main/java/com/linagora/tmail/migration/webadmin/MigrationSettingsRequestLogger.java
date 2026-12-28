@@ -24,19 +24,17 @@ import static org.apache.james.webadmin.mdc.LoggingRequestFilter.ENDPOINT;
 import static org.apache.james.webadmin.mdc.LoggingRequestFilter.IP;
 import static org.apache.james.webadmin.mdc.LoggingRequestFilter.LOGGER;
 import static org.apache.james.webadmin.mdc.LoggingRequestFilter.METHOD;
-import static org.apache.james.webadmin.mdc.LoggingRequestFilter.QUERY_PARAMETERS;
 import static org.apache.james.webadmin.mdc.LoggingRequestFilter.REQUEST_ID;
 
 import org.apache.james.util.MDCStructuredLogger;
 import org.apache.james.webadmin.mdc.RequestId;
 import org.apache.james.webadmin.mdc.RequestLogger;
 
-import com.google.common.collect.ImmutableSet;
-
 import spark.Request;
 
 /**
- * Logs the migration settings requests without their body, which holds the password of the SMTP relay.
+ * Logs the migration settings requests without their body, which holds the password of the SMTP relay. The query
+ * parameters are left out too: reading them consumes a body sent as a form, the default of {@code curl -d}.
  */
 public class MigrationSettingsRequestLogger implements RequestLogger {
     @Override
@@ -52,7 +50,6 @@ public class MigrationSettingsRequestLogger implements RequestLogger {
             .field(ENDPOINT, request.url())
             .field(METHOD, request.requestMethod())
             .field(LOGIN, request.attribute(LOGIN))
-            .field(QUERY_PARAMETERS, ImmutableSet.copyOf(request.queryParams()).toString())
             .log(logger -> logger.info("WebAdmin request received: migration settings request"));
     }
 }

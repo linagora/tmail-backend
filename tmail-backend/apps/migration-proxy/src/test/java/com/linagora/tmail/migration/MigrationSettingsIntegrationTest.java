@@ -40,6 +40,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 
 import ch.qos.logback.classic.Level;
@@ -133,8 +135,9 @@ class MigrationSettingsIntegrationTest {
             .containsOnly(HttpStatus.NO_CONTENT_204);
     }
 
-    @Test
-    void passwordShouldNotBeLogged() {
+    @ParameterizedTest
+    @ValueSource(strings = {"application/json", "application/x-www-form-urlencoded"})
+    void passwordShouldNotBeLogged(String contentType) {
         Logger rootLogger = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
         Logger webAdminLogger = (Logger) LoggingRequestFilter.LOGGER;
         ListAppender<ILoggingEvent> logs = new ListAppender<>();
@@ -142,7 +145,7 @@ class MigrationSettingsIntegrationTest {
         rootLogger.addAppender(logs);
         webAdminLogger.setLevel(Level.DEBUG);
         try {
-            given().body(SETTINGS).put(CUSTOMER_SETTINGS).then().statusCode(HttpStatus.NO_CONTENT_204);
+            given().contentType(contentType).body(SETTINGS).put(CUSTOMER_SETTINGS).then().statusCode(HttpStatus.NO_CONTENT_204);
         } finally {
             rootLogger.detachAppender(logs);
             webAdminLogger.setLevel(null);
@@ -150,7 +153,7 @@ class MigrationSettingsIntegrationTest {
 
         assertThat(logs.list).extracting(ILoggingEvent::getFormattedMessage)
             .contains("WebAdmin request received: migration settings request");
-        assertThat(logs.list).noneMatch(event -> (event.getFormattedMessage() + event.getMDCPropertyMap()).contains(ENCRYPTED_PASSWORD));
+        assertThat(logs.list).noneMatch(event -> (event.getFormattedMessage() + event.getMDCPropertyMap()).contains("enc:v1:"));
     }
 
     private static List<Integer> concurrently(Callable<Integer> request) {
