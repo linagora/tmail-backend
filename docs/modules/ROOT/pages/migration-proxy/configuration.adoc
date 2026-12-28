@@ -285,7 +285,7 @@ curl -XPUT http://proxy:8000/domains/customer.tld/migrationSettings -d '{
 |===
 
 `PUT` answers `204`, or `400` if the domain or a field is invalid. It also declares the domain as managed: port 25
-then accepts its mails. With `read.cache.enable` in `domainlist.xml`, port 25 may take up to `read.cache.expiracy` to follow.
+then accepts its mails.
 
 `GET` never returns the password, only whether one is set:
 
@@ -308,6 +308,8 @@ managing a domain but keeps its settings: delete the settings instead.
 `DELETE` answers `204`. Port 25 then refuses the mails of the domain, *including those of its migrated users*: run
 it as the last cleanup step, once the MX of the domain points to Twake. To change a relay, use `PUT`. Deleting the
 settings also removes the alias of the domain (`/domains/{destination}/aliases/{domain}`). A domain without settings is left as it is.
+
+With `read.cache.enable` in `domainlist.xml`, port 25 may take up to `read.cache.expiracy` to follow a `PUT` or a `DELETE`.
 
 Deleting the settings of the default domain of `domainlist.xml` answers `400`, and a domain listed in its `domainnames` is
 managed again at the next restart: do not list there the domains that have migration settings.
