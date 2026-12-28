@@ -58,13 +58,13 @@ public class MigrationSettingsRoutes implements Routes {
     private static final String DOMAIN_PARAM = ":domain";
     private static final String SETTINGS_PATH = BASE_PATH + SEPARATOR + DOMAIN_PARAM + SEPARATOR + MIGRATION_SETTINGS;
 
-    private final MigrationSettingsService service;
+    private final MigrationSettingsService migrationSettingsService;
     private final JsonTransformer jsonTransformer;
     private final JsonExtractor<MigrationSettingsRequest> jsonExtractor;
 
     @Inject
-    public MigrationSettingsRoutes(MigrationSettingsService service, JsonTransformer jsonTransformer) {
-        this.service = service;
+    public MigrationSettingsRoutes(MigrationSettingsService migrationSettingsService, JsonTransformer jsonTransformer) {
+        this.migrationSettingsService = migrationSettingsService;
         this.jsonTransformer = jsonTransformer;
         this.jsonExtractor = new JsonExtractor<>(MigrationSettingsRequest.class);
     }
@@ -83,14 +83,14 @@ public class MigrationSettingsRoutes implements Routes {
 
     private MigrationSettingsResponse getSettings(Request request, Response response) {
         Domain domain = extractDomain(request);
-        return service.findSmtpRelay(domain)
+        return migrationSettingsService.findSmtpRelay(domain)
             .map(MigrationSettingsResponse::from)
             .orElseThrow(() -> ErrorResponder.notFound("No migration settings for domain '%s'", domain.asString()));
     }
 
     private String putSettings(Request request, Response response) throws Exception {
         Domain domain = extractDomain(request);
-        service.save(domain, parseBody(request).toSmtpRelay(storedPassword(domain)));
+        migrationSettingsService.save(domain, parseBody(request).toSmtpRelay(storedPassword(domain)));
         return Responses.returnNoContent(response);
     }
 
@@ -112,14 +112,14 @@ public class MigrationSettingsRoutes implements Routes {
     }
 
     private Optional<EncryptedPassword> storedPassword(Domain domain) {
-        return service.findSmtpRelay(domain)
+        return migrationSettingsService.findSmtpRelay(domain)
             .flatMap(SmtpRelay::credentials)
             .map(SmtpRelay.Credentials::password);
     }
 
     private String deleteSettings(Request request, Response response) throws Exception {
         try {
-            service.delete(extractDomain(request));
+            migrationSettingsService.delete(extractDomain(request));
             return Responses.returnNoContent(response);
         } catch (AutoDetectedDomainRemovalException e) {
             throw ErrorResponder.builder()

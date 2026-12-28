@@ -29,8 +29,8 @@ import org.apache.james.rrt.api.RecipientRewriteTableException;
 import org.apache.james.webadmin.service.DomainAliasService;
 
 /**
- * Keeps the domains managed by the proxy in line with their migration settings: a domain is managed as long as it
- * has some. Each write can be retried: the settings are the first thing saved and the last one deleted.
+ * Saving the migration settings of a domain makes the proxy manage it, deleting them makes it stop.
+ * Each write can be retried: the settings are the first thing saved and the last one deleted.
  */
 public class MigrationSettingsService {
     private final SmtpRelayRepository smtpRelayRepository;
