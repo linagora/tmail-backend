@@ -193,6 +193,20 @@ class IMAPTeamMailboxMigrationIntegrationTest {
             .contains("* LIST (\\HasNoChildren) \".\" \"Sent\"");
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"R&-D", "O&APk- &- quand"})
+    void listShouldFindAScopedFolderByItsModifiedUtf7Name(String folder) throws Exception {
+        testIMAPClient.connect(IMAP_HOST, imapPort)
+            .login(scopedLogin(MINISTER), MINISTER_PASSWORD);
+        testIMAPClient.sendCommand("CREATE \"" + folder + "\"");
+        testIMAPClient.sendCommand("CREATE \"" + folder + ".2024\"");
+
+        assertThat(testIMAPClient.sendCommand("LIST \"\" \"" + folder + "\""))
+            .contains("\"" + folder + "\"");
+        assertThat(testIMAPClient.sendCommand("LIST \"" + folder + ".\" \"%\""))
+            .contains("\"" + folder + ".2024\"");
+    }
+
     @Test
     void selectShouldBeCaseInsensitiveOnInbox() throws Exception {
         assertThat(testIMAPClient.connect(IMAP_HOST, imapPort)

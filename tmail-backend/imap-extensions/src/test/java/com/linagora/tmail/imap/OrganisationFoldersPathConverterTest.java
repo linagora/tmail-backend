@@ -30,6 +30,8 @@ import org.apache.james.mailbox.MailboxSessionUtil;
 import org.apache.james.mailbox.model.MailboxPath;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.linagora.tmail.organisation.OrganisationFolders;
 
@@ -67,13 +69,14 @@ class OrganisationFoldersPathConverterTest {
                 .isInstanceOf(DeniedAccessOnSharedMailboxException.class);
         }
 
-        @Test
-        void mailboxQueryShouldDecodeAModifiedUtf7Pattern() {
+        @ParameterizedTest
+        @ValueSource(strings = {"R&D", "Où & quand", "A&-B", "été"})
+        void mailboxQueryShouldNotDecodeThePatternAgain(String folder) {
             FakeImapSession imapSession = new FakeImapSession();
             imapSession.setMailboxSession(SESSION);
 
-            assertThat(testee.mailboxQuery("", "#OrganisationFolders.Templates.&AOk-t&AOk-", imapSession)
-                .isPathMatch(new MailboxPath(OrganisationFolders.NAMESPACE(), OrganisationFolders.owner(DOMAIN), "Templates.été")))
+            assertThat(testee.mailboxQuery("", "#OrganisationFolders.Templates." + folder, imapSession)
+                .isPathMatch(new MailboxPath(OrganisationFolders.NAMESPACE(), OrganisationFolders.owner(DOMAIN), "Templates." + folder)))
                 .isTrue();
         }
 

@@ -24,7 +24,6 @@ import java.util.Optional;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.james.core.Domain;
 import org.apache.james.core.Username;
-import org.apache.james.imap.api.display.ModifiedUtf7;
 import org.apache.james.imap.api.process.ImapSession;
 import org.apache.james.imap.main.PathConverter;
 import org.apache.james.mailbox.MailboxSession;
@@ -123,8 +122,6 @@ public class TMailPathConverter implements PathConverter {
     @Override
     public MailboxQuery mailboxQuery(String finalReferencename, String mailboxName, ImapSession session) {
         MailboxSession mailboxSession = session.getMailboxSession();
-        // The parser already decodes the reference name, not the pattern
-        String decodedMailboxName = ModifiedUtf7.decodeModifiedUTF7(mailboxName);
 
         Optional<MailboxPath> referencePath = domainScopedPath(finalReferencename);
         if (referencePath.isPresent()) {
@@ -134,12 +131,12 @@ public class TMailPathConverter implements PathConverter {
                 .userAndNamespaceFrom(scopedPath)
                 .expression(new PrefixedRegex(
                     scopedPath.getName(),
-                    decodedMailboxName,
+                    mailboxName,
                     mailboxSession.getPathDelimiter()))
                 .build();
         }
 
-        Optional<MailboxPath> namePath = StringUtils.isEmpty(finalReferencename) ? domainScopedPath(decodedMailboxName) : Optional.empty();
+        Optional<MailboxPath> namePath = StringUtils.isEmpty(finalReferencename) ? domainScopedPath(mailboxName) : Optional.empty();
         if (namePath.isPresent()) {
             MailboxPath scopedPath = namePath.get();
 

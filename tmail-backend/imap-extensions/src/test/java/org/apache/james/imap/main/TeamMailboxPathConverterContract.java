@@ -32,6 +32,8 @@ import org.apache.james.mailbox.model.MailboxFolderDelimiterAwareTest;
 import org.apache.james.mailbox.model.MailboxPath;
 import org.apache.james.mailbox.model.search.MailboxQuery;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public abstract class TeamMailboxPathConverterContract extends MailboxFolderDelimiterAwareTest {
     public static final boolean RELATIVE = true;
@@ -149,17 +151,6 @@ public abstract class TeamMailboxPathConverterContract extends MailboxFolderDeli
     }
 
     @Test
-    public void mailboxQueryShouldDecodeAModifiedUtf7Pattern() {
-        ImapSession imapSession = new FakeImapSession();
-        imapSession.setMailboxSession(mailboxSession);
-
-        MailboxQuery query = teamMailboxPathConverter().mailboxQuery("", adjustToActiveFolderDelimiter("#TeamMailbox.sale.R&-D &AOk-t&AOk-"), imapSession);
-
-        assertThat(query.isPathMatch(new MailboxPath("#TeamMailbox", teamMailboxUsername(), adjustToActiveFolderDelimiter("sale.R&D été"))))
-            .isTrue();
-    }
-
-    @Test
     public void mailboxQueryShouldNotDecodeTheReferenceNameTheParserDecoded() {
         ImapSession imapSession = new FakeImapSession();
         imapSession.setMailboxSession(mailboxSession);
@@ -177,6 +168,33 @@ public abstract class TeamMailboxPathConverterContract extends MailboxFolderDeli
 
         assertThat(teamMailboxPathConverter().mailboxQuery("", "#TeamMailboxes", imapSession).getNamespace())
             .isNotEqualTo(Optional.of("#TeamMailbox"));
+    }
+
+    // The LIST parser hands over a decoded pattern: decoding it again fails on 'R&D', and turns 'A&-B' into 'A&B'
+    @ParameterizedTest
+    @ValueSource(strings = {"R&D", "Où & quand", "A&-B", "été"})
+    public void mailboxQueryShouldNotDecodeThePatternOfAPersonalMailboxAgain(String folder) {
+        ImapSession imapSession = new FakeImapSession();
+        imapSession.setMailboxSession(mailboxSession);
+
+        assertThat(teamMailboxPathConverter().mailboxQuery("", folder, imapSession)
+                .isPathMatch(MailboxPath.forUser(mailboxSession.getUser(), folder)))
+            .isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"R&D", "Où & quand", "A&-B", "été"})
+    public void mailboxQueryShouldNotDecodeThePatternOfATeamMailboxAgain(String folder) {
+        ImapSession imapSession = new FakeImapSession();
+        imapSession.setMailboxSession(mailboxSession);
+        MailboxPath teamFolder = new MailboxPath("#TeamMailbox", teamMailboxUsername(), adjustToActiveFolderDelimiter("sale.") + folder);
+
+        assertThat(teamMailboxPathConverter().mailboxQuery("", adjustToActiveFolderDelimiter("#TeamMailbox.sale.") + folder, imapSession)
+                .isPathMatch(teamFolder))
+            .isTrue();
+        assertThat(teamMailboxPathConverter().mailboxQuery(adjustToActiveFolderDelimiter("#TeamMailbox.sale."), folder, imapSession)
+                .isPathMatch(teamFolder))
+            .isTrue();
     }
 
     @Test

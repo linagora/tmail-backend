@@ -22,7 +22,6 @@ import java.util.Optional;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.james.core.Username;
-import org.apache.james.imap.api.display.ModifiedUtf7;
 import org.apache.james.imap.api.process.ImapSession;
 import org.apache.james.imap.main.PathConverter;
 import org.apache.james.mailbox.MailboxSession;
@@ -95,19 +94,17 @@ public class TeamMailboxScopedPathConverter implements PathConverter {
 
         MailboxSession mailboxSession = session.getMailboxSession();
         char delimiter = mailboxSession.getPathDelimiter();
-        String decodedMailboxName = ModifiedUtf7.decodeModifiedUTF7(mailboxName);
 
         // No delimiter is appended after the reference name: IMAP concatenates the reference and the
         // pattern verbatim, and PrefixedRegex already skips the delimiter that follows its prefix.
         String prefix = teamName() + delimiter;
         if (StringUtils.isNotEmpty(finalReferencename)) {
-            // The parser already decodes the reference name, not the pattern
             prefix = prefix + stripPrivateNamespace(finalReferencename);
         }
 
         return MailboxQuery.builder()
             .userAndNamespaceFrom(teamRootPath())
-            .expression(new PrefixedRegex(prefix, decodedMailboxName, delimiter))
+            .expression(new PrefixedRegex(prefix, mailboxName, delimiter))
             .build();
     }
 

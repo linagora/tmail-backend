@@ -23,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.SoftAssertions.assertSoftly;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
@@ -48,6 +49,8 @@ import org.awaitility.core.ConditionFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.google.inject.multibindings.Multibinder;
 import com.linagora.tmail.encrypted.MailboxManagerClassProbe;
@@ -321,6 +324,43 @@ class IMAPTeamMailboxIntegrationTest {
             .doesNotContain("* LIST (\\HasNoChildren) \".\" \"#TeamMailbox.sale.INBOX\"")
             .doesNotContain("* LIST (\\HasNoChildren) \".\" \"INBOX")
             .doesNotContain("* LIST (\\HasNoChildren) \".\" \"#user.other3.INBOX\"");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"R&-D", "O&APk-", "O&APk- &- quand", "#TeamMailbox.marketing.R&-D", "#TeamMailbox.marketing.O&APk- &- quand"})
+    void listAndLsubShouldFindAMailboxByItsModifiedUtf7Name(String mailboxName) throws Exception {
+        testIMAPClient.connect(IMAP_HOST, imapPort)
+            .login(MINISTER, MINISTER_PASSWORD);
+        testIMAPClient.sendCommand("CREATE \"" + mailboxName + "\"");
+        testIMAPClient.sendCommand("SUBSCRIBE \"" + mailboxName + "\"");
+
+        assertSoftly(softly -> {
+            softly.assertThat(listed("LIST", mailboxName)).contains("* LIST (\\HasNoChildren) \".\" \"" + mailboxName + "\"");
+            softly.assertThat(listed("LSUB", mailboxName)).contains("\"" + mailboxName + "\"");
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"R&D", "A&-B", "#TeamMailbox.marketing.R&D", "#TeamMailbox.marketing.A&-B"})
+    void listAndLsubShouldFindAMailboxByItsUtf8NameWhenUtf8Accept(String mailboxName) throws Exception {
+        testIMAPClient.connect(IMAP_HOST, imapPort)
+            .login(MINISTER, MINISTER_PASSWORD);
+        testIMAPClient.sendCommand("ENABLE UTF8=ACCEPT");
+        testIMAPClient.sendCommand("CREATE \"" + mailboxName + "\"");
+        testIMAPClient.sendCommand("SUBSCRIBE \"" + mailboxName + "\"");
+
+        assertSoftly(softly -> {
+            softly.assertThat(listed("LIST", mailboxName)).contains("* LIST (\\HasNoChildren) \".\" \"" + mailboxName + "\"");
+            softly.assertThat(listed("LSUB", mailboxName)).contains("\"" + mailboxName + "\"");
+        });
+    }
+
+    private String listed(String command, String pattern) {
+        try {
+            return testIMAPClient.sendCommand(command + " \"\" \"" + pattern + "\"");
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     @Test

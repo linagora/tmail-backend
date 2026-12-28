@@ -39,6 +39,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.linagora.tmail.organisation.OrganisationFolders;
 import com.linagora.tmail.team.TeamMailbox;
@@ -236,6 +237,16 @@ public class TeamMailboxScopedPathConverterTest {
         MailboxQuery query = pathConverter.mailboxQuery(parseReferenceName(sentReferenceName, UTF8_ACCEPT), "%", imapSession);
 
         assertThat(query.isPathMatch(new MailboxPath("#TeamMailbox", TEAM_MAILBOX_OWNER, "marketing." + folder + ".2024")))
+            .isTrue();
+    }
+
+    // The LIST parser hands over a decoded pattern: decoding it again fails on 'R&D', and turns 'A&-B' into 'A&B'
+    @ParameterizedTest
+    @ValueSource(strings = {"R&D", "Où & quand", "A&-B", "été"})
+    void mailboxQueryShouldNotDecodeThePatternAgain(String folder) {
+        MailboxQuery query = pathConverter.mailboxQuery("", folder, imapSession);
+
+        assertThat(query.isPathMatch(new MailboxPath("#TeamMailbox", TEAM_MAILBOX_OWNER, "marketing." + folder)))
             .isTrue();
     }
 
