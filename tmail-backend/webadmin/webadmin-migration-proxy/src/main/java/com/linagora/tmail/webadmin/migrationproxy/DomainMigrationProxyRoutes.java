@@ -33,15 +33,18 @@ import org.apache.james.webadmin.utils.JsonTransformer;
 import org.apache.james.webadmin.utils.Responses;
 import org.eclipse.jetty.http.HttpStatus;
 
+import com.google.common.base.Preconditions;
 import com.linagora.tmail.saas.api.DomainMigrationProxyRepository;
 
-import spark.HaltException;
 import spark.Request;
 import spark.Response;
 import spark.Service;
 
 public class DomainMigrationProxyRoutes implements Routes {
     record MigrationProxyRequest(Boolean enabled) {
+        MigrationProxyRequest {
+            Preconditions.checkArgument(enabled != null, "'enabled' field is mandatory");
+        }
     }
 
     record MigrationProxyResponse(boolean enabled) {
@@ -79,14 +82,15 @@ public class DomainMigrationProxyRoutes implements Routes {
         return new MigrationProxyResponse(repository.isEnabled(extractExistingDomain(request)).block());
     }
 
-    private String setMigrationProxy(Request request, Response response) throws DomainListException {
+    private String setMigrationProxy(Request request, Response response) throws DomainListException, JsonExtractException {
         Domain domain = extractExistingDomain(request);
-        repository.setEnabled(domain, extractEnabled(request)).block();
+        boolean enabled = jsonExtractor.parse(request.body()).enabled();
+        repository.setEnabled(domain, enabled).block();
         return Responses.returnNoContent(response);
     }
 
     private Domain extractExistingDomain(Request request) throws DomainListException {
-        Domain domain = extractDomain(request);
+        Domain domain = Domain.of(request.params(DOMAIN_PARAM));
         if (!domainList.containsDomain(domain)) {
             throw ErrorResponder.builder()
                 .statusCode(HttpStatus.NOT_FOUND_404)
@@ -95,34 +99,5 @@ public class DomainMigrationProxyRoutes implements Routes {
                 .haltError();
         }
         return domain;
-    }
-
-    private Domain extractDomain(Request request) {
-        try {
-            return Domain.of(request.params(DOMAIN_PARAM));
-        } catch (IllegalArgumentException e) {
-            throw badRequest("Invalid domain: '" + request.params(DOMAIN_PARAM) + "'", e);
-        }
-    }
-
-    private boolean extractEnabled(Request request) {
-        try {
-            Boolean enabled = jsonExtractor.parse(request.body()).enabled();
-            if (enabled == null) {
-                throw new IllegalArgumentException("'enabled' field is mandatory");
-            }
-            return enabled;
-        } catch (JsonExtractException | IllegalArgumentException e) {
-            throw badRequest("Invalid JSON body: " + e.getMessage(), e);
-        }
-    }
-
-    private HaltException badRequest(String message, Exception cause) {
-        return ErrorResponder.builder()
-            .statusCode(HttpStatus.BAD_REQUEST_400)
-            .type(ErrorResponder.ErrorType.INVALID_ARGUMENT)
-            .message(message)
-            .cause(cause)
-            .haltError();
     }
 }
