@@ -61,6 +61,7 @@ public interface TMailPostgresDomainDataDefinition {
         Field<String> DKIM_SELECTOR = DSL.field("dkim_selector", SQLDataType.VARCHAR);
         Field<String> DKIM_PRIVATE_KEY = DSL.field("dkim_private_key", SQLDataType.VARCHAR);
         Field<String> DKIM_PUBLIC_KEY = DSL.field("dkim_public_key", SQLDataType.VARCHAR);
+        Field<Boolean> MIGRATION_PROXY = DSL.field("migration_proxy", SQLDataType.BOOLEAN);
 
         PostgresTable TABLE = PostgresTable.name(TABLE_NAME.getName())
             .createTableStep(((dsl, tableName) -> dsl.createTableIfNotExists(tableName)
@@ -83,6 +84,7 @@ public interface TMailPostgresDomainDataDefinition {
                 .column(DKIM_SELECTOR)
                 .column(DKIM_PRIVATE_KEY)
                 .column(DKIM_PUBLIC_KEY)
+                .column(MIGRATION_PROXY)
                 .primaryKey(DOMAIN)))
             .disableRowLevelSecurity()
             .build();
