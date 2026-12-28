@@ -20,9 +20,15 @@ package com.linagora.tmail.imap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.ByteArrayInputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+
 import org.apache.james.core.Domain;
 import org.apache.james.core.Username;
 import org.apache.james.imap.api.process.ImapSession;
+import org.apache.james.imap.decode.DecodingException;
+import org.apache.james.imap.decode.ImapRequestStreamLineReader;
 import org.apache.james.imap.encode.FakeImapSession;
 import org.apache.james.imap.main.PathConverter;
 import org.apache.james.mailbox.MailboxSession;
@@ -31,6 +37,8 @@ import org.apache.james.mailbox.model.MailboxPath;
 import org.apache.james.mailbox.model.search.MailboxQuery;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import com.linagora.tmail.organisation.OrganisationFolders;
 import com.linagora.tmail.team.TeamMailbox;
@@ -38,6 +46,7 @@ import com.linagora.tmail.team.TeamMailboxName;
 
 public class TeamMailboxScopedPathConverterTest {
     public static final boolean RELATIVE = true;
+    static final boolean UTF8_ACCEPT = true;
     static final String DOMAIN = "domain.tld";
     static final Username MEMBER = Username.of("member@" + DOMAIN);
     static final Username TEAM_MAILBOX_OWNER = Username.of("team-mailbox@" + DOMAIN);
@@ -197,10 +206,36 @@ public class TeamMailboxScopedPathConverterTest {
     }
 
     @Test
-    void mailboxQueryShouldDecodeModifiedUtf7ReferenceName() {
-        MailboxQuery query = pathConverter.mailboxQuery("&AOk-t&AOk-", "*", imapSession);
+    void mailboxQueryShouldDecodeModifiedUtf7ReferenceName() throws Exception {
+        MailboxQuery query = pathConverter.mailboxQuery(parseReferenceName("&AOk-t&AOk-", !UTF8_ACCEPT), "*", imapSession);
 
         assertThat(query.isPathMatch(new MailboxPath("#TeamMailbox", TEAM_MAILBOX_OWNER, "marketing.été.2024")))
+            .isTrue();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "R&-D., R&D",
+        "O&APk- &- quand., Où & quand",
+        "A&--B., A&-B"
+    })
+    void mailboxQueryShouldMatchChildrenOfReferenceNameHoldingAnAmpersand(String sentReferenceName, String folder) throws Exception {
+        MailboxQuery query = pathConverter.mailboxQuery(parseReferenceName(sentReferenceName, !UTF8_ACCEPT), "%", imapSession);
+
+        assertThat(query.isPathMatch(new MailboxPath("#TeamMailbox", TEAM_MAILBOX_OWNER, "marketing." + folder + ".2024")))
+            .isTrue();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "R&D., R&D",
+        "Où & quand., Où & quand",
+        "A&-B., A&-B"
+    })
+    void mailboxQueryShouldMatchChildrenOfReferenceNameHoldingAnAmpersandWhenUtf8Accept(String sentReferenceName, String folder) throws Exception {
+        MailboxQuery query = pathConverter.mailboxQuery(parseReferenceName(sentReferenceName, UTF8_ACCEPT), "%", imapSession);
+
+        assertThat(query.isPathMatch(new MailboxPath("#TeamMailbox", TEAM_MAILBOX_OWNER, "marketing." + folder + ".2024")))
             .isTrue();
     }
 
@@ -229,5 +264,14 @@ public class TeamMailboxScopedPathConverterTest {
         } finally {
             TMailPathConverterFactory.IS_FULL_DOMAIN_ENABLED = false;
         }
+    }
+
+    // The converter is given the reference name as read by the LIST parser, not as sent by the client
+    private static String parseReferenceName(String sentReferenceName, boolean utf8Accept) throws DecodingException {
+        byte[] request = ("\"" + sentReferenceName + "\" ").getBytes(StandardCharsets.UTF_8);
+
+        return new ImapRequestStreamLineReader(new ByteArrayInputStream(request), OutputStream.nullOutputStream())
+            .setUtf8Accept(utf8Accept)
+            .mailbox();
     }
 }
