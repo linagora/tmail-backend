@@ -20,8 +20,6 @@ package com.linagora.tmail.migration.webadmin;
 
 import static org.apache.james.webadmin.Constants.SEPARATOR;
 
-import java.util.Optional;
-
 import jakarta.inject.Inject;
 
 import org.apache.james.core.Domain;
@@ -34,9 +32,7 @@ import org.apache.james.webadmin.utils.JsonTransformer;
 import org.apache.james.webadmin.utils.Responses;
 import org.eclipse.jetty.http.HttpStatus;
 
-import com.linagora.tmail.migration.core.EncryptedPassword;
 import com.linagora.tmail.migration.core.MigrationSettingsService;
-import com.linagora.tmail.migration.core.SmtpRelay;
 
 import spark.HaltException;
 import spark.Request;
@@ -90,7 +86,7 @@ public class MigrationSettingsRoutes implements Routes {
 
     private String putSettings(Request request, Response response) throws Exception {
         Domain domain = extractDomain(request);
-        migrationSettingsService.save(domain, parseBody(request).toSmtpRelay(storedPassword(domain)));
+        migrationSettingsService.save(domain, parseBody(request)::toSmtpRelay);
         return Responses.returnNoContent(response);
     }
 
@@ -109,12 +105,6 @@ public class MigrationSettingsRoutes implements Routes {
             .type(ErrorResponder.ErrorType.INVALID_ARGUMENT)
             .message("The JSON body does not describe valid migration settings")
             .haltError();
-    }
-
-    private Optional<EncryptedPassword> storedPassword(Domain domain) {
-        return migrationSettingsService.findSmtpRelay(domain)
-            .flatMap(SmtpRelay::credentials)
-            .map(SmtpRelay.Credentials::password);
     }
 
     private String deleteSettings(Request request, Response response) throws Exception {

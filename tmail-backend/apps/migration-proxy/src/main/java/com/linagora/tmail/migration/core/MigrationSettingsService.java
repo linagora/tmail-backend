@@ -19,6 +19,7 @@
 package com.linagora.tmail.migration.core;
 
 import java.util.Optional;
+import java.util.function.Function;
 
 import jakarta.inject.Inject;
 
@@ -48,22 +49,39 @@ public class MigrationSettingsService {
         return smtpRelayRepository.find(domain).blockOptional();
     }
 
-    public void save(Domain domain, SmtpRelay smtpRelay) throws DomainListException {
-        smtpRelayRepository.save(domain, smtpRelay).block();
+    /**
+     * @param relayFactory builds the relay to save, given the stored password
+     */
+    public synchronized void save(Domain domain, Function<Optional<EncryptedPassword>, SmtpRelay> relayFactory) throws DomainListException {
+        smtpRelayRepository.save(domain, relayFactory.apply(storedPassword(domain))).block();
         if (!isManaged(domain)) {
             domainList.addDomain(domain);
         }
     }
 
-    public void delete(Domain domain) throws DomainListException, RecipientRewriteTableException {
+    public synchronized void delete(Domain domain) throws DomainListException, RecipientRewriteTableException {
         if (findSmtpRelay(domain).isEmpty()) {
             return;
         }
-        if (isManaged(domain)) {
-            domainList.removeDomain(domain);
-        }
+        stopManaging(domain);
         domainAliasService.removeCorrespondingDomainAliases(domain);
         smtpRelayRepository.delete(domain).block();
+    }
+
+    private void stopManaging(Domain domain) throws DomainListException {
+        try {
+            domainList.removeDomain(domain);
+        } catch (DomainListException e) {
+            if (isManaged(domain)) {
+                throw e;
+            }
+        }
+    }
+
+    private Optional<EncryptedPassword> storedPassword(Domain domain) {
+        return findSmtpRelay(domain)
+            .flatMap(SmtpRelay::credentials)
+            .map(SmtpRelay.Credentials::password);
     }
 
     // containsDomain may answer from the read cache of the domain list

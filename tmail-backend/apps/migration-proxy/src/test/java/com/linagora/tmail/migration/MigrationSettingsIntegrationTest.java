@@ -25,6 +25,8 @@ import static org.hamcrest.Matchers.is;
 
 import java.io.File;
 import java.util.Base64;
+import java.util.List;
+import java.util.concurrent.Callable;
 
 import org.apache.james.GuiceJamesServer;
 import org.apache.james.backends.postgres.PostgresExtension;
@@ -45,6 +47,9 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import io.restassured.RestAssured;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 class MigrationSettingsIntegrationTest {
     private static final int PUBLIC_SMTP_PORT = 10025;
@@ -121,6 +126,14 @@ class MigrationSettingsIntegrationTest {
     }
 
     @Test
+    void concurrentRequestsOnADomainShouldSucceed() {
+        assertThat(concurrently(() -> given().body(SETTINGS).put(CUSTOMER_SETTINGS).statusCode()))
+            .containsOnly(HttpStatus.NO_CONTENT_204);
+        assertThat(concurrently(() -> given().delete(CUSTOMER_SETTINGS).statusCode()))
+            .containsOnly(HttpStatus.NO_CONTENT_204);
+    }
+
+    @Test
     void passwordShouldNotBeLogged() {
         Logger rootLogger = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
         Logger webAdminLogger = (Logger) LoggingRequestFilter.LOGGER;
@@ -138,6 +151,13 @@ class MigrationSettingsIntegrationTest {
         assertThat(logs.list).extracting(ILoggingEvent::getFormattedMessage)
             .contains("WebAdmin request received: migration settings request");
         assertThat(logs.list).noneMatch(event -> (event.getFormattedMessage() + event.getMDCPropertyMap()).contains(ENCRYPTED_PASSWORD));
+    }
+
+    private static List<Integer> concurrently(Callable<Integer> request) {
+        return Flux.range(0, 40)
+            .flatMap(i -> Mono.fromCallable(request).subscribeOn(Schedulers.boundedElastic()), 8)
+            .collectList()
+            .block();
     }
 
     private void startProxy() throws Exception {
