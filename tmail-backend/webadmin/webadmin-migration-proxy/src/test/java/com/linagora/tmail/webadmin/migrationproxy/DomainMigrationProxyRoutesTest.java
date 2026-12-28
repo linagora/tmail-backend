@@ -42,6 +42,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import com.linagora.tmail.saas.api.memory.MemoryDomainMigrationProxyRepository;
 
 import io.restassured.RestAssured;
+import io.restassured.response.ValidatableResponse;
 
 class DomainMigrationProxyRoutesTest {
     private static final Domain DOMAIN = Domain.of("domain.tld");
@@ -70,6 +71,14 @@ class DomainMigrationProxyRoutesTest {
         webAdminServer.destroy();
     }
 
+    private ValidatableResponse put(String path, String body) {
+        return given()
+            .body(body)
+        .when()
+            .put(path)
+        .then();
+    }
+
     @Test
     void getShouldReturnFalseByDefault() {
         when()
@@ -80,38 +89,19 @@ class DomainMigrationProxyRoutesTest {
             .body("enabled", is(false));
     }
 
-    @Test
-    void putShouldTurnTheFlagOn() {
-        given()
-            .body("{\"enabled\": true}")
-        .when()
-            .put(MIGRATION_PROXY_PATH)
-        .then()
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void putShouldTurnTheFlagOnOrOff(boolean enabled) {
+        repository.setEnabled(DOMAIN, !enabled).block();
+
+        put(MIGRATION_PROXY_PATH, "{\"enabled\": " + enabled + "}")
             .statusCode(NO_CONTENT_204);
 
         when()
             .get(MIGRATION_PROXY_PATH)
         .then()
             .statusCode(OK_200)
-            .body("enabled", is(true));
-    }
-
-    @Test
-    void putShouldTurnTheFlagOff() {
-        repository.setEnabled(DOMAIN, true).block();
-
-        given()
-            .body("{\"enabled\": false}")
-        .when()
-            .put(MIGRATION_PROXY_PATH)
-        .then()
-            .statusCode(NO_CONTENT_204);
-
-        when()
-            .get(MIGRATION_PROXY_PATH)
-        .then()
-            .statusCode(OK_200)
-            .body("enabled", is(false));
+            .body("enabled", is(enabled));
     }
 
     @Test
@@ -125,11 +115,7 @@ class DomainMigrationProxyRoutesTest {
 
     @Test
     void putShouldReturnNotFoundAndStoreNothingWhenUnknownDomain() throws Exception {
-        given()
-            .body("{\"enabled\": true}")
-        .when()
-            .put(UNKNOWN_DOMAIN_PATH)
-        .then()
+        put(UNKNOWN_DOMAIN_PATH, "{\"enabled\": true}")
             .statusCode(NOT_FOUND_404)
             .body("message", is("Domain 'unknown.tld' does not exist"));
 
@@ -142,11 +128,7 @@ class DomainMigrationProxyRoutesTest {
     void putShouldReturnBadRequestAndKeepTheFlagWhenInvalidBody(String body) {
         repository.setEnabled(DOMAIN, true).block();
 
-        given()
-            .body(body)
-        .when()
-            .put(MIGRATION_PROXY_PATH)
-        .then()
+        put(MIGRATION_PROXY_PATH, body)
             .statusCode(BAD_REQUEST_400);
 
         assertThat(repository.isEnabled(DOMAIN).block()).isTrue();
@@ -162,11 +144,7 @@ class DomainMigrationProxyRoutesTest {
 
     @Test
     void putShouldReturnBadRequestWhenInvalidDomain() {
-        given()
-            .body("{\"enabled\": true}")
-        .when()
-            .put(INVALID_DOMAIN_PATH)
-        .then()
+        put(INVALID_DOMAIN_PATH, "{\"enabled\": true}")
             .statusCode(BAD_REQUEST_400);
     }
 }
