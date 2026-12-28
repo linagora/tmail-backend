@@ -101,7 +101,8 @@ public class TeamMailboxScopedPathConverter implements PathConverter {
         // pattern verbatim, and PrefixedRegex already skips the delimiter that follows its prefix.
         String prefix = teamName() + delimiter;
         if (StringUtils.isNotEmpty(finalReferencename)) {
-            prefix = prefix + stripPrivateNamespace(ModifiedUtf7.decodeModifiedUTF7(finalReferencename));
+            // The parser already decodes the reference name, not the pattern
+            prefix = prefix + stripPrivateNamespace(finalReferencename);
         }
 
         return MailboxQuery.builder()
