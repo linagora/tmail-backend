@@ -31,12 +31,12 @@ public class MemoryDomainMigrationProxyRepository implements DomainMigrationProx
     private final Map<Domain, Boolean> store = new ConcurrentHashMap<>();
 
     @Override
-    public Mono<Boolean> isEnabled(Domain domain) {
+    public Mono<Boolean> isMigrationProxyEnabled(Domain domain) {
         return Mono.fromCallable(() -> store.getOrDefault(domain, false));
     }
 
     @Override
-    public Mono<Void> setEnabled(Domain domain, boolean enabled) {
+    public Mono<Void> setMigrationProxyEnabled(Domain domain, boolean enabled) {
         return Mono.fromRunnable(() -> store.put(domain, enabled));
     }
 }

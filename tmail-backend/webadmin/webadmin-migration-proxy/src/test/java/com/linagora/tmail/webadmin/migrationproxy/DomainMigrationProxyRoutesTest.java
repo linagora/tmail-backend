@@ -92,7 +92,7 @@ class DomainMigrationProxyRoutesTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void putShouldTurnTheFlagOnOrOff(boolean enabled) {
-        repository.setEnabled(DOMAIN, !enabled).block();
+        repository.setMigrationProxyEnabled(DOMAIN, !enabled).block();
 
         put(MIGRATION_PROXY_PATH, "{\"enabled\": " + enabled + "}")
             .statusCode(NO_CONTENT_204);
@@ -120,18 +120,18 @@ class DomainMigrationProxyRoutesTest {
             .body("message", is("Domain 'unknown.tld' does not exist"));
 
         assertThat(domainList.containsDomain(UNKNOWN_DOMAIN)).isFalse();
-        assertThat(repository.isEnabled(UNKNOWN_DOMAIN).block()).isFalse();
+        assertThat(repository.isMigrationProxyEnabled(UNKNOWN_DOMAIN).block()).isFalse();
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"", "{}", "null", "true", "not json", "{\"enabled\": null}", "{\"enabled\": \"yes\"}", "{\"enabled\": {}}", "{\"enabled\": true, \"other\": 1}"})
     void putShouldReturnBadRequestAndKeepTheFlagWhenInvalidBody(String body) {
-        repository.setEnabled(DOMAIN, true).block();
+        repository.setMigrationProxyEnabled(DOMAIN, true).block();
 
         put(MIGRATION_PROXY_PATH, body)
             .statusCode(BAD_REQUEST_400);
 
-        assertThat(repository.isEnabled(DOMAIN).block()).isTrue();
+        assertThat(repository.isMigrationProxyEnabled(DOMAIN).block()).isTrue();
     }
 
     @Test

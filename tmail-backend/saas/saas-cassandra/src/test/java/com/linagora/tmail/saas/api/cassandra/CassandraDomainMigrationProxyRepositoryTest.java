@@ -65,24 +65,24 @@ class CassandraDomainMigrationProxyRepositoryTest implements DomainMigrationProx
     }
 
     @Test
-    void isEnabledShouldBeFalseWhenExistingDomain() throws Exception {
+    void isMigrationProxyEnabledShouldBeFalseWhenExistingDomain() throws Exception {
         domainList.addDomain(DOMAIN_A);
 
-        assertThat(testee.isEnabled(DOMAIN_A).block()).isFalse();
+        assertThat(testee.isMigrationProxyEnabled(DOMAIN_A).block()).isFalse();
     }
 
     @Test
-    void setEnabledShouldNotCreateDomain() throws Exception {
-        testee.setEnabled(DOMAIN_A, true).block();
+    void setMigrationProxyEnabledShouldNotCreateDomain() throws Exception {
+        testee.setMigrationProxyEnabled(DOMAIN_A, true).block();
 
         assertThat(domainList.containsDomain(DOMAIN_A)).isFalse();
     }
 
     @Test
-    void setEnabledShouldNotAlterDomain() throws Exception {
+    void setMigrationProxyEnabledShouldNotAlterDomain() throws Exception {
         domainList.addDomain(DOMAIN_A);
 
-        testee.setEnabled(DOMAIN_A, true).block();
+        testee.setMigrationProxyEnabled(DOMAIN_A, true).block();
 
         assertThat(domainList.containsDomain(DOMAIN_A)).isTrue();
     }
@@ -90,20 +90,20 @@ class CassandraDomainMigrationProxyRepositoryTest implements DomainMigrationProx
     @Test
     void removingDomainShouldRemoveFlag() throws Exception {
         domainList.addDomain(DOMAIN_A);
-        testee.setEnabled(DOMAIN_A, true).block();
+        testee.setMigrationProxyEnabled(DOMAIN_A, true).block();
 
         domainList.removeDomain(DOMAIN_A);
 
-        assertThat(testee.isEnabled(DOMAIN_A).block()).isFalse();
+        assertThat(testee.isMigrationProxyEnabled(DOMAIN_A).block()).isFalse();
     }
 
     @Test
     void updatingSaaSAccountShouldKeepFlag() {
-        testee.setEnabled(DOMAIN_A, true).block();
+        testee.setMigrationProxyEnabled(DOMAIN_A, true).block();
 
         Mono.from(saaSAccountRepository.setMailDnsConfigurationValidated(DOMAIN_A, true)).block();
         Mono.from(saaSAccountRepository.upsertSaasAccount(DOMAIN_A, new SaaSAccount(true, true, Set.of("ai.scribe")))).block();
 
-        assertThat(testee.isEnabled(DOMAIN_A).block()).isTrue();
+        assertThat(testee.isMigrationProxyEnabled(DOMAIN_A).block()).isTrue();
     }
 }

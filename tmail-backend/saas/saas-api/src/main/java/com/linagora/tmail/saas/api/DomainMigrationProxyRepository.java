@@ -29,7 +29,7 @@ public interface DomainMigrationProxyRepository {
     /**
      * @return false when nothing is stored for this domain.
      */
-    Mono<Boolean> isEnabled(Domain domain);
+    Mono<Boolean> isMigrationProxyEnabled(Domain domain);
 
-    Mono<Void> setEnabled(Domain domain, boolean enabled);
+    Mono<Void> setMigrationProxyEnabled(Domain domain, boolean enabled);
 }

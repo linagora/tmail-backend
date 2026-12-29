@@ -55,7 +55,7 @@ public class CassandraDomainMigrationProxyRepository implements DomainMigrationP
     }
 
     @Override
-    public Mono<Boolean> isEnabled(Domain domain) {
+    public Mono<Boolean> isMigrationProxyEnabled(Domain domain) {
         return executor.executeSingleRow(selectStatement.bind()
                 .setString(DOMAIN, domain.asString()))
             .map(row -> row.getBoolean(MIGRATION_PROXY))
@@ -63,7 +63,7 @@ public class CassandraDomainMigrationProxyRepository implements DomainMigrationP
     }
 
     @Override
-    public Mono<Void> setEnabled(Domain domain, boolean enabled) {
+    public Mono<Void> setMigrationProxyEnabled(Domain domain, boolean enabled) {
         return executor.executeVoid(updateStatement.bind()
             .setString(DOMAIN, domain.asString())
             .setBoolean(MIGRATION_PROXY, enabled));

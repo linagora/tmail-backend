@@ -79,13 +79,13 @@ public class DomainMigrationProxyRoutes implements Routes {
     }
 
     private MigrationProxyResponse getMigrationProxy(Request request) throws DomainListException {
-        return new MigrationProxyResponse(repository.isEnabled(extractExistingDomain(request)).block());
+        return new MigrationProxyResponse(repository.isMigrationProxyEnabled(extractExistingDomain(request)).block());
     }
 
     private String setMigrationProxy(Request request, Response response) throws DomainListException, JsonExtractException {
         Domain domain = extractExistingDomain(request);
         boolean enabled = jsonExtractor.parse(request.body()).enabled();
-        repository.setEnabled(domain, enabled).block();
+        repository.setMigrationProxyEnabled(domain, enabled).block();
         return Responses.returnNoContent(response);
     }
 

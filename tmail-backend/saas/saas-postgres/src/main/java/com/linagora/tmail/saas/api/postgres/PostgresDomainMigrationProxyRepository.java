@@ -42,7 +42,7 @@ public class PostgresDomainMigrationProxyRepository implements DomainMigrationPr
     }
 
     @Override
-    public Mono<Boolean> isEnabled(Domain domain) {
+    public Mono<Boolean> isMigrationProxyEnabled(Domain domain) {
         return postgresExecutor.executeRow(dsl -> Mono.from(dsl.select(MIGRATION_PROXY)
                 .from(TABLE_NAME)
                 .where(DOMAIN.eq(domain.asString()))))
@@ -51,7 +51,7 @@ public class PostgresDomainMigrationProxyRepository implements DomainMigrationPr
     }
 
     @Override
-    public Mono<Void> setEnabled(Domain domain, boolean enabled) {
+    public Mono<Void> setMigrationProxyEnabled(Domain domain, boolean enabled) {
         return postgresExecutor.executeVoid(dsl -> Mono.from(dsl.insertInto(TABLE_NAME)
             .set(DOMAIN, domain.asString())
             .set(MIGRATION_PROXY, enabled)

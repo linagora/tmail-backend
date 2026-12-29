@@ -30,29 +30,29 @@ public interface DomainMigrationProxyRepositoryContract {
     DomainMigrationProxyRepository testee();
 
     @Test
-    default void isEnabledShouldBeFalseByDefault() {
-        assertThat(testee().isEnabled(DOMAIN_A).block()).isFalse();
+    default void isMigrationProxyEnabledShouldBeFalseByDefault() {
+        assertThat(testee().isMigrationProxyEnabled(DOMAIN_A).block()).isFalse();
     }
 
     @Test
-    default void isEnabledShouldBeTrueWhenTurnedOn() {
-        testee().setEnabled(DOMAIN_A, true).block();
+    default void isMigrationProxyEnabledShouldBeTrueWhenTurnedOn() {
+        testee().setMigrationProxyEnabled(DOMAIN_A, true).block();
 
-        assertThat(testee().isEnabled(DOMAIN_A).block()).isTrue();
+        assertThat(testee().isMigrationProxyEnabled(DOMAIN_A).block()).isTrue();
     }
 
     @Test
-    default void isEnabledShouldBeFalseWhenTurnedOff() {
-        testee().setEnabled(DOMAIN_A, true).block();
-        testee().setEnabled(DOMAIN_A, false).block();
+    default void isMigrationProxyEnabledShouldBeFalseWhenTurnedOff() {
+        testee().setMigrationProxyEnabled(DOMAIN_A, true).block();
+        testee().setMigrationProxyEnabled(DOMAIN_A, false).block();
 
-        assertThat(testee().isEnabled(DOMAIN_A).block()).isFalse();
+        assertThat(testee().isMigrationProxyEnabled(DOMAIN_A).block()).isFalse();
     }
 
     @Test
-    default void setEnabledShouldNotAffectOtherDomains() {
-        testee().setEnabled(DOMAIN_A, true).block();
+    default void setMigrationProxyEnabledShouldNotAffectOtherDomains() {
+        testee().setMigrationProxyEnabled(DOMAIN_A, true).block();
 
-        assertThat(testee().isEnabled(DOMAIN_B).block()).isFalse();
+        assertThat(testee().isMigrationProxyEnabled(DOMAIN_B).block()).isFalse();
     }
 }
