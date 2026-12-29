@@ -20,17 +20,19 @@ package com.linagora.tmail.migration;
 
 import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.is;
 
 import java.io.File;
-import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.Callable;
 
+import org.apache.commons.configuration2.BaseConfiguration;
 import org.apache.james.GuiceJamesServer;
 import org.apache.james.backends.postgres.PostgresExtension;
+import org.apache.james.core.Domain;
 import org.apache.james.server.core.configuration.Configuration;
 import org.apache.james.utils.WebAdminGuiceProbe;
 import org.apache.james.webadmin.WebAdminUtils;
@@ -45,6 +47,10 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.slf4j.LoggerFactory;
+
+import com.linagora.tmail.migration.core.EncryptedPassword;
+import com.linagora.tmail.migration.core.RelayPasswordCipher;
+import com.linagora.tmail.migration.postgres.PostgresSmtpRelayRepository;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -61,7 +67,9 @@ class MigrationSettingsIntegrationTest {
     private static final String CUSTOMER_SETTINGS = "/domains/customer.tld/migrationSettings";
     private static final String LEGACY_USER = "legacy@customer.tld";
     private static final String MIGRATED_USER = "migrated@customer.tld";
-    private static final String ENCRYPTED_PASSWORD = "enc:v1:" + Base64.getEncoder().encodeToString(new byte[40]);
+    private static final String PASSWORD = "clearSecret";
+    private static final String KEY_PROPERTY = "migration.smtpRelay.encryptionKey";
+    private static final String KEY = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
     private static final String SETTINGS = """
         {
           "smtpRelay": {
@@ -71,7 +79,7 @@ class MigrationSettingsIntegrationTest {
             "username": "relay",
             "password": "%s"
           }
-        }""".formatted(ENCRYPTED_PASSWORD);
+        }""".formatted(PASSWORD);
 
     @RegisterExtension
     static PostgresExtension postgresExtension = PostgresExtension.empty();
@@ -83,12 +91,14 @@ class MigrationSettingsIntegrationTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        System.setProperty(KEY_PROPERTY, KEY);
         startProxy();
     }
 
     @AfterEach
     void tearDown() {
         proxy.stop();
+        System.clearProperty(KEY_PROPERTY);
         RestAssured.reset();
     }
 
@@ -128,6 +138,44 @@ class MigrationSettingsIntegrationTest {
             .body("smtpRelay.host", equalTo("smtp.old.example"))
             .body("smtpRelay.passwordSet", is(true));
         assertThat(rcptTo(LEGACY_USER)).startsWith("250 ");
+    }
+
+    @Test
+    void passwordShouldBeStoredEncryptedWithTheConfiguredKey() {
+        given().body(SETTINGS).put(CUSTOMER_SETTINGS).then().statusCode(HttpStatus.NO_CONTENT_204);
+
+        EncryptedPassword stored = new PostgresSmtpRelayRepository(postgresExtension.getExecutorFactory())
+            .find(Domain.of("customer.tld")).block()
+            .credentials().orElseThrow().password();
+
+        BaseConfiguration configuration = new BaseConfiguration();
+        configuration.addProperty("smtpRelay.encryptionKey", KEY);
+        assertThat(stored.value()).doesNotContain(PASSWORD);
+        assertThat(RelayPasswordCipher.from(configuration).decrypt(stored)).isEqualTo(PASSWORD);
+    }
+
+    @Test
+    void proxyWithoutEncryptionKeyShouldOnlyAcceptARelayWithoutPassword() throws Exception {
+        proxy.stop();
+        System.clearProperty(KEY_PROPERTY);
+        startProxy();
+
+        given().body(SETTINGS).put(CUSTOMER_SETTINGS).then().statusCode(HttpStatus.BAD_REQUEST_400);
+        assertThat(rcptTo(LEGACY_USER)).startsWith("5");
+
+        given().body("""
+                {"smtpRelay": {"host": "192.0.2.10", "port": 25, "tls": "none"}}""")
+            .put(CUSTOMER_SETTINGS).then().statusCode(HttpStatus.NO_CONTENT_204);
+        assertThat(rcptTo(LEGACY_USER)).startsWith("250 ");
+    }
+
+    @Test
+    void proxyShouldNotStartWithAMalformedEncryptionKey() {
+        proxy.stop();
+        System.setProperty(KEY_PROPERTY, "tooShort");
+
+        assertThatThrownBy(this::startProxy)
+            .hasStackTraceContaining("smtpRelay.encryptionKey");
     }
 
     @Test
@@ -174,7 +222,7 @@ class MigrationSettingsIntegrationTest {
         String thrown = Optional.ofNullable(event.getThrowableProxy())
             .map(ThrowableProxyUtil::asString)
             .orElse("");
-        return (event.getFormattedMessage() + event.getMDCPropertyMap() + thrown).contains(ENCRYPTED_PASSWORD);
+        return (event.getFormattedMessage() + event.getMDCPropertyMap() + thrown).contains(PASSWORD);
     }
 
     private static List<ILoggingEvent> logsOf(Runnable request) {

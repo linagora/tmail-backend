@@ -19,12 +19,16 @@
 package com.linagora.tmail.migration.modules;
 
 import org.apache.james.backends.postgres.PostgresDataDefinition;
+import org.apache.james.utils.PropertiesProvider;
 import org.apache.james.webadmin.Routes;
 import org.apache.james.webadmin.mdc.RequestLogger;
 
 import com.google.inject.AbstractModule;
+import com.google.inject.Provides;
 import com.google.inject.Scopes;
+import com.google.inject.Singleton;
 import com.google.inject.multibindings.Multibinder;
+import com.linagora.tmail.migration.core.RelayPasswordCipher;
 import com.linagora.tmail.migration.core.SmtpRelayRepository;
 import com.linagora.tmail.migration.postgres.PostgresSmtpRelayRepository;
 import com.linagora.tmail.migration.postgres.SmtpRelaysDataDefinition;
@@ -48,5 +52,11 @@ public class MigrationSettingsModule extends AbstractModule {
             .addBinding().to(MigrationSettingsRoutes.class);
         Multibinder.newSetBinder(binder(), RequestLogger.class)
             .addBinding().to(BodylessRequestLogger.class);
+    }
+
+    @Provides
+    @Singleton
+    RelayPasswordCipher provideRelayPasswordCipher(PropertiesProvider propertiesProvider) throws Exception {
+        return RelayPasswordCipher.from(propertiesProvider.getConfiguration("migrationproxy"));
     }
 }

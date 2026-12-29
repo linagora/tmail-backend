@@ -35,7 +35,7 @@ import com.linagora.tmail.migration.core.SmtpRelay.Tls;
 
 class SmtpRelayTest {
     private static final EncryptedPassword PASSWORD =
-        new EncryptedPassword("enc:v1:" + Base64.getEncoder().encodeToString(new byte[40]));
+        new EncryptedPassword(Base64.getEncoder().encodeToString(new byte[40]));
 
     @ParameterizedTest
     @ValueSource(strings = {"smtp.old.example", "old-backend", "192.0.2.10", "2001:db8::1", "xn--smtp-epa.example"})

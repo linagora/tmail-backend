@@ -40,7 +40,7 @@ class PostgresSmtpRelayRepositoryTest {
     private static final Domain OTHER_CUSTOMER = Domain.of("other.tld");
     private static final SmtpRelay RELAY_WITHOUT_LOGIN = new SmtpRelay(Host.from("192.0.2.10", 25), Tls.NONE, Optional.empty());
     private static final SmtpRelay RELAY_WITH_LOGIN = new SmtpRelay(Host.from("smtp.old.example", 587), Tls.STARTTLS,
-        Optional.of(new Credentials("relay", new EncryptedPassword("enc:v1:" + Base64.getEncoder().encodeToString(new byte[40])))));
+        Optional.of(new Credentials("relay", new EncryptedPassword(Base64.getEncoder().encodeToString(new byte[40])))));
 
     @RegisterExtension
     static PostgresExtension postgresExtension = PostgresExtension.withoutRowLevelSecurity(SmtpRelaysDataDefinition.MODULE);

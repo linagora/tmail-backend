@@ -28,9 +28,9 @@ import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.Mockito.mock;
 
-import java.util.Base64;
 import java.util.Optional;
 
+import org.apache.commons.configuration2.BaseConfiguration;
 import org.apache.james.core.Domain;
 import org.apache.james.dnsservice.api.DNSService;
 import org.apache.james.domainlist.api.DomainList;
@@ -53,6 +53,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import com.linagora.tmail.migration.core.EncryptedPassword;
 import com.linagora.tmail.migration.core.MemorySmtpRelayRepository;
 import com.linagora.tmail.migration.core.MigrationSettingsService;
+import com.linagora.tmail.migration.core.RelayPasswordCipher;
 import com.linagora.tmail.migration.core.SmtpRelay;
 import com.linagora.tmail.migration.core.SmtpRelayRepository;
 
@@ -61,24 +62,25 @@ import io.restassured.RestAssured;
 class MigrationSettingsRoutesTest {
     private static final Domain CUSTOMER = Domain.of("customer.tld");
     private static final String CUSTOMER_SETTINGS = "/domains/customer.tld/migrationSettings";
-    private static final String PASSWORD = envelope(1);
-    private static final String OTHER_PASSWORD = envelope(2);
-    private static final String CLEAR_PASSWORD = "clearSecret";
+    private static final String PASSWORD = "clearSecret";
+    private static final String OTHER_PASSWORD = "otherSecret";
     private static final String RELAY_WITHOUT_LOGIN = """
         {"smtpRelay": {"host": "192.0.2.10", "port": 25, "tls": "none"}}""";
     private static final String RELAY_WITH_LOGIN = relayWithPassword(PASSWORD);
-
-    private static String envelope(int seed) {
-        byte[] content = new byte[40];
-        content[0] = (byte) seed;
-        return "enc:v1:" + Base64.getEncoder().encodeToString(content);
-    }
 
     private static String relayWithPassword(String password) {
         return """
             {"smtpRelay": {"host": "smtp.old.example", "port": 587, "tls": "starttls", "username": "relay", "password": "%s"}}"""
             .formatted(password);
     }
+
+    private static RelayPasswordCipher cipherWithKey() {
+        BaseConfiguration configuration = new BaseConfiguration();
+        configuration.addProperty("smtpRelay.encryptionKey", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=");
+        return RelayPasswordCipher.from(configuration);
+    }
+
+    private final RelayPasswordCipher cipher = cipherWithKey();
 
     private WebAdminServer webAdminServer;
     private SmtpRelayRepository repository;
@@ -92,10 +94,14 @@ class MigrationSettingsRoutesTest {
         memoryDomainList.configure(DomainListConfiguration.DEFAULT);
         domainList = memoryDomainList;
         recipientRewriteTable = new MemoryRecipientRewriteTable();
+        startWebAdmin(cipher);
+    }
+
+    private void startWebAdmin(RelayPasswordCipher cipher) {
         MigrationSettingsService service = new MigrationSettingsService(repository, domainList,
             new DomainAliasService(recipientRewriteTable, domainList));
 
-        webAdminServer = WebAdminUtils.createWebAdminServer(new MigrationSettingsRoutes(service, new JsonTransformer()))
+        webAdminServer = WebAdminUtils.createWebAdminServer(new MigrationSettingsRoutes(service, cipher, new JsonTransformer()))
             .start();
         RestAssured.requestSpecification = WebAdminUtils.buildRequestSpecification(webAdminServer).build();
         RestAssured.enableLoggingOfRequestAndResponseIfValidationFails();
@@ -129,7 +135,8 @@ class MigrationSettingsRoutesTest {
             .body("smtpRelay.tls", equalTo("starttls"))
             .body("smtpRelay.username", equalTo("relay"))
             .body("smtpRelay.passwordSet", is(true))
-            .body(not(containsString("enc:v1:")));
+            .body(not(containsString(PASSWORD)))
+            .body(not(containsString(storedPassword().orElseThrow().value())));
     }
 
     @Test
@@ -147,10 +154,11 @@ class MigrationSettingsRoutesTest {
     }
 
     @Test
-    void putShouldStoreThePasswordAsReceived() {
+    void putShouldStoreThePasswordEncrypted() {
         put(RELAY_WITH_LOGIN);
 
-        assertThat(storedPassword()).contains(PASSWORD);
+        assertThat(storedPassword().map(EncryptedPassword::value)).get().asString().doesNotContain(PASSWORD);
+        assertThat(storedPassword().map(cipher::decrypt)).contains(PASSWORD);
     }
 
     @Test
@@ -158,16 +166,17 @@ class MigrationSettingsRoutesTest {
         put(RELAY_WITH_LOGIN);
         put(relayWithPassword(OTHER_PASSWORD));
 
-        assertThat(storedPassword()).contains(OTHER_PASSWORD);
+        assertThat(storedPassword().map(cipher::decrypt)).contains(OTHER_PASSWORD);
     }
 
     @Test
     void putWithoutPasswordShouldKeepTheStoredOne() {
         put(RELAY_WITH_LOGIN);
+        Optional<EncryptedPassword> passwordBefore = storedPassword();
         put("""
             {"smtpRelay": {"host": "smtp2.old.example", "port": 465, "tls": "ssl", "username": "relay"}}""");
 
-        assertThat(storedPassword()).contains(PASSWORD);
+        assertThat(storedPassword()).isPresent().isEqualTo(passwordBefore);
         assertThat(storedRelay().orElseThrow().address().getHostName()).isEqualTo("smtp2.old.example");
     }
 
@@ -220,7 +229,8 @@ class MigrationSettingsRoutesTest {
         "{\"smtpRelay\": {\"host\": \"smtp.old.example\", \"port\": 25, \"tls\": \"other\"}}",
         "{\"smtpRelay\": {\"host\": \"smtp.old.example\", \"port\": 25, \"tls\": \"none\", \"unknown\": true}}",
         "{\"smtpRelay\": {\"host\": \"smtp.old.example\", \"port\": 587, \"tls\": \"starttls\", \"username\": \"relay\"}}",
-        "{\"smtpRelay\": {\"host\": \"smtp.old.example\", \"port\": 587, \"tls\": \"starttls\", \"username\": \"relay\", \"password\": \"\"}}"
+        "{\"smtpRelay\": {\"host\": \"smtp.old.example\", \"port\": 587, \"tls\": \"starttls\", \"username\": \"relay\", \"password\": \"\"}}",
+        "{\"smtpRelay\": {\"host\": \"smtp.old.example\", \"port\": 587, \"tls\": \"starttls\", \"username\": \"relay\", \"password\": \"clear\\r\\nSecret\"}}"
     })
     void putShouldRefuseInvalidSettings(String body) throws Exception {
         given()
@@ -271,21 +281,68 @@ class MigrationSettingsRoutesTest {
 
     @ParameterizedTest
     @ValueSource(strings = {
-        "{\"smtpRelay\": {\"host\": \"smtp.old.example\", \"port\": 587, \"tls\": \"starttls\", \"username\": \"relay\", \"password\": \"" + CLEAR_PASSWORD + "\"}}",
-        "{\"smtpRelay\": {\"host\": \"smtp.old.example\", \"username\": \"relay\", \"password\": \"" + CLEAR_PASSWORD + "\", \"port\": \"smtp\"}}",
-        "{\"smtpRelay\": {\"password\": \"" + CLEAR_PASSWORD + "\", oops",
-        "{\"smtpRelay\": \"" + CLEAR_PASSWORD + "\"}"
+        "{\"smtpRelay\": {\"host\": \"smtp.old.example\", \"port\": 25, \"tls\": \"none\", \"username\": \"relay\", \"password\": \"" + PASSWORD + "\"}}",
+        "{\"smtpRelay\": {\"host\": \"smtp.old.example\", \"username\": \"relay\", \"password\": \"" + PASSWORD + "\", \"port\": \"smtp\"}}",
+        "{\"smtpRelay\": {\"password\": \"" + PASSWORD + "\", oops",
+        "{\"smtpRelay\": \"" + PASSWORD + "\"}"
     })
-    void putShouldRefuseAClearPasswordWithoutRepeatingIt(String body) {
+    void aRefusedPutShouldNotRepeatThePassword(String body) {
         given()
             .body(body)
         .when()
             .put(CUSTOMER_SETTINGS)
         .then()
             .statusCode(HttpStatus.BAD_REQUEST_400)
-            .body(not(containsString(CLEAR_PASSWORD)));
+            .body(not(containsString(PASSWORD)));
 
         assertThat(storedRelay()).isEmpty();
+    }
+
+    @Test
+    void aRefusedPutShouldKeepTheStoredRelay() {
+        put(RELAY_WITH_LOGIN);
+        Optional<SmtpRelay> relayBefore = storedRelay();
+
+        given()
+            .body(relayWithPassword(OTHER_PASSWORD).replace("587", "0"))
+        .when()
+            .put(CUSTOMER_SETTINGS)
+        .then()
+            .statusCode(HttpStatus.BAD_REQUEST_400);
+
+        assertThat(storedRelay()).isEqualTo(relayBefore);
+    }
+
+    @Test
+    void putShouldRefuseAPasswordWhenTheProxyHasNoEncryptionKey() throws Exception {
+        restartWebAdminWithoutKey();
+
+        given()
+            .body(RELAY_WITH_LOGIN)
+        .when()
+            .put(CUSTOMER_SETTINGS)
+        .then()
+            .statusCode(HttpStatus.BAD_REQUEST_400)
+            .body("type", equalTo("InvalidArgument"))
+            .body("details", containsString("smtpRelay.encryptionKey"))
+            .body(not(containsString(PASSWORD)));
+
+        assertThat(storedRelay()).isEmpty();
+        assertThat(domainList.containsDomain(CUSTOMER)).isFalse();
+    }
+
+    @Test
+    void putShouldNotNeedAnEncryptionKeyWithoutPassword() {
+        put(RELAY_WITH_LOGIN);
+        Optional<EncryptedPassword> passwordBefore = storedPassword();
+        restartWebAdminWithoutKey();
+
+        put("""
+            {"smtpRelay": {"host": "smtp2.old.example", "port": 465, "tls": "ssl", "username": "relay"}}""");
+        assertThat(storedPassword()).isPresent().isEqualTo(passwordBefore);
+
+        put(RELAY_WITHOUT_LOGIN);
+        assertThat(storedRelay().orElseThrow().credentials()).isEmpty();
     }
 
     @ParameterizedTest
@@ -349,6 +406,11 @@ class MigrationSettingsRoutesTest {
         when().get("/domains/localhost/migrationSettings").then().statusCode(HttpStatus.OK_200);
     }
 
+    private void restartWebAdminWithoutKey() {
+        webAdminServer.destroy();
+        startWebAdmin(RelayPasswordCipher.from(new BaseConfiguration()));
+    }
+
     private void put(String body) {
         given()
             .body(body)
@@ -362,10 +424,9 @@ class MigrationSettingsRoutesTest {
         return repository.find(CUSTOMER).blockOptional();
     }
 
-    private Optional<String> storedPassword() {
+    private Optional<EncryptedPassword> storedPassword() {
         return storedRelay()
             .flatMap(SmtpRelay::credentials)
-            .map(SmtpRelay.Credentials::password)
-            .map(EncryptedPassword::envelope);
+            .map(SmtpRelay.Credentials::password);
     }
 }

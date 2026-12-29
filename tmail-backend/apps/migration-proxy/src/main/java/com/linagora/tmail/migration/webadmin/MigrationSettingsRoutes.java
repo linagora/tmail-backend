@@ -33,6 +33,7 @@ import org.apache.james.webadmin.utils.Responses;
 import org.eclipse.jetty.http.HttpStatus;
 
 import com.linagora.tmail.migration.core.MigrationSettingsService;
+import com.linagora.tmail.migration.core.RelayPasswordCipher;
 
 import spark.HaltException;
 import spark.Request;
@@ -54,12 +55,15 @@ public class MigrationSettingsRoutes implements Routes {
     private static final String SETTINGS_PATH = BASE_PATH + SEPARATOR + DOMAIN_PARAM + SEPARATOR + "migrationSettings";
 
     private final MigrationSettingsService migrationSettingsService;
+    private final RelayPasswordCipher relayPasswordCipher;
     private final JsonTransformer jsonTransformer;
     private final JsonExtractor<MigrationSettingsRequest> jsonExtractor;
 
     @Inject
-    public MigrationSettingsRoutes(MigrationSettingsService migrationSettingsService, JsonTransformer jsonTransformer) {
+    public MigrationSettingsRoutes(MigrationSettingsService migrationSettingsService, RelayPasswordCipher relayPasswordCipher,
+                                   JsonTransformer jsonTransformer) {
         this.migrationSettingsService = migrationSettingsService;
+        this.relayPasswordCipher = relayPasswordCipher;
         this.jsonTransformer = jsonTransformer;
         this.jsonExtractor = new JsonExtractor<>(MigrationSettingsRequest.class);
     }
@@ -85,7 +89,8 @@ public class MigrationSettingsRoutes implements Routes {
 
     private String putSettings(Request request, Response response) throws Exception {
         Domain domain = extractDomain(request);
-        migrationSettingsService.save(domain, parseBody(request)::toSmtpRelay);
+        MigrationSettingsRequest settings = parseBody(request);
+        migrationSettingsService.save(domain, storedPassword -> settings.toSmtpRelay(storedPassword, relayPasswordCipher::encrypt));
         return Responses.returnNoContent(response);
     }
 

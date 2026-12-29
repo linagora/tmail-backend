@@ -84,7 +84,7 @@ public class PostgresSmtpRelayRepository implements SmtpRelayRepository {
         columns.put(PORT, relay.address().getPort());
         columns.put(TLS, relay.tls().asString());
         columns.put(USERNAME, relay.credentials().map(Credentials::username).orElse(null));
-        columns.put(ENCRYPTED_PASSWORD, relay.credentials().map(credentials -> credentials.password().envelope()).orElse(null));
+        columns.put(ENCRYPTED_PASSWORD, relay.credentials().map(credentials -> credentials.password().value()).orElse(null));
         return columns;
     }
 

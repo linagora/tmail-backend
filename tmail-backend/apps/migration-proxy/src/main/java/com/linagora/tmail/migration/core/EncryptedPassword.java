@@ -23,24 +23,19 @@ import java.util.Base64;
 import com.google.common.base.Preconditions;
 
 /**
- * A password encrypted by the Twake migrator: {@code enc:v1:base64(iv || ciphertext || tag)}, AES-256-GCM.
+ * A password encrypted by {@link RelayPasswordCipher}: {@code base64(iv || ciphertext || tag)}, AES-256-GCM.
  */
-public record EncryptedPassword(String envelope) {
-    private static final String PREFIX = "enc:v1:";
+public record EncryptedPassword(String value) {
     private static final int IV_LENGTH = 12;
     private static final int TAG_LENGTH = 16;
 
     public EncryptedPassword {
-        Preconditions.checkArgument(isEnvelope(envelope),
-            "The password must be encrypted by the Twake migrator ('%s' envelope)", PREFIX);
+        Preconditions.checkArgument(isEncrypted(value), "The password is not encrypted");
     }
 
-    private static boolean isEnvelope(String value) {
-        if (!value.startsWith(PREFIX)) {
-            return false;
-        }
+    private static boolean isEncrypted(String value) {
         try {
-            return Base64.getDecoder().decode(value.substring(PREFIX.length())).length > IV_LENGTH + TAG_LENGTH;
+            return Base64.getDecoder().decode(value).length > IV_LENGTH + TAG_LENGTH;
         } catch (IllegalArgumentException e) {
             return false;
         }
