@@ -19,12 +19,14 @@
 package com.linagora.tmail.james.jmap.method
 
 import com.linagora.tmail.james.jmap.label.LabelRepository
-import com.linagora.tmail.james.jmap.model.{LabelId, LabelNotFoundException, LabelPatchObject, LabelPatchUpdateValidationException, LabelReadOnlyException, LabelSetRequest, LabelUpdateResponse, UnparsedLabelId, ValidatedLabelPatchObject}
+import com.linagora.tmail.james.jmap.model.{LabelId, LabelNotFoundException, LabelPatchUpdateValidationException, LabelReadOnlyException, LabelSetRequest, LabelUpdateResponse, UnparsedLabelId, ValidatedLabelPatchObject}
 import jakarta.inject.Inject
 import org.apache.james.core.Username
 import org.apache.james.jmap.api.change.State
 import org.apache.james.jmap.core.SetError
 import org.apache.james.jmap.core.SetError.SetErrorDescription
+import org.apache.james.jmap.method.SetTargetResolver
+import org.apache.james.jmap.routes.ProcessingContext
 import org.apache.james.util.ReactorUtils
 import reactor.core.scala.publisher.{SFlux, SMono}
 
@@ -58,18 +60,20 @@ case class LabelUpdateResults(results: Seq[LabelUpdateResult]) {
 
 class LabelSetUpdatePerformer @Inject()(val labelRepository: LabelRepository,
                                         val stateFactory : State.Factory) {
-  def update(request: LabelSetRequest, username: Username): SMono[LabelUpdateResults] =
-    SFlux.fromIterable(request.update.getOrElse(Map()))
-      .flatMap({
-        case (unparsedId: UnparsedLabelId, patch: LabelPatchObject) =>
-          val either = for {
-            validatedPatch <- patch.validate()
-          } yield {
-            updateLabel(username, LabelId(unparsedId.id), validatedPatch)
-          }
-          either.fold(e => SMono.just(LabelUpdateFailure(unparsedId, e)),
-            sMono => sMono
-              .onErrorResume(e => SMono.just(LabelUpdateFailure(unparsedId, e))))
+  def update(request: LabelSetRequest, username: Username, processingContext: ProcessingContext): SMono[LabelUpdateResults] =
+    SFlux.fromIterable(SetTargetResolver.updates(request.update.getOrElse(Map()).toSeq, LabelTargets.keys, processingContext))
+      .flatMap(target => {
+        val unparsedId: UnparsedLabelId = target.errorKey
+        val either: Either[Throwable, SMono[LabelUpdateResult]] = for {
+          patch <- target.resolution.map(_._2)
+          labelId <- unparsedId.asLabelId
+          validatedPatch <- patch.validate()
+        } yield {
+          updateLabel(username, labelId, validatedPatch)
+        }
+        either.fold(e => SMono.just[LabelUpdateResult](LabelUpdateFailure(unparsedId, e)),
+          sMono => sMono
+            .onErrorResume(e => SMono.just[LabelUpdateResult](LabelUpdateFailure(unparsedId, e))))
       }, maxConcurrency = ReactorUtils.DEFAULT_CONCURRENCY)
       .collectSeq()
       .map(LabelUpdateResults)

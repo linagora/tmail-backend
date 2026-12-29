@@ -24,6 +24,9 @@ import com.linagora.tmail.james.jmap.method.LabelSetDeletePerformer.{LabelDeleti
 import com.linagora.tmail.james.jmap.model.{LabelId, LabelReadOnlyException, LabelSetRequest, UnparsedLabelId}
 import org.apache.james.jmap.core.SetError
 import org.apache.james.jmap.core.SetError.SetErrorDescription
+import org.apache.james.jmap.method.SetTargetResolver
+import org.apache.james.jmap.method.SetTargetResolver.UnresolvedReferenceException
+import org.apache.james.jmap.routes.ProcessingContext
 import org.apache.james.mailbox.MailboxSession
 import org.apache.james.util.ReactorUtils
 import reactor.core.scala.publisher.{SFlux, SMono}
@@ -33,6 +36,7 @@ object LabelSetDeletePerformer {
   case class LabelDeletionSuccess(LabelId: LabelId) extends LabelDeletionResult
   case class LabelDeletionFailure(LabelId: UnparsedLabelId, exception: Throwable) extends LabelDeletionResult {
     def asLabelSetError: SetError = exception match {
+      case e: UnresolvedReferenceException => e.asSetError
       case e: IllegalArgumentException => SetError.invalidArguments(SetErrorDescription(s"${LabelId.id} is not a LabelId: ${e.getMessage}"))
       case _: LabelReadOnlyException => SetError.forbidden(SetErrorDescription(exception.getMessage))
       case _ => SetError.serverFail(SetErrorDescription(exception.getMessage))
@@ -55,22 +59,23 @@ object LabelSetDeletePerformer {
 }
 
 class LabelSetDeletePerformer @Inject()(val labelRepository: LabelRepository) {
-  def deleteLabels(LabelSetRequest: LabelSetRequest, mailboxSession: MailboxSession): SMono[LabelDeletionResults] =
-    SFlux.fromIterable(LabelSetRequest.destroy.getOrElse(Seq()))
-      .flatMap(unparsedId => delete(unparsedId, mailboxSession)
-        .onErrorRecover(e => LabelDeletionFailure(unparsedId, e)),
-        maxConcurrency = ReactorUtils.DEFAULT_CONCURRENCY)
-      .collectSeq()
+  def deleteLabels(LabelSetRequest: LabelSetRequest, mailboxSession: MailboxSession, processingContext: ProcessingContext): SMono[LabelDeletionResults] =
+    SetTargetResolver.destroyEach(LabelSetRequest.destroy.getOrElse(Seq()), LabelTargets.keys, processingContext, ReactorUtils.DEFAULT_CONCURRENCY)(
+        delete(_, mailboxSession), (unparsedId, e) => LabelDeletionFailure(unparsedId, e))
       .map(LabelDeletionResults)
 
   private def delete(unparsedId: UnparsedLabelId, mailboxSession: MailboxSession): SMono[LabelDeletionResult] =
-    SFlux.fromPublisher(labelRepository.getLabels(mailboxSession.getUser, java.util.List.of(unparsedId.asLabelId)))
+    unparsedId.asLabelId
+      .fold(e => SMono.error(e), labelId => delete(labelId, mailboxSession))
+
+  private def delete(labelId: LabelId, mailboxSession: MailboxSession): SMono[LabelDeletionResult] =
+    SFlux.fromPublisher(labelRepository.getLabels(mailboxSession.getUser, java.util.List.of(labelId)))
       .next()
       .flatMap(label =>
         if (label.readOnly)
-          SMono.just[LabelDeletionResult](LabelDeletionFailure(unparsedId, LabelReadOnlyException(unparsedId.asLabelId)))
+          SMono.just[LabelDeletionResult](LabelDeletionFailure(labelId.asUnparsedLabelId, LabelReadOnlyException(labelId)))
         else
-          SMono.fromPublisher(labelRepository.deleteLabel(mailboxSession.getUser, unparsedId.asLabelId))
-            .`then`(SMono.just[LabelDeletionResult](LabelDeletionSuccess(unparsedId.asLabelId))))
-      .defaultIfEmpty(LabelDeletionSuccess(unparsedId.asLabelId))
+          SMono.fromPublisher(labelRepository.deleteLabel(mailboxSession.getUser, labelId))
+            .`then`(SMono.just[LabelDeletionResult](LabelDeletionSuccess(labelId))))
+      .defaultIfEmpty(LabelDeletionSuccess(labelId))
 }

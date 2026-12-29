@@ -33,8 +33,7 @@ import play.api.libs.json.{Format, JsArray, JsError, JsObject, JsResult, JsStrin
 
 object LabelSerializer {
   private implicit val labelIdFormat: Format[LabelId] = valueFormat[LabelId]
-  private implicit val unparsedLabelIdReads: Reads[UnparsedLabelId] = valueReads[UnparsedLabelId]
-  private implicit val unparsedLabelIdWrites: Writes[UnparsedLabelId] = valueWrites[UnparsedLabelId]
+  private implicit val unparsedLabelIdFormat: Format[UnparsedLabelId] = UnparsedLabelId.format
 
   private implicit val labelIdsReads: Reads[LabelIds] = valueReads[LabelIds]
   private implicit val labelGetRequestReads: Reads[LabelGetRequest] = Json.reads[LabelGetRequest]
@@ -83,7 +82,7 @@ object LabelSerializer {
   private implicit val patchObject: Reads[LabelPatchObject] = valueReads[LabelPatchObject]
 
   private implicit val labelMapUpdateRequestReads: Reads[Map[UnparsedLabelId, LabelPatchObject]] =
-    accumulatingMapReads[UnparsedLabelId, LabelPatchObject] { string => unparsedLabelIdReads.reads(JsString(string)) }
+    accumulatingMapReads[UnparsedLabelId, LabelPatchObject] { string => unparsedLabelIdFormat.reads(JsString(string)) }
 
   implicit val labelCreationRequestStandardWrites: Writes[LabelCreationRequest] = Json.writes[LabelCreationRequest]
 

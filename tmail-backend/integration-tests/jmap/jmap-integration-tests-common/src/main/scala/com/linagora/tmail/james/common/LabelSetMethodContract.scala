@@ -29,6 +29,7 @@ import com.linagora.tmail.james.jmap.model.{Color, DisplayName, Label, LabelCrea
 import io.netty.handler.codec.http.HttpHeaderNames.ACCEPT
 import io.restassured.RestAssured.{`given`, requestSpecification}
 import io.restassured.http.ContentType.JSON
+import io.restassured.path.json.JsonPath
 import net.javacrumbs.jsonunit.assertj.JsonAssertions.assertThatJson
 import net.javacrumbs.jsonunit.core.ConfigurationWhen.{`then`, paths}
 import net.javacrumbs.jsonunit.core.Option
@@ -1954,6 +1955,282 @@ trait LabelSetMethodContract {
            |  ]
            |}""".stripMargin)
   }
+
+  @Test
+  def updateShouldTargetTheLabelCreatedByTheSameCall(): Unit = {
+    val previousId = createLabel(bobAccountId, "previous", LABEL_COLOR, LABEL_DESCRIPTION)
+
+    val response = postLabelRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:labels"],
+         |  "createdIds": {"x": "$previousId"},
+         |  "methodCalls": [
+         |    ["Label/set", {
+         |      "accountId": "$bobAccountId",
+         |      "create": {"x": {"displayName": "created"}},
+         |      "update": {"#x": {"displayName": "renamed"}}
+         |    }, "c1"],
+         |    ["Label/get", {"accountId": "$bobAccountId", "ids": ["$previousId", "#x"], "properties": ["displayName"]}, "c2"]
+         |  ]
+         |}""".stripMargin)
+
+    val createdId = createdLabelId(response)
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].updated")
+      .isEqualTo(s"""{"$createdId": {}}""")
+    assertThatJson(response)
+      .withOptions(Option.IGNORING_ARRAY_ORDER)
+      .inPath("methodResponses[1][1].list")
+      .isEqualTo(
+        s"""[
+           |  {"id": "$previousId", "displayName": "previous"},
+           |  {"id": "$createdId", "displayName": "renamed"}
+           |]""".stripMargin)
+  }
+
+  @Test
+  def destroyShouldTargetTheLabelCreatedByTheSameCall(): Unit = {
+    val previousId = createLabel(bobAccountId, "previous", LABEL_COLOR, LABEL_DESCRIPTION)
+
+    val response = postLabelRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:labels"],
+         |  "createdIds": {"x": "$previousId"},
+         |  "methodCalls": [
+         |    ["Label/set", {
+         |      "accountId": "$bobAccountId",
+         |      "create": {"x": {"displayName": "created"}},
+         |      "destroy": ["#x"]
+         |    }, "c1"],
+         |    ["Label/get", {"accountId": "$bobAccountId", "ids": null, "properties": ["displayName"]}, "c2"]
+         |  ]
+         |}""".stripMargin)
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].destroyed")
+      .isEqualTo(s"""["${createdLabelId(response)}"]""")
+    assertThatJson(response)
+      .inPath("methodResponses[1][1].list")
+      .isEqualTo(s"""[{"id": "$previousId", "displayName": "previous"}]""")
+  }
+
+  @Test
+  def updateShouldTargetThePreviousLabelWhenTheSameCallCreationFails(): Unit = {
+    val previousId = createLabel(bobAccountId, "previous", LABEL_COLOR, LABEL_DESCRIPTION)
+
+    val response = postLabelRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:labels"],
+         |  "createdIds": {"x": "$previousId"},
+         |  "methodCalls": [
+         |    ["Label/set", {
+         |      "accountId": "$bobAccountId",
+         |      "create": {"x": {"unknown": "property"}},
+         |      "update": {"#x": {"displayName": "renamed"}}
+         |    }, "c1"],
+         |    ["Label/get", {"accountId": "$bobAccountId", "ids": null, "properties": ["displayName"]}, "c2"]
+         |  ]
+         |}""".stripMargin)
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].notCreated.x.type")
+      .isEqualTo("invalidArguments")
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].updated")
+      .isEqualTo(s"""{"$previousId": {}}""")
+    assertThatJson(response)
+      .inPath("methodResponses[1][1].list")
+      .isEqualTo(s"""[{"id": "$previousId", "displayName": "renamed"}]""")
+  }
+
+  @Test
+  def destroyShouldTargetThePreviousLabelWhenTheSameCallCreationFails(): Unit = {
+    val previousId = createLabel(bobAccountId, "previous", LABEL_COLOR, LABEL_DESCRIPTION)
+
+    val response = postLabelRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:labels"],
+         |  "createdIds": {"x": "$previousId"},
+         |  "methodCalls": [
+         |    ["Label/set", {
+         |      "accountId": "$bobAccountId",
+         |      "create": {"x": {"unknown": "property"}},
+         |      "destroy": ["#x"]
+         |    }, "c1"],
+         |    ["Label/get", {"accountId": "$bobAccountId", "ids": null, "properties": ["displayName"]}, "c2"]
+         |  ]
+         |}""".stripMargin)
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].notCreated.x.type")
+      .isEqualTo("invalidArguments")
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].destroyed")
+      .isEqualTo(s"""["$previousId"]""")
+    assertThatJson(response)
+      .inPath("methodResponses[1][1].list")
+      .isEqualTo("[]")
+  }
+
+  @Test
+  def updateShouldRejectSeveralKeysTargetingTheSameLabel(): Unit = {
+    val previousId = createLabel(bobAccountId, "previous", LABEL_COLOR, LABEL_DESCRIPTION)
+
+    val response = postLabelRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:labels"],
+         |  "createdIds": {"x": "$previousId"},
+         |  "methodCalls": [
+         |    ["Label/set", {
+         |      "accountId": "$bobAccountId",
+         |      "create": {"y": {"displayName": "notCreated"}},
+         |      "update": {
+         |        "#x": {"displayName": "fromReference"},
+         |        "$previousId": {"displayName": "fromId"}
+         |      }
+         |    }, "c1"],
+         |    ["Label/get", {"accountId": "$bobAccountId", "ids": null, "properties": ["displayName"]}, "c2"]
+         |  ]
+         |}""".stripMargin)
+
+    assertThatJson(response)
+      .inPath("methodResponses[0]")
+      .isEqualTo(
+        s"""["error", {
+           |  "type": "invalidArguments",
+           |  "description": "Multiple update keys resolve to the same label: '#x', '$previousId'"
+           |}, "c1"]""".stripMargin)
+    assertThatJson(response)
+      .inPath("methodResponses[1][1].list")
+      .isEqualTo(s"""[{"id": "$previousId", "displayName": "previous"}]""")
+  }
+
+  @Test
+  def setShouldReportTargetsWithAnUnknownCreationId(): Unit = {
+    val response = postLabelRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:labels"],
+         |  "methodCalls": [
+         |    ["Label/set", {
+         |      "accountId": "$bobAccountId",
+         |      "update": {"#unknown1": {"displayName": "renamed"}},
+         |      "destroy": ["#unknown2"]
+         |    }, "c1"]
+         |  ]
+         |}""".stripMargin)
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1]")
+      .isEqualTo(
+        s"""{
+           |  "accountId": "$bobAccountId",
+           |  "oldState": "$${json-unit.ignore}",
+           |  "newState": "$${json-unit.ignore}",
+           |  "notUpdated": {
+           |    "#unknown1": {
+           |      "type": "invalidArguments",
+           |      "description": "$${json-unit.regex}Unable to resolve label reference '#unknown1': .*"
+           |    }
+           |  },
+           |  "notDestroyed": {
+           |    "#unknown2": {
+           |      "type": "invalidArguments",
+           |      "description": "$${json-unit.regex}Unable to resolve label reference '#unknown2': .*"
+           |    }
+           |  }
+           |}""".stripMargin)
+  }
+
+  @Test
+  def createdIdsShouldLetTheNextRequestGetTheCreatedLabel(): Unit = {
+    val createResponse = postLabelRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:labels"],
+         |  "createdIds": {},
+         |  "methodCalls": [
+         |    ["Label/set", {"accountId": "$bobAccountId", "create": {"x": {"displayName": "created"}}}, "c1"]
+         |  ]
+         |}""".stripMargin)
+    val createdId = createdLabelId(createResponse)
+    assertThatJson(createResponse)
+      .inPath("createdIds")
+      .isEqualTo(s"""{"x": "$createdId"}""")
+
+    val getResponse = postLabelRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:labels"],
+         |  "createdIds": {"x": "$createdId"},
+         |  "methodCalls": [
+         |    ["Label/get", {"accountId": "$bobAccountId", "ids": ["#x"], "properties": ["displayName"]}, "c1"]
+         |  ]
+         |}""".stripMargin)
+
+    assertThatJson(getResponse)
+      .inPath("methodResponses[0][1].list")
+      .isEqualTo(s"""[{"id": "$createdId", "displayName": "created"}]""")
+  }
+
+  @Test
+  def displayNameShouldNotBeResolvedAsACreationReference(): Unit = {
+    val previousId = createLabel(bobAccountId, "previous", LABEL_COLOR, LABEL_DESCRIPTION)
+
+    val response = postLabelRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:labels"],
+         |  "createdIds": {"x": "$previousId"},
+         |  "methodCalls": [
+         |    ["Label/set", {"accountId": "$bobAccountId", "create": {"y": {"displayName": "#x"}}}, "c1"],
+         |    ["Label/get", {"accountId": "$bobAccountId", "ids": ["#y"], "properties": ["displayName"]}, "c2"]
+         |  ]
+         |}""".stripMargin)
+
+    assertThatJson(response)
+      .inPath("methodResponses[1][1].list[0].displayName")
+      .isEqualTo("#x")
+  }
+
+  @Test
+  def setShouldAcceptAReferenceToACreationIdOfMaximalLength(): Unit = {
+    val previousId = createLabel(bobAccountId, "previous", LABEL_COLOR, LABEL_DESCRIPTION)
+    val longestCreationId = "x".repeat(255)
+
+    val response = postLabelRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:labels"],
+         |  "createdIds": {"$longestCreationId": "$previousId"},
+         |  "methodCalls": [
+         |    ["Label/set", {
+         |      "accountId": "$bobAccountId",
+         |      "update": {"#$longestCreationId": {"displayName": "renamed"}},
+         |      "destroy": ["#$longestCreationId"]
+         |    }, "c1"]
+         |  ]
+         |}""".stripMargin)
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].updated")
+      .isEqualTo(s"""{"$previousId": {}}""")
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].destroyed")
+      .isEqualTo(s"""["$previousId"]""")
+  }
+
+  private def postLabelRequest(request: String): String =
+    `given`()
+      .header(ACCEPT.toString, ACCEPT_RFC8621_VERSION_HEADER)
+      .body(request)
+    .when()
+      .post()
+    .`then`
+      .log().ifValidationFails()
+      .statusCode(SC_OK)
+      .contentType(JSON)
+      .extract()
+      .body()
+      .asString()
+
+  private def createdLabelId(response: String): String =
+    JsonPath.from(response).getString("methodResponses[0][1].created.x.id")
 
   private def createLabel(accountId: String, displayName: String, color: String, description: String): String = {
     `given`()

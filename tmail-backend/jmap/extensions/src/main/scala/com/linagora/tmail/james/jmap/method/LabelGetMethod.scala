@@ -24,7 +24,7 @@ import com.linagora.tmail.james.jmap.CheckedRefined.given
 import com.linagora.tmail.james.jmap.json.LabelSerializer
 import com.linagora.tmail.james.jmap.label.{LabelChangeRepository, LabelMetadataListener, LabelRepository, LabelTypeName}
 import com.linagora.tmail.james.jmap.method.CapabilityIdentifier.LINAGORA_LABEL
-import com.linagora.tmail.james.jmap.model.{Label, LabelGetRequest, LabelGetResponse, LabelId, LabelIds}
+import com.linagora.tmail.james.jmap.model.{Label, LabelGetRequest, LabelGetResponse, LabelIds}
 import eu.timepit.refined.auto._
 import jakarta.inject.Inject
 import org.apache.james.core.Username
@@ -135,7 +135,7 @@ class LabelGetMethod @Inject()(val labelRepository: LabelRepository,
       case None => SFlux(labelRepository.listLabels(username))
       case Some(value) =>
         SFlux(labelRepository.getLabels(username, TreeSet.from(value.list
-          .map(unparsedLabelId => LabelId(unparsedLabelId.id)))(Ordering.by(_.id.value)).asJava))
+          .flatMap(_.asLabelId.toOption))(Ordering.by(_.id.value)).asJava))
     }
 
   private def retrieveState(mailboxSession: MailboxSession): SMono[UuidState] =

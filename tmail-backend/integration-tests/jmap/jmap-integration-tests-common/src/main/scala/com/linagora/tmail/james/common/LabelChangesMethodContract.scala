@@ -33,8 +33,10 @@ import com.linagora.tmail.james.jmap.model.{LabelChange, LabelId}
 import io.netty.handler.codec.http.HttpHeaderNames.ACCEPT
 import io.restassured.RestAssured.{`given`, requestSpecification}
 import io.restassured.http.ContentType.JSON
+import io.restassured.path.json.JsonPath
 import net.javacrumbs.jsonunit.JsonMatchers
 import net.javacrumbs.jsonunit.JsonMatchers.jsonEquals
+import net.javacrumbs.jsonunit.assertj.JsonAssertions.assertThatJson
 import net.javacrumbs.jsonunit.core.Option
 import org.apache.http.HttpStatus
 import org.apache.http.HttpStatus.SC_OK
@@ -777,6 +779,81 @@ trait LabelChangesMethodContract {
         .isEqualTo(java.util.Map.of(s"$bobAccountId:${LabelTypeName.asString}", bobNewState))
     })
   }
+
+  @Test
+  def shouldOnlyReturnCreatedWhenTheSameCallCreatesAndUpdatesALabel(): Unit = {
+    val setResponse = setLabels(
+      """"create": {"x": {"displayName": "created"}},
+        |"update": {"#x": {"displayName": "renamed"}}""".stripMargin)
+    val createdId: String = setResponse.getString("created.x.id")
+    val newState: String = setResponse.getString("newState")
+
+    assertThatJson(labelChangesSinceInitialState())
+      .isEqualTo(
+        s"""{
+           |  "accountId": "$bobAccountId",
+           |  "oldState": "${SESSION_STATE.value}",
+           |  "newState": "$newState",
+           |  "hasMoreChanges": false,
+           |  "created": ["$createdId"],
+           |  "updated": [],
+           |  "destroyed": []
+           |}""".stripMargin)
+  }
+
+  @Test
+  def shouldNotReturnALabelCreatedAndDestroyedByTheSameCall(): Unit = {
+    val setResponse = setLabels(
+      """"create": {"x": {"displayName": "created"}},
+        |"destroy": ["#x"]""".stripMargin)
+    val newState: String = setResponse.getString("newState")
+
+    assertThat(newState).isNotEqualTo(setResponse.getString("oldState"))
+    assertThatJson(labelChangesSinceInitialState())
+      .isEqualTo(
+        s"""{
+           |  "accountId": "$bobAccountId",
+           |  "oldState": "${SESSION_STATE.value}",
+           |  "newState": "$newState",
+           |  "hasMoreChanges": false,
+           |  "created": [],
+           |  "updated": [],
+           |  "destroyed": []
+           |}""".stripMargin)
+  }
+
+  private def setLabels(changes: String): JsonPath =
+    `given`
+      .body(
+        s"""{
+           |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:labels"],
+           |  "methodCalls": [["Label/set", {"accountId": "$bobAccountId", $changes}, "c1"]]
+           |}""".stripMargin)
+    .when
+      .post
+    .`then`
+      .log().ifValidationFails()
+      .statusCode(SC_OK)
+      .contentType(JSON)
+      .extract()
+      .jsonPath()
+      .setRootPath("methodResponses[0][1]")
+
+  private def labelChangesSinceInitialState(): Object =
+    `given`
+      .body(
+        s"""{
+           |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:labels"],
+           |  "methodCalls": [["Label/changes", {"accountId": "$bobAccountId", "sinceState": "${SESSION_STATE.value}"}, "c1"]]
+           |}""".stripMargin)
+    .when
+      .post
+    .`then`
+      .log().ifValidationFails()
+      .statusCode(SC_OK)
+      .contentType(JSON)
+      .extract()
+      .path("methodResponses[0][1]")
 
   private def registerFCMSubscribe(): Unit =
     `given`
