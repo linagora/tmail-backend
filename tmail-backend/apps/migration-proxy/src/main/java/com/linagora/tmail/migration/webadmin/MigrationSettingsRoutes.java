@@ -49,10 +49,9 @@ import spark.Service;
  * </ul>
  */
 public class MigrationSettingsRoutes implements Routes {
-    static final String MIGRATION_SETTINGS = "migrationSettings";
     private static final String BASE_PATH = SEPARATOR + "domains";
     private static final String DOMAIN_PARAM = ":domain";
-    private static final String SETTINGS_PATH = BASE_PATH + SEPARATOR + DOMAIN_PARAM + SEPARATOR + MIGRATION_SETTINGS;
+    private static final String SETTINGS_PATH = BASE_PATH + SEPARATOR + DOMAIN_PARAM + SEPARATOR + "migrationSettings";
 
     private final MigrationSettingsService migrationSettingsService;
     private final JsonTransformer jsonTransformer;

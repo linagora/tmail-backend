@@ -26,6 +26,7 @@ import static org.hamcrest.Matchers.is;
 import java.io.File;
 import java.util.Base64;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.Callable;
 
 import org.apache.james.GuiceJamesServer;
@@ -34,6 +35,7 @@ import org.apache.james.server.core.configuration.Configuration;
 import org.apache.james.utils.WebAdminGuiceProbe;
 import org.apache.james.webadmin.WebAdminUtils;
 import org.apache.james.webadmin.mdc.LoggingRequestFilter;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.eclipse.jetty.http.HttpStatus;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,12 +44,12 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxyUtil;
 import ch.qos.logback.core.read.ListAppender;
 import io.restassured.RestAssured;
 import reactor.core.publisher.Flux;
@@ -137,29 +139,42 @@ class MigrationSettingsIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"application/json", "application/x-www-form-urlencoded"})
-    void passwordShouldNotBeLogged(String contentType) {
-        List<ILoggingEvent> logs = logsOf(() -> given().contentType(contentType).body(SETTINGS).put(CUSTOMER_SETTINGS)
-            .then().statusCode(HttpStatus.NO_CONTENT_204));
+    @CsvSource({
+        "PUT, /domains/customer.tld/migrationSettings, 204",
+        "PUT, /domains/customer.tld/migration%53ettings, 404",
+        "PUT, /domains/customer.tld/migrationSettings/, 404",
+        "PUT, /domains/customer.tld/migrationSetting, 404",
+        "PUT, /domain/customer.tld/migrationSettings, 404",
+        "POST, /domains/customer.tld/migrationSettings, 404"
+    })
+    void passwordShouldNotBeLogged(String method, String path, int status) {
+        for (String contentType : List.of("application/json", "application/x-www-form-urlencoded")) {
+            List<ILoggingEvent> logs = logsOf(() -> given().urlEncodingEnabled(false).contentType(contentType).body(SETTINGS).request(method, path)
+                .then().statusCode(status));
 
-        assertThat(logs).extracting(ILoggingEvent::getFormattedMessage)
-            .contains("WebAdmin request received: migration settings request");
-        assertThat(logs).noneMatch(MigrationSettingsIntegrationTest::containsThePassword);
+            assertThat(logs).as(contentType).noneMatch(MigrationSettingsIntegrationTest::containsThePassword);
+            assertThat(logs).extracting(ILoggingEvent::getFormattedMessage)
+                .contains("WebAdmin request received", "WebAdmin response received");
+        }
     }
 
-    @ParameterizedTest
-    @CsvSource({"POST, " + CUSTOMER_SETTINGS, "PUT, " + CUSTOMER_SETTINGS + "/"})
-    void passwordShouldNotBeLoggedWhenNoRouteMatches(String method, String path) {
-        List<ILoggingEvent> logs = logsOf(() -> given().contentType("application/x-www-form-urlencoded").body(SETTINGS).request(method, path)
-            .then().statusCode(HttpStatus.NOT_FOUND_404));
+    @Test
+    void requestsShouldBeLoggedWithTheirQueryParameters() {
+        List<ILoggingEvent> logs = logsOf(() -> given().get("/domains?force"));
 
-        assertThat(logs).extracting(ILoggingEvent::getFormattedMessage)
-            .contains("WebAdmin response received");
-        assertThat(logs).noneMatch(MigrationSettingsIntegrationTest::containsThePassword);
+        assertThat(logs).filteredOn(event -> event.getFormattedMessage().equals("WebAdmin request received"))
+            .extracting(ILoggingEvent::getMDCPropertyMap)
+            .singleElement(InstanceOfAssertFactories.map(String.class, String.class))
+            .containsEntry("method", "GET")
+            .containsEntry("queryParameters", "[force]")
+            .hasEntrySatisfying("endpoint", endpoint -> assertThat(endpoint).endsWith("/domains"));
     }
 
     private static boolean containsThePassword(ILoggingEvent event) {
-        return (event.getFormattedMessage() + event.getMDCPropertyMap()).contains("enc:v1:");
+        String thrown = Optional.ofNullable(event.getThrowableProxy())
+            .map(ThrowableProxyUtil::asString)
+            .orElse("");
+        return (event.getFormattedMessage() + event.getMDCPropertyMap() + thrown).contains(ENCRYPTED_PASSWORD);
     }
 
     private static List<ILoggingEvent> logsOf(Runnable request) {

@@ -28,7 +28,7 @@ import com.google.inject.multibindings.Multibinder;
 import com.linagora.tmail.migration.core.SmtpRelayRepository;
 import com.linagora.tmail.migration.postgres.PostgresSmtpRelayRepository;
 import com.linagora.tmail.migration.postgres.SmtpRelaysDataDefinition;
-import com.linagora.tmail.migration.webadmin.MigrationSettingsRequestLogger;
+import com.linagora.tmail.migration.webadmin.BodylessRequestLogger;
 import com.linagora.tmail.migration.webadmin.MigrationSettingsRoutes;
 
 /**
@@ -47,6 +47,6 @@ public class MigrationSettingsModule extends AbstractModule {
         Multibinder.newSetBinder(binder(), Routes.class)
             .addBinding().to(MigrationSettingsRoutes.class);
         Multibinder.newSetBinder(binder(), RequestLogger.class)
-            .addBinding().to(MigrationSettingsRequestLogger.class);
+            .addBinding().to(BodylessRequestLogger.class);
     }
 }
