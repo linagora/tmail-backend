@@ -29,7 +29,7 @@ import org.apache.james.core.MailAddress
 import org.apache.james.jmap.core.Id.Id
 import org.apache.james.jmap.core.SetError.SetErrorDescription
 import org.apache.james.jmap.core.UnsignedInt.UnsignedInt
-import org.apache.james.jmap.core.{Id, Properties, SetError, UTCDate}
+import org.apache.james.jmap.core.{Id, IdOrCreationReference, Properties, SetError, TargetIdCompanion, UTCDate}
 import org.apache.james.jmap.method.{GetRequest, SetRequest, WithoutAccountId}
 import org.apache.james.task.TaskId
 import org.apache.james.task.TaskManager.Status
@@ -137,11 +137,13 @@ case class EmailRecoveryActionSetResponse(created: Option[Map[EmailRecoveryActio
                                           updated: Option[Map[TaskId, EmailRecoveryActionUpdateResponse]] = None,
                                           notUpdated: Option[Map[UnparsedEmailRecoveryActionId, SetError]] = None) extends WithoutAccountId
 
-object UnparsedEmailRecoveryActionId {
+object UnparsedEmailRecoveryActionId extends TargetIdCompanion[UnparsedEmailRecoveryActionId]("UnparsedEmailRecoveryActionId", new UnparsedEmailRecoveryActionId(_), _.id) {
+  def apply(id: Id): UnparsedEmailRecoveryActionId = fromId(id)
+
   def from(taskId: TaskId): UnparsedEmailRecoveryActionId = TaskIdUtil.asUnparsedEmailRecoveryActionId(taskId)
 }
 
-case class UnparsedEmailRecoveryActionId(id: Id) {
+case class UnparsedEmailRecoveryActionId(id: IdOrCreationReference) {
   def asTaskId: Either[IllegalArgumentException, TaskId] = TaskIdUtil.liftOrThrow(this)
 }
 

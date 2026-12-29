@@ -24,8 +24,8 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.{CountDownLatch, TimeUnit}
 import java.util.stream.Stream
 
 import com.google.inject.multibindings.Multibinder
@@ -34,6 +34,7 @@ import com.linagora.tmail.james.common.EmailRecoveryActionSetMethodContract.{DEL
 import io.netty.handler.codec.http.HttpHeaderNames.ACCEPT
 import io.restassured.RestAssured.{`given`, requestSpecification}
 import io.restassured.http.ContentType.JSON
+import io.restassured.path.json.JsonPath
 import io.restassured.response.ValidatableResponse
 import io.restassured.specification.RequestSpecification
 import net.javacrumbs.jsonunit.assertj.JsonAssertions.assertThatJson
@@ -2070,6 +2071,198 @@ trait EmailRecoveryActionSetMethodContract {
            |]""".stripMargin)
   }
 
+  @Test
+  def updateShouldCancelTheTaskCreatedByTheSameCall(server: GuiceJamesServer): Unit = {
+    val (previousId, response) = withPreviousWaitingTask(server) { previousId =>
+      postEmailRecoveryRequest(
+        s"""{
+           |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:messages:vault"],
+           |  "createdIds": {"x": "$previousId"},
+           |  "methodCalls": [
+           |    ["EmailRecoveryAction/set", {
+           |      "create": {"x": {"subject": "created"}},
+           |      "update": {"#x": {"status": "canceled"}}
+           |    }, "c1"]
+           |  ]
+           |}""".stripMargin)
+    }
+
+    val createdId = createdTaskId(response)
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].updated")
+      .isEqualTo(s"""{"$createdId": {}}""")
+    awaitTaskStatus(createdId, "canceled")
+    awaitTaskStatus(previousId, "completed")
+  }
+
+  @Test
+  def updateShouldCancelThePreviousTaskWhenTheSameCallCreationFails(server: GuiceJamesServer): Unit = {
+    val (previousId, response) = withPreviousWaitingTask(server) { previousId =>
+      postEmailRecoveryRequest(
+        s"""{
+           |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:messages:vault"],
+           |  "createdIds": {"x": "$previousId"},
+           |  "methodCalls": [
+           |    ["EmailRecoveryAction/set", {
+           |      "create": {"x": {"unknown": "property"}},
+           |      "update": {"#x": {"status": "canceled"}}
+           |    }, "c1"]
+           |  ]
+           |}""".stripMargin)
+    }
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].notCreated.x.type")
+      .isEqualTo("invalidArguments")
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].updated")
+      .isEqualTo(s"""{"$previousId": {}}""")
+    awaitTaskStatus(previousId, "canceled")
+  }
+
+  @Test
+  def updateShouldRejectSeveralKeysTargetingTheSameTask(server: GuiceJamesServer): Unit = {
+    val (previousId, response) = withPreviousWaitingTask(server) { previousId =>
+      postEmailRecoveryRequest(
+        s"""{
+           |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:messages:vault"],
+           |  "createdIds": {"x": "$previousId"},
+           |  "methodCalls": [
+           |    ["EmailRecoveryAction/set", {
+           |      "create": {"y": {"subject": "notCreated"}},
+           |      "update": {
+           |        "#x": {"status": "canceled"},
+           |        "$previousId": {"status": "canceled"}
+           |      }
+           |    }, "c1"],
+           |    ["EmailRecoveryAction/get", {"ids": ["#y"]}, "c2"]
+           |  ]
+           |}""".stripMargin)
+    }
+
+    assertThatJson(response)
+      .inPath("methodResponses[0]")
+      .isEqualTo(
+        s"""["error", {
+           |  "type": "invalidArguments",
+           |  "description": "Multiple update keys resolve to the same email recovery action: '#x', '$previousId'"
+           |}, "c1"]""".stripMargin)
+    assertThatJson(response)
+      .inPath("methodResponses[1][1].notFound")
+      .isEqualTo("""["#y"]""")
+    awaitTaskStatus(previousId, "completed")
+  }
+
+  @Test
+  def updateShouldReportATargetWithAnUnknownCreationId(): Unit = {
+    val response = postEmailRecoveryRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:messages:vault"],
+         |  "methodCalls": [
+         |    ["EmailRecoveryAction/set", {"update": {"#unknown": {"status": "canceled"}}}, "c1"]
+         |  ]
+         |}""".stripMargin)
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1]")
+      .isEqualTo(
+        s"""{
+           |  "notUpdated": {
+           |    "#unknown": {
+           |      "type": "invalidArguments",
+           |      "description": "$${json-unit.regex}Unable to resolve email recovery action reference '#unknown': .*"
+           |    }
+           |  }
+           |}""".stripMargin)
+  }
+
+  @Test
+  def createdIdsShouldLetTheNextRequestGetTheCreatedTask(): Unit = {
+    val createResponse = postEmailRecoveryRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:messages:vault"],
+         |  "createdIds": {},
+         |  "methodCalls": [
+         |    ["EmailRecoveryAction/set", {"create": {"x": {"subject": "created"}}}, "c1"]
+         |  ]
+         |}""".stripMargin)
+    val createdId = createdTaskId(createResponse)
+    assertThatJson(createResponse)
+      .inPath("createdIds")
+      .isEqualTo(s"""{"x": "$createdId"}""")
+
+    val getResponse = postEmailRecoveryRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:messages:vault"],
+         |  "createdIds": {"x": "$createdId"},
+         |  "methodCalls": [
+         |    ["EmailRecoveryAction/get", {"ids": ["#x"], "properties": ["id"]}, "c1"]
+         |  ]
+         |}""".stripMargin)
+    assertThatJson(getResponse)
+      .inPath("methodResponses[0][1].list")
+      .isEqualTo(s"""[{"id": "$createdId"}]""")
+  }
+
+  @Test
+  def updateShouldAcceptAReferenceToACreationIdOfMaximalLength(server: GuiceJamesServer): Unit = {
+    val longestCreationId = "x".repeat(255)
+
+    val (previousId, response) = withPreviousWaitingTask(server) { previousId =>
+      postEmailRecoveryRequest(
+        s"""{
+           |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:messages:vault"],
+           |  "createdIds": {"$longestCreationId": "$previousId"},
+           |  "methodCalls": [
+           |    ["EmailRecoveryAction/set", {"update": {"#$longestCreationId": {"status": "canceled"}}}, "c1"]
+           |  ]
+           |}""".stripMargin)
+    }
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].updated")
+      .isEqualTo(s"""{"$previousId": {}}""")
+  }
+
+  private def withPreviousWaitingTask(server: GuiceJamesServer)(scenario: String => String): (String, String) = {
+    val scenarioDone = new CountDownLatch(1)
+    server.getProbe(classOf[TaskManagerProbe])
+      .submitTask(new MemoryReferenceTask(() => {
+        scenarioDone.await(1, TimeUnit.MINUTES)
+        Task.Result.COMPLETED
+      }))
+
+    try {
+      val previousId = newCreationSetRequestAndGetTaskId()
+      (previousId, scenario(previousId))
+    } finally {
+      scenarioDone.countDown()
+    }
+  }
+
+  private def postEmailRecoveryRequest(request: String): String =
+    `given`
+      .body(request)
+    .when
+      .post
+    .`then`
+      .log().ifValidationFails()
+      .statusCode(SC_OK)
+      .contentType(JSON)
+      .extract
+      .body
+      .asString
+
+  private def createdTaskId(response: String): String =
+    JsonPath.from(response).getString("methodResponses[0][1].created.x.id")
+
+  private def awaitTaskStatus(taskId: String, status: String): ValidatableResponse =
+    `given`()
+      .spec(webAdminApi)
+      .get(taskId + "/await")
+    .`then`()
+      .body("status", Matchers.is(status))
+
   def newCreationSetRequestAndGetTaskId(): String = {
     `given`
       .body(
@@ -2124,11 +2317,7 @@ trait EmailRecoveryActionSetMethodContract {
       .build
 
   def awaitRestoreTaskCompleted(taskId: String): ValidatableResponse =
-    `given`()
-      .spec(webAdminApi)
-      .get(taskId + "/await")
-    .`then`()
-      .body("status", Matchers.is("completed"))
+    awaitTaskStatus(taskId, "completed")
 
   def listAllMessageResult(guiceJamesServer: GuiceJamesServer, username: Username): util.Collection[MessageId] =
     guiceJamesServer.getProbe(classOf[MailboxProbeImpl])

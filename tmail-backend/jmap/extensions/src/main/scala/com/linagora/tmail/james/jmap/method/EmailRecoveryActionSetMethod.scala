@@ -29,7 +29,7 @@ import com.linagora.tmail.james.jmap.json.EmailRecoveryActionSerializer
 import com.linagora.tmail.james.jmap.method.CapabilityIdentifier.LINAGORA_MESSAGE_VAULT
 import com.linagora.tmail.james.jmap.method.EmailRecoveryActionConfiguration.{DEFAULT_MAX_EMAIL_RECOVERY_PER_REQUEST, DEFAULT_RESTORATION_HORIZON}
 import com.linagora.tmail.james.jmap.method.EmailRecoveryActionSetCreatePerformer.CreationResults
-import com.linagora.tmail.james.jmap.model.{EmailRecoveryActionCreation, EmailRecoveryActionCreationId, EmailRecoveryActionCreationParseException, EmailRecoveryActionCreationRequest, EmailRecoveryActionCreationResponse, EmailRecoveryActionSetRequest, EmailRecoveryActionSetResponse, EmailRecoveryActionUpdateException, EmailRecoveryActionUpdatePatchObject, EmailRecoveryActionUpdateRequest, EmailRecoveryActionUpdateResponse, EmailRecoveryActionUpdateStatus, InvalidStatusUpdateException, UnparsedEmailRecoveryActionId}
+import com.linagora.tmail.james.jmap.model.{EmailRecoveryActionCreation, EmailRecoveryActionCreationId, EmailRecoveryActionCreationParseException, EmailRecoveryActionCreationRequest, EmailRecoveryActionCreationResponse, EmailRecoveryActionSetRequest, EmailRecoveryActionSetResponse, EmailRecoveryActionUpdateException, EmailRecoveryActionUpdateRequest, EmailRecoveryActionUpdateResponse, EmailRecoveryActionUpdateStatus, InvalidStatusUpdateException, UnparsedEmailRecoveryActionId}
 import eu.timepit.refined.auto._
 import jakarta.inject.Inject
 import org.apache.james.core.Username
@@ -38,7 +38,7 @@ import org.apache.james.jmap.core.Invocation.{Arguments, MethodName}
 import org.apache.james.jmap.core.SetError.SetErrorDescription
 import org.apache.james.jmap.core.{ClientId, Id, Invocation, JmapRfc8621Configuration, Properties, ServerId, SetError}
 import org.apache.james.jmap.json.ResponseSerializer
-import org.apache.james.jmap.method.{InvocationWithContext, Method, MethodWithoutAccountId}
+import org.apache.james.jmap.method.{InvocationWithContext, Method, MethodWithoutAccountId, PostCreateTargets, SetTargetResolver}
 import org.apache.james.jmap.routes.{ProcessingContext, SessionSupplier}
 import org.apache.james.lifecycle.api.Startable
 import org.apache.james.mailbox.MailboxSession
@@ -107,7 +107,7 @@ class EmailRecoveryActionSetMethod @Inject()(val createPerformer: EmailRecoveryA
                                              val updatePerformer: EmailRecoveryActionSetUpdatePerformer,
                                              val metricFactory: MetricFactory,
                                              val sessionSupplier: SessionSupplier,
-                                             val configuration: JmapRfc8621Configuration) extends MethodWithoutAccountId[EmailRecoveryActionSetRequest] with Startable {
+                                             val configuration: JmapRfc8621Configuration) extends MethodWithoutAccountId[EmailRecoveryActionSetRequest] with PostCreateTargets with Startable {
 
 
   override val requiredCapabilities: Set[CapabilityIdentifier] = Set(JMAP_CORE, LINAGORA_MESSAGE_VAULT)
@@ -120,8 +120,11 @@ class EmailRecoveryActionSetMethod @Inject()(val createPerformer: EmailRecoveryA
 
   override def doProcess(capabilities: Set[CapabilityIdentifier], invocation: InvocationWithContext, mailboxSession: MailboxSession, request: EmailRecoveryActionSetRequest): Publisher[InvocationWithContext] = {
     for {
+      _ <- EmailRecoveryActionTargets.conflictingUpdateTargets(request, invocation.processingContext)
+        .fold(error => SMono.error[Unit](error), _ => SMono.just(()))
       createdResult <- createPerformer.create(request, mailboxSession.getUser)
-      updatedResult <- updatePerformer.update(request, mailboxSession.getUser)
+      contextAfterCreate = recordCreationIdInProcessingContext(createdResult, invocation.processingContext)
+      updatedResult <- updatePerformer.update(request, mailboxSession.getUser, contextAfterCreate)
     } yield InvocationWithContext(
       invocation = Invocation(methodName, Arguments(
         EmailRecoveryActionSerializer.serializeSetResponse(
@@ -131,7 +134,7 @@ class EmailRecoveryActionSetMethod @Inject()(val createPerformer: EmailRecoveryA
             updated = updatedResult.updated.filter(_.nonEmpty),
             notUpdated = updatedResult.notUpdated.filter(_.nonEmpty))
         )), invocation.invocation.methodCallId),
-      processingContext = recordCreationIdInProcessingContext(createdResult, invocation.processingContext))
+      processingContext = contextAfterCreate)
   }
 
   private def recordCreationIdInProcessingContext(results: CreationResults,
@@ -141,6 +144,18 @@ class EmailRecoveryActionSetMethod @Inject()(val createPerformer: EmailRecoveryA
         case (processingContext, (creationId, result)) =>
           processingContext.recordCreatedId(ClientId(creationId.id), ServerId(Id.validate(result.id.asString()).toOption.get))
       })
+}
+
+private[method] object EmailRecoveryActionTargets {
+  val keys: SetTargetResolver.TargetKeys[UnparsedEmailRecoveryActionId] =
+    SetTargetResolver.TargetKeys("email recovery action", _.id.value, serverId => UnparsedEmailRecoveryActionId(serverId.value))
+
+  def conflictingUpdateTargets(request: EmailRecoveryActionSetRequest, context: ProcessingContext): Either[IllegalArgumentException, Unit] =
+    SetTargetResolver.conflictingUpdateTargets(
+      targets = request.update.toSeq.flatMap(_.keys),
+      localCreationIds = request.create.toSeq.flatMap(_.keys).map(id => ClientId(id.id)).toSet,
+      keys = keys,
+      context = context)
 }
 
 object EmailRecoveryActionSetCreatePerformer {
@@ -249,18 +264,19 @@ class EmailRecoveryActionSetUpdatePerformer @Inject()(val taskManager: TaskManag
 
   import EmailRecoveryActionSetUpdatePerformer._
 
-  def update(request: EmailRecoveryActionSetRequest, username: Username): SMono[UpdateResults] = {
-    SFlux.fromIterable(request.update.getOrElse(Map()))
-      .flatMap({
-        case (unparsedId: UnparsedEmailRecoveryActionId, patch: EmailRecoveryActionUpdatePatchObject) =>
-          val either: Either[IllegalArgumentException, SMono[UpdateResult]] = for {
-            taskId <- unparsedId.asTaskId
-            validatedPatch <- patch.asUpdateRequest
-          } yield {
-            doUpdate(username, taskId, validatedPatch)
-          }
-          either.fold(e => SMono.just(UpdateFailure(unparsedId, e)),
-            sMono => sMono.onErrorResume(e => SMono.just(UpdateFailure(unparsedId, e))))
+  def update(request: EmailRecoveryActionSetRequest, username: Username, processingContext: ProcessingContext): SMono[UpdateResults] = {
+    SFlux.fromIterable(SetTargetResolver.updates(request.update.getOrElse(Map()).toSeq, EmailRecoveryActionTargets.keys, processingContext))
+      .flatMap(target => {
+        val unparsedId: UnparsedEmailRecoveryActionId = target.errorKey
+        val either: Either[Throwable, SMono[UpdateResult]] = for {
+          patch <- target.resolution.map(_._2)
+          taskId <- unparsedId.asTaskId
+          validatedPatch <- patch.asUpdateRequest
+        } yield {
+          doUpdate(username, taskId, validatedPatch)
+        }
+        either.fold(e => SMono.just[UpdateResult](UpdateFailure(unparsedId, e)),
+          sMono => sMono.onErrorResume(e => SMono.just[UpdateResult](UpdateFailure(unparsedId, e))))
       }, maxConcurrency = ReactorUtils.DEFAULT_CONCURRENCY)
       .collectSeq()
       .map(UpdateResults)
