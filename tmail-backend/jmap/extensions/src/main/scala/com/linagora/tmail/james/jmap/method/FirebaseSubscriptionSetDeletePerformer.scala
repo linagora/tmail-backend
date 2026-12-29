@@ -24,14 +24,18 @@ import com.linagora.tmail.james.jmap.method.FirebaseSubscriptionSetDeletePerform
 import com.linagora.tmail.james.jmap.model.{FirebaseSubscriptionId, FirebaseSubscriptionSetRequest, UnparsedFirebaseSubscriptionId}
 import org.apache.james.jmap.core.SetError
 import org.apache.james.jmap.core.SetError.SetErrorDescription
+import org.apache.james.jmap.method.SetTargetResolver
+import org.apache.james.jmap.method.SetTargetResolver.UnresolvedReferenceException
+import org.apache.james.jmap.routes.ProcessingContext
 import org.apache.james.mailbox.MailboxSession
-import reactor.core.scala.publisher.{SFlux, SMono}
+import reactor.core.scala.publisher.SMono
 
 object FirebaseSubscriptionSetDeletePerformer {
   sealed trait FirebaseSubscriptionDeletionResult
   case class FirebaseSubscriptionDeletionSuccess(firebaseSubscriptionId: FirebaseSubscriptionId) extends FirebaseSubscriptionDeletionResult
   case class FirebaseSubscriptionDeletionFailure(firebaseSubscriptionId: UnparsedFirebaseSubscriptionId, exception: Throwable) extends FirebaseSubscriptionDeletionResult {
     def asFirebaseSubscriptionSetError: SetError = exception match {
+      case e: UnresolvedReferenceException => e.asSetError
       case e: IllegalArgumentException => SetError.invalidArguments(SetErrorDescription(s"${firebaseSubscriptionId.id} is not a FirebaseSubscriptionId: ${e.getMessage}"))
       case _ => SetError.serverFail(SetErrorDescription(exception.getMessage))
     }
@@ -53,12 +57,9 @@ object FirebaseSubscriptionSetDeletePerformer {
 }
 
 class FirebaseSubscriptionSetDeletePerformer @Inject()(firebaseSubscriptionRepository: FirebaseSubscriptionRepository) {
-  def deleteFirebaseSubscriptions(firebaseSubscriptionSetRequest: FirebaseSubscriptionSetRequest, mailboxSession: MailboxSession): SMono[FirebaseSubscriptionDeletionResults] =
-    SFlux.fromIterable(firebaseSubscriptionSetRequest.destroy.getOrElse(Seq()))
-      .flatMap(unparsedId => delete(unparsedId, mailboxSession)
-        .onErrorRecover(e => FirebaseSubscriptionDeletionFailure(unparsedId, e)),
-        maxConcurrency = 5)
-      .collectSeq()
+  def deleteFirebaseSubscriptions(firebaseSubscriptionSetRequest: FirebaseSubscriptionSetRequest, mailboxSession: MailboxSession, processingContext: ProcessingContext): SMono[FirebaseSubscriptionDeletionResults] =
+    SetTargetResolver.destroyEach(firebaseSubscriptionSetRequest.destroy.getOrElse(Seq()), FirebaseSubscriptionTargets.keys, processingContext, maxConcurrency = 5)(
+        delete(_, mailboxSession), (unparsedId, e) => FirebaseSubscriptionDeletionFailure(unparsedId, e))
       .map(FirebaseSubscriptionDeletionResults)
 
   private def delete(unparsedId: UnparsedFirebaseSubscriptionId, mailboxSession: MailboxSession): SMono[FirebaseSubscriptionDeletionResult] =

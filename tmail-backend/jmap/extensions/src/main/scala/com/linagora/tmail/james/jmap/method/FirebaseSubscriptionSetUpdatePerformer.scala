@@ -19,11 +19,13 @@
 package com.linagora.tmail.james.jmap.method
 
 import com.linagora.tmail.james.jmap.firebase.FirebaseSubscriptionRepository
-import com.linagora.tmail.james.jmap.model.{FirebaseSubscriptionExpiredTime, FirebaseSubscriptionId, FirebaseSubscriptionPatchObject, FirebaseSubscriptionSetRequest, FirebaseSubscriptionUpdateFailure, FirebaseSubscriptionUpdateResult, FirebaseSubscriptionUpdateResults, FirebaseSubscriptionUpdateSuccess, UnparsedFirebaseSubscriptionId, ValidatedFirebaseSubscriptionPatchObject}
+import com.linagora.tmail.james.jmap.model.{FirebaseSubscriptionExpiredTime, FirebaseSubscriptionId, FirebaseSubscriptionSetRequest, FirebaseSubscriptionUpdateFailure, FirebaseSubscriptionUpdateResult, FirebaseSubscriptionUpdateResults, FirebaseSubscriptionUpdateSuccess, UnparsedFirebaseSubscriptionId, ValidatedFirebaseSubscriptionPatchObject}
 import jakarta.inject.Inject
 import org.apache.james.core.Username
 import org.apache.james.jmap.api.change.TypeStateFactory
 import org.apache.james.jmap.api.model.TypeName
+import org.apache.james.jmap.method.SetTargetResolver
+import org.apache.james.jmap.routes.ProcessingContext
 import org.apache.james.util.ReactorUtils
 import reactor.core.scala.publisher.{SFlux, SMono}
 
@@ -33,19 +35,20 @@ import scala.jdk.CollectionConverters._
 class FirebaseSubscriptionSetUpdatePerformer @Inject()(val repository: FirebaseSubscriptionRepository,
                                                        val typeStateFactory: TypeStateFactory) {
 
-  def update(request: FirebaseSubscriptionSetRequest, username: Username): SMono[FirebaseSubscriptionUpdateResults] = {
-    SFlux.fromIterable(request.update.getOrElse(Map()))
-      .flatMap({
-        case (unparsedId: UnparsedFirebaseSubscriptionId, patch: FirebaseSubscriptionPatchObject) =>
-          val either = for {
-            id <- FirebaseSubscriptionId.liftOrThrow(unparsedId)
-            validatedPatch <- patch.validate(typeStateFactory)
-          } yield {
-            updateSubscription(username, id, validatedPatch)
-          }
-          either.fold(e => SMono.just(FirebaseSubscriptionUpdateFailure(unparsedId, e)),
-            sMono => sMono
-              .onErrorResume(e => SMono.just(FirebaseSubscriptionUpdateFailure(unparsedId, e))))
+  def update(request: FirebaseSubscriptionSetRequest, username: Username, processingContext: ProcessingContext): SMono[FirebaseSubscriptionUpdateResults] = {
+    SFlux.fromIterable(SetTargetResolver.updates(request.update.getOrElse(Map()).toSeq, FirebaseSubscriptionTargets.keys, processingContext))
+      .flatMap(target => {
+        val unparsedId: UnparsedFirebaseSubscriptionId = target.errorKey
+        val either: Either[Throwable, SMono[FirebaseSubscriptionUpdateResult]] = for {
+          patch <- target.resolution.map(_._2)
+          id <- FirebaseSubscriptionId.liftOrThrow(unparsedId)
+          validatedPatch <- patch.validate(typeStateFactory)
+        } yield {
+          updateSubscription(username, id, validatedPatch)
+        }
+        either.fold(e => SMono.just[FirebaseSubscriptionUpdateResult](FirebaseSubscriptionUpdateFailure(unparsedId, e)),
+          sMono => sMono
+            .onErrorResume(e => SMono.just[FirebaseSubscriptionUpdateResult](FirebaseSubscriptionUpdateFailure(unparsedId, e))))
       }, maxConcurrency = ReactorUtils.DEFAULT_CONCURRENCY)
       .collectSeq()
       .map(FirebaseSubscriptionUpdateResults)

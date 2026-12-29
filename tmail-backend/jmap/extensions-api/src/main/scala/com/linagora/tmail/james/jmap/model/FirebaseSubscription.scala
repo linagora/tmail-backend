@@ -26,7 +26,7 @@ import eu.timepit.refined.auto._
 import org.apache.james.jmap.api.model.ExpireTimeInvalidException.TIME_FORMATTER
 import org.apache.james.jmap.api.model.TypeName
 import org.apache.james.jmap.core.Id.Id
-import org.apache.james.jmap.core.{Id, Properties}
+import org.apache.james.jmap.core.{Id, IdOrCreationReference, Properties, TargetIdCompanion}
 import org.apache.james.jmap.method.{GetRequest, WithoutAccountId}
 
 import scala.util.Try
@@ -121,7 +121,11 @@ case class TooManyFirebaseSubscriptionsException(limit: Int) extends IllegalArgu
 
 case class MissingOrInvalidFirebaseCredentialException(message: String) extends IllegalArgumentException(message)
 
-case class UnparsedFirebaseSubscriptionId(id: Id)
+object UnparsedFirebaseSubscriptionId extends TargetIdCompanion[UnparsedFirebaseSubscriptionId]("UnparsedFirebaseSubscriptionId", new UnparsedFirebaseSubscriptionId(_), _.id) {
+  def apply(id: Id): UnparsedFirebaseSubscriptionId = fromId(id)
+}
+
+case class UnparsedFirebaseSubscriptionId(id: IdOrCreationReference)
 
 case class FirebaseSubscriptionIds(list: List[UnparsedFirebaseSubscriptionId])
 

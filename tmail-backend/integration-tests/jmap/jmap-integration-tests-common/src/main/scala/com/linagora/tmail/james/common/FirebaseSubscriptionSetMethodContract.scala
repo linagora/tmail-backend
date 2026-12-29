@@ -2306,4 +2306,255 @@ trait FirebaseSubscriptionSetMethodContract {
          |    ]
          |}""".stripMargin)
   }
+
+  @Test
+  def updateShouldTargetTheSubscriptionCreatedByTheSameCall(server: GuiceJamesServer): Unit = {
+    val previousId = createPreviousSubscription(server)
+
+    val response = postFirebaseRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:firebase:push"],
+         |  "createdIds": {"x": "$previousId"},
+         |  "methodCalls": [
+         |    ["FirebaseRegistration/set", {
+         |      "create": {"x": $newSubscription},
+         |      "update": {"#x": {"types": ["Email"]}}
+         |    }, "c1"],
+         |    ["FirebaseRegistration/get", {"ids": null, "properties": ["types"]}, "c2"]
+         |  ]
+         |}""".stripMargin)
+
+    val createdId = createdSubscriptionId(response)
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].updated")
+      .isEqualTo(s"""{"$createdId": {}}""")
+    assertThatJson(response)
+      .withOptions(IGNORING_ARRAY_ORDER)
+      .inPath("methodResponses[1][1].list")
+      .isEqualTo(
+        s"""[
+           |  {"id": "$previousId", "types": ["Mailbox"]},
+           |  {"id": "$createdId", "types": ["Email"]}
+           |]""".stripMargin)
+  }
+
+  @Test
+  def destroyShouldTargetTheSubscriptionCreatedByTheSameCall(server: GuiceJamesServer): Unit = {
+    val previousId = createPreviousSubscription(server)
+
+    val response = postFirebaseRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:firebase:push"],
+         |  "createdIds": {"x": "$previousId"},
+         |  "methodCalls": [
+         |    ["FirebaseRegistration/set", {
+         |      "create": {"x": $newSubscription},
+         |      "destroy": ["#x"]
+         |    }, "c1"],
+         |    ["FirebaseRegistration/get", {"ids": null, "properties": ["types"]}, "c2"]
+         |  ]
+         |}""".stripMargin)
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].destroyed")
+      .isEqualTo(s"""["${createdSubscriptionId(response)}"]""")
+    assertThatJson(response)
+      .inPath("methodResponses[1][1].list")
+      .isEqualTo(s"""[{"id": "$previousId", "types": ["Mailbox"]}]""")
+  }
+
+  @Test
+  def updateShouldTargetThePreviousSubscriptionWhenTheSameCallCreationFails(server: GuiceJamesServer): Unit = {
+    val previousId = createPreviousSubscription(server)
+
+    val response = postFirebaseRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:firebase:push"],
+         |  "createdIds": {"x": "$previousId"},
+         |  "methodCalls": [
+         |    ["FirebaseRegistration/set", {
+         |      "create": {"x": {}},
+         |      "update": {"#x": {"types": ["Email"]}}
+         |    }, "c1"],
+         |    ["FirebaseRegistration/get", {"ids": null, "properties": ["types"]}, "c2"]
+         |  ]
+         |}""".stripMargin)
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].notCreated.x.type")
+      .isEqualTo("invalidArguments")
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].updated")
+      .isEqualTo(s"""{"$previousId": {}}""")
+    assertThatJson(response)
+      .inPath("methodResponses[1][1].list")
+      .isEqualTo(s"""[{"id": "$previousId", "types": ["Email"]}]""")
+  }
+
+  @Test
+  def destroyShouldTargetThePreviousSubscriptionWhenTheSameCallCreationFails(server: GuiceJamesServer): Unit = {
+    val previousId = createPreviousSubscription(server)
+
+    val response = postFirebaseRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:firebase:push"],
+         |  "createdIds": {"x": "$previousId"},
+         |  "methodCalls": [
+         |    ["FirebaseRegistration/set", {
+         |      "create": {"x": {}},
+         |      "destroy": ["#x"]
+         |    }, "c1"],
+         |    ["FirebaseRegistration/get", {"ids": null, "properties": ["types"]}, "c2"]
+         |  ]
+         |}""".stripMargin)
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].notCreated.x.type")
+      .isEqualTo("invalidArguments")
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].destroyed")
+      .isEqualTo(s"""["$previousId"]""")
+    assertThatJson(response)
+      .inPath("methodResponses[1][1].list")
+      .isEqualTo("[]")
+  }
+
+  @Test
+  def updateShouldRejectSeveralKeysTargetingTheSameSubscription(server: GuiceJamesServer): Unit = {
+    val previousId = createPreviousSubscription(server)
+
+    val response = postFirebaseRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:firebase:push"],
+         |  "createdIds": {"x": "$previousId"},
+         |  "methodCalls": [
+         |    ["FirebaseRegistration/set", {
+         |      "create": {"y": $newSubscription},
+         |      "update": {
+         |        "#x": {"types": ["Email"]},
+         |        "$previousId": {"types": ["Thread"]}
+         |      }
+         |    }, "c1"],
+         |    ["FirebaseRegistration/get", {"ids": null, "properties": ["types"]}, "c2"]
+         |  ]
+         |}""".stripMargin)
+
+    assertThatJson(response)
+      .inPath("methodResponses[0]")
+      .isEqualTo(
+        s"""["error", {
+           |  "type": "invalidArguments",
+           |  "description": "Multiple update keys resolve to the same Firebase registration: '#x', '$previousId'"
+           |}, "c1"]""".stripMargin)
+    assertThatJson(response)
+      .inPath("methodResponses[1][1].list")
+      .isEqualTo(s"""[{"id": "$previousId", "types": ["Mailbox"]}]""")
+  }
+
+  @Test
+  def setShouldReportTargetsWithAnUnknownCreationId(): Unit = {
+    val response = postFirebaseRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:firebase:push"],
+         |  "methodCalls": [
+         |    ["FirebaseRegistration/set", {
+         |      "update": {"#unknown1": {"types": ["Email"]}},
+         |      "destroy": ["#unknown2"]
+         |    }, "c1"]
+         |  ]
+         |}""".stripMargin)
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1]")
+      .isEqualTo(
+        s"""{
+           |  "notUpdated": [["#unknown1", {
+           |    "type": "invalidArguments",
+           |    "description": "$${json-unit.regex}Unable to resolve Firebase registration reference '#unknown1': .*"
+           |  }]],
+           |  "notDestroyed": [["#unknown2", {
+           |    "type": "invalidArguments",
+           |    "description": "$${json-unit.regex}Unable to resolve Firebase registration reference '#unknown2': .*"
+           |  }]]
+           |}""".stripMargin)
+  }
+
+  @Test
+  def createdIdsShouldLetTheNextRequestGetTheCreatedSubscription(): Unit = {
+    val createResponse = postFirebaseRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:firebase:push"],
+         |  "createdIds": {},
+         |  "methodCalls": [
+         |    ["FirebaseRegistration/set", {
+         |      "create": {"x": $newSubscription}
+         |    }, "c1"]
+         |  ]
+         |}""".stripMargin)
+    val createdId = createdSubscriptionId(createResponse)
+    assertThatJson(createResponse)
+      .inPath("createdIds")
+      .isEqualTo(s"""{"x": "$createdId"}""")
+
+    val getResponse = postFirebaseRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:firebase:push"],
+         |  "createdIds": {"x": "$createdId"},
+         |  "methodCalls": [
+         |    ["FirebaseRegistration/get", {"ids": ["#x"], "properties": ["types"]}, "c1"]
+         |  ]
+         |}""".stripMargin)
+    assertThatJson(getResponse)
+      .inPath("methodResponses[0][1].list")
+      .isEqualTo(s"""[{"id": "$createdId", "types": ["Mailbox"]}]""")
+  }
+
+  @Test
+  def setShouldAcceptAReferenceToACreationIdOfMaximalLength(server: GuiceJamesServer): Unit = {
+    val previousId = createPreviousSubscription(server)
+    val longestCreationId = "x".repeat(255)
+
+    val response = postFirebaseRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:firebase:push"],
+         |  "createdIds": {"$longestCreationId": "$previousId"},
+         |  "methodCalls": [
+         |    ["FirebaseRegistration/set", {
+         |      "update": {"#$longestCreationId": {"types": ["Email"]}},
+         |      "destroy": ["#$longestCreationId"]
+         |    }, "c1"]
+         |  ]
+         |}""".stripMargin)
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].updated")
+      .isEqualTo(s"""{"$previousId": {}}""")
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].destroyed")
+      .isEqualTo(s"""["$previousId"]""")
+  }
+
+  private def createPreviousSubscription(server: GuiceJamesServer): String =
+    server.getProbe(classOf[FirebaseSubscriptionProbe])
+      .createSubscription(bobUsername, firebaseSubscriptionCreateRequest)
+      .id.serialize
+
+  private def newSubscription: String =
+    s"""{"deviceClientId": "new device", "token": "new-${firebaseSubscriptionCreateRequest.token.value}", "types": ["Mailbox"]}"""
+
+  private def postFirebaseRequest(request: String): String =
+    `given`
+      .body(request)
+    .when
+      .post
+    .`then`
+      .log().ifValidationFails()
+      .statusCode(SC_OK)
+      .contentType(JSON)
+      .extract
+      .body
+      .asString
+
+  private def createdSubscriptionId(response: String): String =
+    JsonPath.from(response).getString("methodResponses[0][1].created.x.id")
 }
