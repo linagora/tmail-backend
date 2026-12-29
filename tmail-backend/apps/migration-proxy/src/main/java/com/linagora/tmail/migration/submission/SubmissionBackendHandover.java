@@ -200,7 +200,7 @@ public class SubmissionBackendHandover {
         }
     }
 
-    private static Channel clientChannel(SMTPSession session) {
+    static Channel clientChannel(SMTPSession session) {
         return ReflectiveChannelAccessor.extract(((ProtocolSessionImpl) session).getProtocolTransport());
     }
 }

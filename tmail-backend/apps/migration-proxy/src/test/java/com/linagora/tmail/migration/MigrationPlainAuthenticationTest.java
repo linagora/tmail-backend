@@ -19,12 +19,16 @@
 package com.linagora.tmail.migration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import java.io.File;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import org.apache.james.GuiceJamesServer;
 import org.apache.james.backends.postgres.PostgresExtension;
@@ -155,6 +159,54 @@ class MigrationPlainAuthenticationTest {
 
             assertThat(client.tagged("a1")).isEqualTo("a1 NO AUTHENTICATE failed against backend.");
         }
+    }
+
+    @Test
+    void aRejectedClientShouldBeAbleToAuthenticateAgain() throws Exception {
+        try (ProxyImapClient client = new ProxyImapClient(proxyImapPort)) {
+            client.send("a1 LOGIN " + REJECTED_USER + " wrong");
+            assertThat(client.tagged("a1")).startsWith("a1 NO");
+            client.send("a2 LOGIN " + REJECTED_USER + " wrong");
+            assertThat(client.tagged("a2")).startsWith("a2 NO");
+
+            client.send("a3 LOGIN " + USER + " " + PASSWORD);
+
+            assertThat(client.tagged("a3")).startsWith("a3 OK");
+        }
+    }
+
+    @Test
+    void theThirdRejectedAuthenticationShouldCloseTheConnection() throws Exception {
+        try (ProxyImapClient client = new ProxyImapClient(proxyImapPort)) {
+            client.send("a1 LOGIN " + REJECTED_USER + " wrong");
+            assertThat(client.tagged("a1")).startsWith("a1 NO");
+            client.send("a2 AUTHENTICATE PLAIN " + plainResponse(REJECTED_USER, "wrong"));
+            assertThat(client.tagged("a2")).startsWith("a2 NO");
+
+            client.send("a3 LOGIN " + REJECTED_USER + " wrong");
+
+            assertThat(client.untilTagged("a3")).containsExactly(
+                "* BYE Too many authentication failures, closing connection.",
+                "a3 NO LOGIN failed against backend.");
+            assertThatThrownBy(client::readLine).hasMessage("The proxy closed the connection");
+        }
+    }
+
+    @Test
+    void attemptsPipelinedBehindTheThirdRejectionShouldNotReachTheBackend() throws Exception {
+        oldBackend.receivedLines().clear();
+        try (ProxyImapClient client = new ProxyImapClient(proxyImapPort)) {
+            client.send(IntStream.rangeClosed(1, 10)
+                .mapToObj(i -> "a" + i + " LOGIN " + REJECTED_USER + " wrong")
+                .collect(Collectors.joining("\r\n")));
+
+            assertThat(client.tagged("a3")).startsWith("a3 NO");
+            // A read timeout would mean that the connection was left open
+            assertThatThrownBy(client::readLine).isNotInstanceOf(SocketTimeoutException.class);
+        }
+        assertThat(oldBackend.receivedLines())
+            .filteredOn(line -> line.startsWith(loginPrefix(REJECTED_USER)))
+            .hasSize(3);
     }
 
     @Test

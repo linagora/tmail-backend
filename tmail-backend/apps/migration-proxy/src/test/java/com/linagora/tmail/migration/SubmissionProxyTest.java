@@ -306,6 +306,48 @@ class SubmissionProxyTest {
     }
 
     @Test
+    void theThirdRejectedAuthenticationShouldCloseTheConnection() throws Exception {
+        try (ProxySmtpClient client = connect()) {
+            client.command("EHLO client.tld");
+            assertThat(client.reply("AUTH PLAIN " + plainResponse(MALLORY, "wrong"))).startsWith("535 ");
+            assertThat(client.reply("AUTH PLAIN " + plainResponse(MALLORY, "wrong"))).startsWith("535 ");
+            client.command("AUTH LOGIN");
+            client.command(encode(MALLORY));
+
+            assertThat(client.reply(encode("wrong")))
+                .isEqualTo("421 4.7.0 Too many authentication failures, closing connection");
+            assertThat(client.isClosedByPeer(5000)).isTrue();
+        }
+    }
+
+    @Test
+    void attemptsPipelinedBehindTheThirdRejectionShouldNotReachTheBackend() throws Exception {
+        try (ProxySmtpClient client = connect()) {
+            client.command("EHLO client.tld");
+
+            client.sendRaw(("AUTH PLAIN " + plainResponse(MALLORY, "wrong") + "\r\n").repeat(10));
+
+            assertThat(client.readReply().getLast()).startsWith("535 ");
+            assertThat(client.readReply().getLast()).startsWith("535 ");
+            assertThat(client.readReply().getLast()).startsWith("421 ");
+            assertThat(client.isClosedByPeer(5000)).isTrue();
+        }
+        assertThat(oldBackend.receivedLines()).filteredOn(line -> line.startsWith("AUTH ")).hasSize(3);
+    }
+
+    @Test
+    void temporaryFailuresShouldNotCloseTheConnection() throws Exception {
+        try (ProxySmtpClient client = connect()) {
+            client.command("EHLO client.tld");
+            for (int i = 0; i < 4; i++) {
+                assertThat(client.reply("AUTH PLAIN " + plainResponse(CAROL, PASSWORD))).startsWith("454 ");
+            }
+
+            assertThat(client.reply("AUTH PLAIN " + plainResponse(BOB, PASSWORD))).startsWith("235 ");
+        }
+    }
+
+    @Test
     void authShouldFailTemporarilyWhenTheBackendFailsTemporarily() throws Exception {
         try (ProxySmtpClient client = connect()) {
             client.command("EHLO client.tld");
