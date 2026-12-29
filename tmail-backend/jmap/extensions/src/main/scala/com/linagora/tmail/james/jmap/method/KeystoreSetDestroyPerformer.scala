@@ -23,6 +23,9 @@ import com.linagora.tmail.james.jmap.model.KeystoreSetRequest
 import jakarta.inject.Inject
 import org.apache.james.jmap.core.SetError
 import org.apache.james.jmap.core.SetError.SetErrorDescription
+import org.apache.james.jmap.method.SetTargetResolver
+import org.apache.james.jmap.method.SetTargetResolver.TargetKeys
+import org.apache.james.jmap.routes.ProcessingContext
 import org.apache.james.mailbox.MailboxSession
 import reactor.core.scala.publisher.{SFlux, SMono}
 
@@ -45,11 +48,17 @@ case class DestroyFailure(id: KeyId, throwable: Throwable) extends DestroyResult
   }
 }
 
+object KeystoreSetDestroyPerformer {
+  private val TARGET_KEYS: TargetKeys[KeyId] = TargetKeys("key", _.value, serverId => KeyId(serverId.value.value))
+}
+
 class KeystoreSetDestroyPerformer @Inject()(keystore: KeystoreManager) {
 
-  def destroy(mailboxSession: MailboxSession, request: KeystoreSetRequest): SMono[DestroyResults] =
-    SFlux.fromIterable(request.destroy.getOrElse(List()))
-      .flatMapSequential(id => destroy(mailboxSession, id))
+  def destroy(mailboxSession: MailboxSession, request: KeystoreSetRequest, processingContext: ProcessingContext): SMono[DestroyResults] =
+    SFlux.fromIterable(SetTargetResolver.destroys(request.destroy.getOrElse(List()), KeystoreSetDestroyPerformer.TARGET_KEYS, processingContext))
+      .flatMapSequential(target => target.resolution
+        .fold(e => SMono.just[DestroyResult](DestroyFailure(target.errorKey, e)),
+          _ => destroy(mailboxSession, target.errorKey)))
       .collectSeq()
       .map(DestroyResults(_))
 
