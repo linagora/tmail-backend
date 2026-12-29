@@ -113,6 +113,7 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 - [FIX] `TMailCleverMessageParser` parses body descriptors like James JMAP, so stored attachments match the parts `Email/get` exposes (ISSUE-3341, #3346).
 - [FIX] JMAP `Forward/set` rejects destinations the RRT cannot resolve, such as local parts starting with `-` or `$` (ISSUE-5867, #3348).
 - [FIX] JMAP: `SaaS` capability failures no longer fail the session.
+- [FIX] JMAP `Label/set`, `PublicAsset/set`, `FirebaseRegistration/set`, `Keystore/set`, `EmailRecoveryAction/set` and `FolderFilteringAction/set` resolve their update and destroy targets after their creations, and conflicting update targets are rejected; `Linagora/echo` returns creation references unchanged (ISSUE-3031).
 - [FIX] JMAP `Keystore/set` reports every destroyed key and lists the ones it could not delete in `notDestroyed`, and `CalendarEventAttendance/get` lists every blob id not found or not handled.
 - [FIX] Contacts: a contact of a card is removed from the index with the spelling of its address (an address with upper case characters removed from a card used to stay indexed).
 - [FIX] DMARC: a report subject is recognized in linear time (a long subject could hold a mail processing thread for minutes).
