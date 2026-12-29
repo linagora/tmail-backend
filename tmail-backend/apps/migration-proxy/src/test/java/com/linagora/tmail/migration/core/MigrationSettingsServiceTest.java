@@ -19,6 +19,7 @@
 package com.linagora.tmail.migration.core;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
@@ -62,6 +63,10 @@ class MigrationSettingsServiceTest {
             }
             super.addDomain(domain);
         }
+
+        private void addDomainRightAway(Domain domain) throws DomainListException {
+            super.addDomain(domain);
+        }
     }
 
     private static final Domain CUSTOMER = Domain.of("customer.tld");
@@ -91,6 +96,36 @@ class MigrationSettingsServiceTest {
 
         assertThat(service.findSmtpRelay(CUSTOMER)).isEmpty();
         assertThat(domainList.getDomains()).doesNotContain(CUSTOMER);
+    }
+
+    @Test
+    void saveShouldSucceedWhenTheDomainIsAddedByAnotherRequestMeanwhile() throws Exception {
+        domainList.configure(DomainListConfiguration.DEFAULT);
+        CompletableFuture<Void> save = CompletableFuture.runAsync(Throwing.runnable(() -> service.save(CUSTOMER, storedPassword -> RELAY)));
+        domainList.additionStarted.await();
+        domainList.addDomainRightAway(CUSTOMER);
+
+        assertThatCode(save::join).doesNotThrowAnyException();
+        assertThat(service.findSmtpRelay(CUSTOMER)).contains(RELAY);
+        assertThat(domainList.getDomains()).contains(CUSTOMER);
+    }
+
+    @Test
+    void saveShouldFailWhenTheDomainCouldNotBeAdded() throws Exception {
+        MemoryDomainList failingDomainList = new MemoryDomainList(mock(DNSService.class)) {
+            @Override
+            public void addDomain(Domain domain) throws DomainListException {
+                if (domain.equals(CUSTOMER)) {
+                    throw new DomainListException("addition failure");
+                }
+                super.addDomain(domain);
+            }
+        };
+        failingDomainList.configure(DomainListConfiguration.DEFAULT);
+        MigrationSettingsService failingService = new MigrationSettingsService(new MemorySmtpRelayRepository(), failingDomainList,
+            new DomainAliasService(new MemoryRecipientRewriteTable(), failingDomainList));
+
+        assertThatThrownBy(() -> failingService.save(CUSTOMER, storedPassword -> RELAY)).hasMessage("addition failure");
     }
 
     @Test
@@ -139,5 +174,6 @@ class MigrationSettingsServiceTest {
         service.delete(CUSTOMER);
 
         assertThat(domainList.containsDomain(CUSTOMER)).isFalse();
+        assertThat(domainList.getDomains()).doesNotContain(CUSTOMER);
     }
 }

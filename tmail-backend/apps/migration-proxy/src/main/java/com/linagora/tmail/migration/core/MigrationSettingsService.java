@@ -54,9 +54,7 @@ public class MigrationSettingsService {
      */
     public synchronized void save(Domain domain, Function<Optional<EncryptedPassword>, SmtpRelay> relayFactory) throws DomainListException {
         smtpRelayRepository.save(domain, relayFactory.apply(storedPassword(domain))).block();
-        if (!isManaged(domain)) {
-            domainList.addDomain(domain);
-        }
+        startManaging(domain);
     }
 
     public synchronized void delete(Domain domain) throws DomainListException, RecipientRewriteTableException {
@@ -66,6 +64,19 @@ public class MigrationSettingsService {
         stopManaging(domain);
         domainAliasService.removeCorrespondingDomainAliases(domain);
         smtpRelayRepository.delete(domain).block();
+    }
+
+    private void startManaging(Domain domain) throws DomainListException {
+        if (isManaged(domain)) {
+            return;
+        }
+        try {
+            domainList.addDomain(domain);
+        } catch (DomainListException e) {
+            if (!isManaged(domain)) {
+                throw e;
+            }
+        }
     }
 
     private void stopManaging(Domain domain) throws DomainListException {

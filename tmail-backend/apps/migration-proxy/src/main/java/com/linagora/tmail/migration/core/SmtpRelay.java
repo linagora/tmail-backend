@@ -20,6 +20,7 @@ package com.linagora.tmail.migration.core;
 
 import java.util.Arrays;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 import org.apache.james.util.Host;
 
@@ -41,7 +42,9 @@ public record SmtpRelay(Host address, Tls tls, Optional<Credentials> credentials
             return Arrays.stream(values())
                 .filter(tls -> tls.value.equals(value))
                 .findFirst()
-                .orElseThrow(() -> new IllegalArgumentException("'tls' must be 'none', 'starttls' or 'ssl'"));
+                .orElseThrow(() -> new IllegalArgumentException("'tls' must be one of " + Arrays.stream(values())
+                    .map(tls -> "'" + tls.value + "'")
+                    .collect(Collectors.joining(", "))));
         }
 
         private final String value;
@@ -63,6 +66,8 @@ public record SmtpRelay(Host address, Tls tls, Optional<Credentials> credentials
         }
     }
 
+    private static final String IPV6_SCOPE_SEPARATOR = "%";
+
     public SmtpRelay {
         Preconditions.checkArgument(isHostNameOrIp(address.getHostName()), "'host' must be a host name or an IP address");
         Preconditions.checkArgument(credentials.isEmpty() || tls != Tls.NONE,
@@ -70,6 +75,8 @@ public record SmtpRelay(Host address, Tls tls, Optional<Credentials> credentials
     }
 
     private static boolean isHostNameOrIp(String host) {
-        return InetAddresses.isInetAddress(host) || InternetDomainName.isValid(host);
+        return CharMatcher.ascii().matchesAllOf(host)
+            && !host.contains(IPV6_SCOPE_SEPARATOR)
+            && (InetAddresses.isInetAddress(host) || InternetDomainName.isValid(host));
     }
 }

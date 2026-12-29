@@ -38,7 +38,7 @@ class SmtpRelayTest {
         new EncryptedPassword("enc:v1:" + Base64.getEncoder().encodeToString(new byte[40]));
 
     @ParameterizedTest
-    @ValueSource(strings = {"smtp.old.example", "old-backend", "192.0.2.10", "2001:db8::1"})
+    @ValueSource(strings = {"smtp.old.example", "old-backend", "192.0.2.10", "2001:db8::1", "xn--smtp-epa.example"})
     void shouldAcceptAHostNameOrAnIp(String host) {
         assertThatCode(() -> new SmtpRelay(Host.from(host, 25), Tls.NONE, Optional.empty()))
             .doesNotThrowAnyException();
@@ -49,6 +49,14 @@ class SmtpRelayTest {
     void shouldRefuseAnInvalidHost(String host) {
         assertThatThrownBy(() -> new SmtpRelay(Host.from(host, 25), Tls.NONE, Optional.empty()))
             .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Tls.class)
+    void shouldListEveryTlsWhenItIsUnknown(Tls tls) {
+        assertThatThrownBy(() -> Tls.parse("other"))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("'" + tls.asString() + "'");
     }
 
     @ParameterizedTest

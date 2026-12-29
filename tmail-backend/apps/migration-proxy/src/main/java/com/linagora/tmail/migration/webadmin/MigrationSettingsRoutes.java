@@ -94,12 +94,12 @@ public class MigrationSettingsRoutes implements Routes {
         try {
             return jsonExtractor.parse(request.body());
         } catch (JsonExtractException e) {
-            throw invalidJson();
+            throw invalidBody();
         }
     }
 
     // Without the cause: Jackson quotes the rejected values, the password might be one of them
-    private HaltException invalidJson() {
+    private HaltException invalidBody() {
         return ErrorResponder.builder()
             .statusCode(HttpStatus.BAD_REQUEST_400)
             .type(ErrorResponder.ErrorType.INVALID_ARGUMENT)

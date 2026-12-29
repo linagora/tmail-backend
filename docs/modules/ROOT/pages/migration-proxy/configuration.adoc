@@ -263,7 +263,7 @@ the old gateway of `mailetcontainer.xml`.
 
 [source,bash]
 ----
-curl -XPUT http://proxy:8000/domains/customer.tld/migrationSettings -d '{
+curl -XPUT http://proxy:8000/domains/customer.tld/migrationSettings -H 'Content-Type: application/json' -d '{
   "smtpRelay": {
     "host": "smtp.old.example",
     "port": 587,
@@ -277,7 +277,7 @@ curl -XPUT http://proxy:8000/domains/customer.tld/migrationSettings -d '{
 [options="header"]
 |===
 | Field of `smtpRelay` | Description
-| `host` | host name or IP address of the SMTP relay of the old system
+| `host` | host name or IP address of the SMTP relay of the old system, in ASCII: write an internationalized name in its `xn--` form
 | `port` | its port
 | `tls` | `none`, `starttls`, or `ssl` for implicit TLS
 | `username` | optional, requires `tls` to be `starttls` or `ssl`. Without it, the stored login is removed
@@ -308,6 +308,13 @@ managing a domain but keeps its settings: delete the settings instead.
 `DELETE` answers `204`. Port 25 then refuses the mails of the domain, *including those of its migrated users*: run
 it as the last cleanup step, once the MX of the domain points to Twake. To change a relay, use `PUT`. Deleting the
 settings also removes the alias of the domain (`/domains/{destination}/aliases/{domain}`). A domain without settings is left as it is.
+
+If other domains are aliases of the deleted one (`GET /domains/{domain}/aliases` lists them), remove them first:
+port 25 still accepts their mails, and those of non-migrated users then end in the `var/mail/error` mail repository.
+
+With clustered proxies, do not change the same domain through two proxies at the same time. A `PUT` crossing a
+`DELETE` can leave the domain managed without settings: send a `PUT` then a `DELETE` to repair it. A `PUT` without
+password crossing a `PUT` with a new one can restore the old password: send the new password again.
 
 With `read.cache.enable` in `domainlist.xml`, port 25 may take up to `read.cache.expiracy` to follow a `PUT` or a `DELETE`.
 

@@ -41,6 +41,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 
@@ -138,6 +139,30 @@ class MigrationSettingsIntegrationTest {
     @ParameterizedTest
     @ValueSource(strings = {"application/json", "application/x-www-form-urlencoded"})
     void passwordShouldNotBeLogged(String contentType) {
+        List<ILoggingEvent> logs = logsOf(() -> given().contentType(contentType).body(SETTINGS).put(CUSTOMER_SETTINGS)
+            .then().statusCode(HttpStatus.NO_CONTENT_204));
+
+        assertThat(logs).extracting(ILoggingEvent::getFormattedMessage)
+            .contains("WebAdmin request received: migration settings request");
+        assertThat(logs).noneMatch(MigrationSettingsIntegrationTest::containsThePassword);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"POST, " + CUSTOMER_SETTINGS, "PUT, " + CUSTOMER_SETTINGS + "/"})
+    void passwordShouldNotBeLoggedWhenNoRouteMatches(String method, String path) {
+        List<ILoggingEvent> logs = logsOf(() -> given().contentType("application/x-www-form-urlencoded").body(SETTINGS).request(method, path)
+            .then().statusCode(HttpStatus.NOT_FOUND_404));
+
+        assertThat(logs).extracting(ILoggingEvent::getFormattedMessage)
+            .contains("WebAdmin response received");
+        assertThat(logs).noneMatch(MigrationSettingsIntegrationTest::containsThePassword);
+    }
+
+    private static boolean containsThePassword(ILoggingEvent event) {
+        return (event.getFormattedMessage() + event.getMDCPropertyMap()).contains("enc:v1:");
+    }
+
+    private static List<ILoggingEvent> logsOf(Runnable request) {
         Logger rootLogger = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
         Logger webAdminLogger = (Logger) LoggingRequestFilter.LOGGER;
         ListAppender<ILoggingEvent> logs = new ListAppender<>();
@@ -145,15 +170,12 @@ class MigrationSettingsIntegrationTest {
         rootLogger.addAppender(logs);
         webAdminLogger.setLevel(Level.DEBUG);
         try {
-            given().contentType(contentType).body(SETTINGS).put(CUSTOMER_SETTINGS).then().statusCode(HttpStatus.NO_CONTENT_204);
+            request.run();
         } finally {
             rootLogger.detachAppender(logs);
             webAdminLogger.setLevel(null);
         }
-
-        assertThat(logs.list).extracting(ILoggingEvent::getFormattedMessage)
-            .contains("WebAdmin request received: migration settings request");
-        assertThat(logs.list).noneMatch(event -> (event.getFormattedMessage() + event.getMDCPropertyMap()).contains("enc:v1:"));
+        return logs.list;
     }
 
     private static List<Integer> concurrently(Callable<Integer> request) {

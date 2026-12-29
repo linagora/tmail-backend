@@ -44,6 +44,7 @@ public class MigrationSettingsRequestLogger implements RequestLogger {
 
     @Override
     public void log(Request request, RequestId requestId) {
+        readFormBody(request);
         MDCStructuredLogger.forLogger(LOGGER)
             .field(REQUEST_ID, requestId.asString())
             .field(IP, request.ip())
@@ -51,5 +52,10 @@ public class MigrationSettingsRequestLogger implements RequestLogger {
             .field(METHOD, request.requestMethod())
             .field(LOGIN, request.attribute(LOGIN))
             .log(logger -> logger.info("WebAdmin request received: migration settings request"));
+    }
+
+    // When no route reads a form body, James parses it as query parameters and logs it, password included
+    private void readFormBody(Request request) {
+        request.body();
     }
 }

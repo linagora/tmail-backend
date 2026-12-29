@@ -18,6 +18,7 @@
 
 package com.linagora.tmail.migration.webadmin;
 
+import java.math.BigDecimal;
 import java.util.Optional;
 
 import org.apache.james.util.Host;
@@ -28,13 +29,22 @@ import com.linagora.tmail.migration.core.SmtpRelay.Credentials;
 import com.linagora.tmail.migration.core.SmtpRelay.Tls;
 
 record MigrationSettingsRequest(Optional<SmtpRelayRequest> smtpRelay) {
-    record SmtpRelayRequest(Optional<String> host, Optional<Integer> port, Optional<String> tls,
+    record SmtpRelayRequest(Optional<String> host, Optional<BigDecimal> port, Optional<String> tls,
                             Optional<String> username, Optional<String> password) {
         private SmtpRelay toSmtpRelay(Optional<EncryptedPassword> storedPassword) {
             return new SmtpRelay(
-                Host.from(required(host, "smtpRelay.host"), required(port, "smtpRelay.port")),
+                Host.from(required(host, "smtpRelay.host"), toPort(required(port, "smtpRelay.port"))),
                 Tls.parse(required(tls, "smtpRelay.tls")),
                 credentials(storedPassword));
+        }
+
+        // Jackson truncates a decimal number when it reads an Integer
+        private static int toPort(BigDecimal port) {
+            try {
+                return port.intValueExact();
+            } catch (ArithmeticException e) {
+                throw new IllegalArgumentException("'smtpRelay.port' must be an integer");
+            }
         }
 
         private Optional<Credentials> credentials(Optional<EncryptedPassword> storedPassword) {
