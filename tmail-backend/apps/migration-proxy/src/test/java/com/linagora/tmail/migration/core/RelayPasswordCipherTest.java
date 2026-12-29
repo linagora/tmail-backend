@@ -89,8 +89,11 @@ class RelayPasswordCipherTest {
     @ParameterizedTest
     @ValueSource(strings = {"", "  "})
     void encryptShouldBeRefusedWithABlankKey(String key) {
-        assertThatThrownBy(() -> cipherWithKey(key).encrypt(PASSWORD))
-            .isInstanceOf(IllegalArgumentException.class);
+        RelayPasswordCipher cipherWithBlankKey = cipherWithKey(key);
+
+        assertThatThrownBy(() -> cipherWithBlankKey.encrypt(PASSWORD))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("is not configured");
     }
 
     @Test

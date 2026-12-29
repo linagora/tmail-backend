@@ -342,9 +342,11 @@ Clustered proxies must share the same key. The key is read at startup.
 Keep a copy of the key: the passwords stored with a lost or replaced key can no longer be read. Configure a key on
 all the proxies, then `PUT` each password again.
 
-The password is in clear in the `PUT` request. Keep the webadmin port inside the cluster, or enable HTTPS in
-`webadmin.properties`, and keep its authentication on. The proxy does not log this
-body, even at `DEBUG` level or when the URL is misspelt.
+The password is in clear in the `PUT` request, and webadmin has neither HTTPS nor authentication by default. Never
+expose its port outside the cluster. To protect it further, enable HTTPS and set a `password` in `webadmin.properties`,
+then send that password in the `Password` header of each request. The webadmin loggers do not print the body of
+the `PUT`, even at `DEBUG` level or when the URL is misspelt. The Jetty loggers do: never set `org.eclipse.jetty` nor
+the root logger to `DEBUG` in production.
 
 == TLS provider
 
