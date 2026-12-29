@@ -25,7 +25,7 @@ import eu.timepit.refined.auto._
 import org.apache.james.jmap.core.Id.Id
 import org.apache.james.jmap.core.SetError.SetErrorDescription
 import org.apache.james.jmap.core.UnsignedInt.UnsignedInt
-import org.apache.james.jmap.core.{Id, Properties, SetError}
+import org.apache.james.jmap.core.{Id, IdOrCreationReference, Properties, SetError, TargetIdCompanion}
 import org.apache.james.jmap.mail.UnparsedMailboxId
 import org.apache.james.jmap.method.{GetRequest, SetRequest, WithoutAccountId}
 import org.apache.james.task.TaskId
@@ -35,11 +35,13 @@ import play.api.libs.json.{JsObject, Json}
 import scala.collection.immutable.TreeSet
 import scala.util.Try
 
-case class UnparsedFolderFilteringActionId(id: Id) {
+case class UnparsedFolderFilteringActionId(id: IdOrCreationReference) {
   def asTaskId: Either[IllegalArgumentException, TaskId] = FolderFilteringTaskIdUtil.liftOrThrow(this)
 }
 
-object UnparsedFolderFilteringActionId {
+object UnparsedFolderFilteringActionId extends TargetIdCompanion[UnparsedFolderFilteringActionId]("UnparsedFolderFilteringActionId", new UnparsedFolderFilteringActionId(_), _.id) {
+  def apply(id: Id): UnparsedFolderFilteringActionId = fromId(id)
+
   def from(taskId: TaskId): UnparsedFolderFilteringActionId = FolderFilteringTaskIdUtil.asUnparsedFolderFilteringActionId(taskId)
 }
 
