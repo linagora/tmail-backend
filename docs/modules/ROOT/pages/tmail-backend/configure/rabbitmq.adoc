@@ -66,6 +66,11 @@ when no `rabbitmq.properties` file is present. When a `rabbitmq.properties` file
 RabbitMQ+Redis event bus), the Postgres app refuses to start with Lucene search. Use OpenSearch for
 multi-node deployments.
 
+For the same reason, with the Scanning search implementation (`implementation=scanning`), the Postgres app
+only keeps the in-memory, node-local contact autocomplete store with the in-memory event bus. With the RabbitMQ
+or RabbitMQ+Redis event bus, contact autocomplete is disabled, as in the distributed app. Use OpenSearch to get
+contact autocomplete on multi-node deployments.
+
 == Twake Workplace Settings Configuration
 
 The Twake Workplace settings module may require RabbitMQ configuration to function properly. The following properties should be added to `rabbitmq.properties`:
