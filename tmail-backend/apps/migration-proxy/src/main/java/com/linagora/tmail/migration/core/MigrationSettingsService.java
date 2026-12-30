@@ -34,6 +34,13 @@ import org.apache.james.webadmin.service.DomainAliasService;
  * Each write can be retried: the settings are the first thing saved and the last one deleted.
  */
 public class MigrationSettingsService {
+    @FunctionalInterface
+    private interface DomainListUpdate {
+        void apply(Domain domain) throws DomainListException;
+    }
+
+    private static final boolean MANAGED = true;
+
     private final SmtpRelayRepository smtpRelayRepository;
     private final DomainList domainList;
     private final DomainAliasService domainAliasService;
@@ -67,23 +74,20 @@ public class MigrationSettingsService {
     }
 
     private void startManaging(Domain domain) throws DomainListException {
-        if (isManaged(domain)) {
-            return;
-        }
-        try {
-            domainList.addDomain(domain);
-        } catch (DomainListException e) {
-            if (!isManaged(domain)) {
-                throw e;
-            }
+        if (!isManaged(domain)) {
+            updateDomainList(domain, domainList::addDomain, MANAGED);
         }
     }
 
     private void stopManaging(Domain domain) throws DomainListException {
+        updateDomainList(domain, domainList::removeDomain, !MANAGED);
+    }
+
+    private void updateDomainList(Domain domain, DomainListUpdate update, boolean expectedState) throws DomainListException {
         try {
-            domainList.removeDomain(domain);
+            update.apply(domain);
         } catch (DomainListException e) {
-            if (isManaged(domain)) {
+            if (isManaged(domain) != expectedState) {
                 throw e;
             }
         }
