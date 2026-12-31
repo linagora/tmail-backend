@@ -27,27 +27,17 @@ import com.linagora.tmail.migration.core.MigrationProxyConfiguration.Target;
 import reactor.core.publisher.Mono;
 
 /**
- * Picks the {@link Backend} a given user should be routed to: the new backend when the user has been
- * migrated, the old backend otherwise.
+ * Picks the side a given user should be routed to: new when the user has been migrated, old otherwise.
+ * Each proxied protocol keeps its own old/new {@link Backend} pair.
  */
 public class BackendResolver {
     private final MigratedUsersRepository migratedUsersRepository;
-    private final MigrationProxyConfiguration configuration;
 
     @Inject
-    public BackendResolver(MigratedUsersRepository migratedUsersRepository, MigrationProxyConfiguration configuration) {
+    public BackendResolver(MigratedUsersRepository migratedUsersRepository) {
         this.migratedUsersRepository = migratedUsersRepository;
-        this.configuration = configuration;
     }
 
-    public Mono<Backend> resolve(Username username) {
-        return resolveTarget(username)
-            .map(configuration::backend);
-    }
-
-    /**
-     * The side a user belongs to, for protocols that keep their own old/new {@link Backend} pair.
-     */
     public Mono<Target> resolveTarget(Username username) {
         return migratedUsersRepository.isMigrated(username)
             .map(migrated -> migrated ? Target.NEW : Target.OLD);
