@@ -33,7 +33,8 @@ import com.google.common.base.Strings;
  * Resolves the old and new IMAP backend the proxy relays connections to (the SMTP old/new/external
  * routing lives in {@code mailetcontainer.xml} instead).
  *
- * <p>Only read while the IMAP proxy is on ({@code imap.enabled}, default {@code true}).
+ * <p>The IMAP proxy is on by default ({@code imap.enabled}, default {@code true}). When it is off, the keys below
+ * are ignored.
  *
  * <p>Expected {@code migrationproxy.properties} keys (per {@code <target>} in {@code old}, {@code new}):
  * <pre>

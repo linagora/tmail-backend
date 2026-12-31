@@ -27,10 +27,6 @@ import java.util.List;
 
 import org.apache.james.server.core.configuration.Configuration;
 
-/**
- * A {@code conf} directory holding what a proxy that only routes mails needs, and nothing about IMAP: no
- * {@code imapserver.xml}, and {@code imap.enabled=false} as the only {@code imap.} key.
- */
 class SmtpRelayOnlyConfiguration {
     private static final List<String> FILES = List.of("blob.properties", "dnsservice.xml", "domainlist.xml",
         "mailetcontainer.xml", "mailrepositorystore.xml", "postgres.properties", "recipientrewritetable.xml",

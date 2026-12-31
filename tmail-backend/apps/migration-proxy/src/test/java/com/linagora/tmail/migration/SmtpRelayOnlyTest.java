@@ -47,10 +47,6 @@ import com.google.inject.Module;
 
 import io.restassured.RestAssured;
 
-/**
- * The proxy with {@code imap.enabled=false}: it boots without any IMAP configuration and still routes mails and
- * switches users.
- */
 class SmtpRelayOnlyTest {
     private static final String DOMAIN = "managed.tld";
     private static final String BOB = "bob@" + DOMAIN;

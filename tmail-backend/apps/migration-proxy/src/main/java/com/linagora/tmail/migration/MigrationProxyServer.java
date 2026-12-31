@@ -87,8 +87,8 @@ import com.linagora.tmail.migration.submission.SubmissionProxyConfiguration;
  * Migration proxy server: a mailbox-less Twake Mail MTA assembled from our own Guice module set.
  *
  * <p>SMTP behaves as a standard relaying MTA whose {@code mailetcontainer.xml} routes mail per
- * recipient to the old / new / external backends; IMAP is a byte-proxy ({@link MigrationProxyImapModule})
- * relaying each authenticated connection to old/new, which can be turned off. The optional SMTP submission proxy
+ * recipient to the old / new / external backends; IMAP is a byte-proxy ({@link MigrationProxyImapModule}),
+ * on unless {@code imap.enabled=false}, relaying each authenticated connection to old/new. The optional SMTP submission proxy
  * ({@link SubmissionProxyModule}) does the same for authenticated submission. The migrated-users list
  * (Postgres + webadmin) drives the SMTP recipient routing as well as the IMAP and submission user routing.
  */

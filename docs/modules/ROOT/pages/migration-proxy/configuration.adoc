@@ -27,7 +27,7 @@ targets live in `mailetcontainer.xml` instead.
 [options="header"]
 |===
 | Key | Description
-| `imap.enabled` | start the IMAP proxy (default `true`). Set it to `false` to only route mails, see above
+| `imap.enabled` | start the IMAP proxy (default `true`). `false` turns it off, see above
 | `imap.<target>.host` | backend host (`<target>` is `old` or `new`)
 | `imap.<target>.port` | backend port (default `143`)
 | `imap.<target>.ssl` | open an implicit TLS connection to the backend (default `false`; must be `true` when Kerberos enforces verified backend TLS)
