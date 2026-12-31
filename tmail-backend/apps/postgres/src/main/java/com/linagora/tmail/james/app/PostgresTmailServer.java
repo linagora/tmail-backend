@@ -586,7 +586,7 @@ public class PostgresTmailServer {
                     new OpenSearchHighlightModule());
             case Scanning:
                 return List.of(
-                    new InMemoryEmailAddressContactSearchEngineModule(),
+                    chooseNonOpenSearchContactSearchEngineModule(configuration.eventBusImpl()),
                     SCANNING_SEARCH_MODULE,
                     SCANNING_QUOTA_SEARCH_MODULE,
                     new FakeSearchHighlightModule());
@@ -598,13 +598,22 @@ public class PostgresTmailServer {
                     new FakeSearchHighlightModule());
             case Lucene:
                 return List.of(
-                    new InMemoryEmailAddressContactSearchEngineModule(),
+                    chooseNonOpenSearchContactSearchEngineModule(configuration.eventBusImpl()),
                     new LuceneSearchMailboxModule(),
                     new ReIndexingModule(),
                     SCANNING_QUOTA_SEARCH_MODULE);
             default:
                 throw new RuntimeException("Unsupported search implementation " + configuration.searchConfiguration().getImplementation());
         }
+    }
+
+    // The in-memory contact search engine is local to each JVM: with a distributed event bus, contact
+    // updates are consumed by a single node, leaving the others stale. Disable autocomplete instead.
+    static Module chooseNonOpenSearchContactSearchEngineModule(PostgresTmailConfiguration.EventBusImpl eventBusImpl) {
+        return switch (eventBusImpl) {
+            case IN_MEMORY -> new InMemoryEmailAddressContactSearchEngineModule();
+            case RABBITMQ, RABBITMQ_AND_REDIS -> new DisabledEmailAddressContactSearchEngineModule();
+        };
     }
 
     private static List<Module> chooseLinagoraServicesDiscovery(LinagoraServicesDiscoveryModuleChooserConfiguration moduleChooserConfiguration) {
