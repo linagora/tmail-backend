@@ -37,6 +37,7 @@ class UploadFromUrlConfigurationTest {
     assertThat(configuration.sourceResponseTimeout).isEqualTo(Duration.ofSeconds(10))
     assertThat(configuration.sourceTotalTimeout).isEqualTo(Duration.ofSeconds(30))
     assertThat(configuration.maxConcurrentImports).isEqualTo(20)
+    assertThat(configuration.maxConcurrentImportsPerUser).isEqualTo(3)
     assertThat(configuration.sourceTrustAllSslCerts).isFalse
   }
 
@@ -93,6 +94,23 @@ class UploadFromUrlConfigurationTest {
 
     assertThatThrownBy(() => UploadFromUrlConfiguration.from(properties))
       .hasMessage("requirement failed: `upload.from.url.max.concurrent.imports` must be strictly positive")
+  }
+
+  @Test
+  def shouldParseMaxConcurrentImportsPerUser(): Unit = {
+    val properties = new PropertiesConfiguration()
+    properties.setProperty(UploadFromUrlConfiguration.MAX_CONCURRENT_IMPORTS_PER_USER_PROPERTY, "5")
+
+    assertThat(UploadFromUrlConfiguration.from(properties).maxConcurrentImportsPerUser).isEqualTo(5)
+  }
+
+  @Test
+  def shouldRejectNonPositiveMaxConcurrentImportsPerUser(): Unit = {
+    val properties = new PropertiesConfiguration()
+    properties.setProperty(UploadFromUrlConfiguration.MAX_CONCURRENT_IMPORTS_PER_USER_PROPERTY, "0")
+
+    assertThatThrownBy(() => UploadFromUrlConfiguration.from(properties))
+      .hasMessage("requirement failed: `upload.from.url.max.concurrent.imports.per.user` must be strictly positive")
   }
 
   @Test

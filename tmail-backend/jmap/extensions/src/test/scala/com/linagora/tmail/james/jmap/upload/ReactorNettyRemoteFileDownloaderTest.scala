@@ -24,8 +24,10 @@ import java.time.Duration
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.{CountDownLatch, TimeUnit}
 
+import com.linagora.tmail.james.jmap.upload.ReactorNettyRemoteFileDownloaderTest.{ALICE, BOB}
 import io.netty.buffer.{ByteBuf, Unpooled}
 import io.netty.handler.ssl.util.SelfSignedCertificate
+import org.apache.james.core.Username
 import org.apache.james.jmap.api.model.UploadMetaData
 import org.assertj.core.api.Assertions.{assertThat, assertThatCode, assertThatThrownBy}
 import org.junit.jupiter.api.{AfterEach, BeforeEach, Test}
@@ -34,6 +36,11 @@ import reactor.core.scala.publisher.SMono
 import reactor.netty.DisposableServer
 import reactor.netty.http.Http11SslContextSpec
 import reactor.netty.http.server.HttpServer
+
+object ReactorNettyRemoteFileDownloaderTest {
+  private val BOB: Username = Username.of("bob@domain.tld")
+  private val ALICE: Username = Username.of("alice@domain.tld")
+}
 
 class ReactorNettyRemoteFileDownloaderTest {
   private val sourceConnectionClosed: CountDownLatch = new CountDownLatch(1)
@@ -102,23 +109,98 @@ class ReactorNettyRemoteFileDownloaderTest {
     assertThatCode(() => download(downloader, "/file", 1024)(_ => SMono.empty)).doesNotThrowAnyException()
   }
 
+  @Test
+  def shouldRejectAnImportOfAUserAtTheirLimitWhileAnotherUserStillImports(): Unit = {
+    val downloader = testee(totalTimeout = Duration.ofSeconds(15), maxConcurrentImportsPerUser = 1)
+
+    download(downloader, "/file", 1024, BOB)(_ => {
+      assertThatThrownBy(() => download(downloader, "/file", 1024, BOB)(_ => SMono.empty))
+        .isInstanceOf(classOf[RemoteUploadCapacityException])
+      assertThatCode(() => download(downloader, "/file", 1024, ALICE)(_ => SMono.empty)).doesNotThrowAnyException()
+      used.set(true)
+      SMono.empty
+    })
+
+    assertThat(used.get()).isTrue
+  }
+
+  @Test
+  def shouldNotTakeASlotOfTheNodeWhenTheUserIsAtTheirLimit(): Unit = {
+    val downloader = testee(totalTimeout = Duration.ofSeconds(15), maxConcurrentImports = 2, maxConcurrentImportsPerUser = 1)
+
+    download(downloader, "/file", 1024, BOB)(_ => {
+      assertThatThrownBy(() => download(downloader, "/file", 1024, BOB)(_ => SMono.empty))
+        .isInstanceOf(classOf[RemoteUploadCapacityException])
+      assertThatCode(() => download(downloader, "/file", 1024, ALICE)(_ => SMono.empty)).doesNotThrowAnyException()
+      used.set(true)
+      SMono.empty
+    })
+
+    assertThat(used.get()).isTrue
+  }
+
+  @Test
+  def shouldReleaseTheSlotOfTheUserWhenTheNodeIsFull(): Unit = {
+    val downloader = testee(totalTimeout = Duration.ofSeconds(15), maxConcurrentImports = 1, maxConcurrentImportsPerUser = 1)
+
+    download(downloader, "/file", 1024, ALICE)(_ => {
+      assertThatThrownBy(() => download(downloader, "/file", 1024, BOB)(_ => SMono.empty))
+        .isInstanceOf(classOf[RemoteUploadCapacityException])
+      SMono.empty
+    })
+
+    assertThatCode(() => download(downloader, "/file", 1024, BOB)(_ => SMono.empty)).doesNotThrowAnyException()
+  }
+
+  @Test
+  def shouldReleaseTheSlotOfTheUserAfterASuccess(): Unit = {
+    val downloader = testee(totalTimeout = Duration.ofSeconds(15), maxConcurrentImportsPerUser = 1)
+
+    download(downloader, "/file", 1024, BOB)(_ => SMono.empty)
+
+    assertThatCode(() => download(downloader, "/file", 1024, BOB)(_ => SMono.empty)).doesNotThrowAnyException()
+  }
+
+  @Test
+  def shouldReleaseTheSlotOfTheUserAfterAFailure(): Unit = {
+    val downloader = testee(totalTimeout = Duration.ofSeconds(15), maxConcurrentImportsPerUser = 1)
+
+    assertThatThrownBy(() => download(downloader, "/file", 1024, BOB)(_ => SMono.error(new RuntimeException("storage failure"))))
+      .hasMessage("storage failure")
+
+    assertThatCode(() => download(downloader, "/file", 1024, BOB)(_ => SMono.empty)).doesNotThrowAnyException()
+  }
+
+  @Test
+  def shouldReleaseTheSlotOfTheUserAfterATimeout(): Unit = {
+    val downloader = testee(totalTimeout = Duration.ofSeconds(1), maxConcurrentImportsPerUser = 1)
+
+    assertThatThrownBy(() => download(downloader, "/trickle", 1024 * 1024, BOB)(_ => SMono.empty))
+      .isInstanceOf(classOf[RemoteUploadTimeoutException])
+
+    assertThatCode(() => download(downloader, "/file", 1024, BOB)(_ => SMono.empty)).doesNotThrowAnyException()
+  }
+
   private def download(totalTimeout: Duration, maximumSize: Long): UploadMetaData =
     download(testee(totalTimeout), "/trickle", maximumSize)(_ => SMono.defer(() => {
       used.set(true)
       SMono.empty[UploadMetaData]
     }))
 
-  private def download(downloader: ReactorNettyRemoteFileDownloader, path: String, maximumSize: Long)
+  private def download(downloader: ReactorNettyRemoteFileDownloader, path: String, maximumSize: Long, user: Username = BOB)
                       (use: DownloadedRemoteFile => SMono[UploadMetaData]): UploadMetaData =
-    downloader.withDownloadedFile(ValidatedRemoteUrl(URI.create(s"https://localhost:${server.port()}$path"), requiresSsrfValidation = false), maximumSize)(use)
+    downloader.withDownloadedFile(ValidatedRemoteUrl(URI.create(s"https://localhost:${server.port()}$path"), requiresSsrfValidation = false), maximumSize, user)(use)
       .block(scala.concurrent.duration.Duration(20, TimeUnit.SECONDS))
 
-  private def testee(totalTimeout: Duration, maxConcurrentImports: Int = 20): ReactorNettyRemoteFileDownloader = {
+  private def testee(totalTimeout: Duration,
+                     maxConcurrentImports: Int = 20,
+                     maxConcurrentImportsPerUser: Int = 20): ReactorNettyRemoteFileDownloader = {
     val configuration = UploadFromUrlConfiguration(enabled = true,
       allowedSources = Seq(AllowedRemoteSource.parse(s"https://localhost:${server.port()}").toOption.get),
       sourceTrustAllSslCerts = true,
       sourceTotalTimeout = totalTimeout,
-      maxConcurrentImports = maxConcurrentImports)
+      maxConcurrentImports = maxConcurrentImports,
+      maxConcurrentImportsPerUser = maxConcurrentImportsPerUser)
     new ReactorNettyRemoteFileDownloader(configuration, null)
   }
 }
