@@ -18,7 +18,6 @@
 
 package com.linagora.tmail.james.app;
 
-import org.apache.commons.lang3.NotImplementedException;
 import org.apache.james.core.Domain;
 import org.apache.james.core.MailAddress;
 import org.apache.james.jmap.api.model.AccountId;
@@ -30,51 +29,53 @@ import com.linagora.tmail.james.jmap.contact.EmailAddressContactSearchEngine;
 
 import reactor.core.publisher.Mono;
 
+// Contact autocomplete is disabled: writes are silently ignored so that contact collection
+// (listeners, mailets, team mailbox callbacks) does not fail, and reads return nothing.
 public class DisabledEmailAddressContactSearchEngine implements EmailAddressContactSearchEngine {
 
     @Override
     public Publisher<EmailAddressContact> index(AccountId accountId, ContactFields fields) {
-        return Mono.error(new NotImplementedException());
+        return Mono.empty();
     }
 
     @Override
     public Publisher<EmailAddressContact> index(AccountId accountId, ContactFields fields, String addressBookId) {
-        return Mono.error(new NotImplementedException());
+        return Mono.empty();
     }
 
     @Override
     public Publisher<EmailAddressContact> index(Domain domain, ContactFields fields) {
-        return Mono.error(new NotImplementedException());
+        return Mono.empty();
     }
 
     @Override
     public Publisher<EmailAddressContact> update(AccountId accountId, ContactFields updatedFields) {
-        return Mono.error(new NotImplementedException());
+        return Mono.empty();
     }
 
     @Override
     public Publisher<EmailAddressContact> update(AccountId accountId, ContactFields updatedFields, String addressBookId) {
-        return Mono.error(new NotImplementedException());
+        return Mono.empty();
     }
 
     @Override
     public Publisher<EmailAddressContact> update(Domain domain, ContactFields updatedFields) {
-        return Mono.error(new NotImplementedException());
+        return Mono.empty();
     }
 
     @Override
     public Publisher<Void> delete(AccountId accountId, MailAddress mailAddress) {
-        return Mono.error(new NotImplementedException());
+        return Mono.empty();
     }
 
     @Override
     public Publisher<Void> delete(AccountId accountId, MailAddress mailAddress, String addressBookId) {
-        return Mono.error(new NotImplementedException());
+        return Mono.empty();
     }
 
     @Override
     public Publisher<Void> delete(Domain domain, MailAddress mailAddress) {
-        return Mono.error(new NotImplementedException());
+        return Mono.empty();
     }
 
     @Override
