@@ -33,6 +33,8 @@ import com.google.common.base.Strings;
  * Resolves the old and new IMAP backend the proxy relays connections to (the SMTP old/new/external
  * routing lives in {@code mailetcontainer.xml} instead).
  *
+ * <p>Only read while the IMAP proxy is on ({@code imap.enabled}, default {@code true}).
+ *
  * <p>Expected {@code migrationproxy.properties} keys (per {@code <target>} in {@code old}, {@code new}):
  * <pre>
  *   imap.&lt;target&gt;.host
@@ -55,6 +57,8 @@ import com.google.common.base.Strings;
 public record MigrationProxyConfiguration(Backend imapOld, Backend imapNew, Duration handshakeTimeout,
                                           Optional<KerberosConfiguration> kerberos,
                                           boolean enforceVerifiedBackendTLS) {
+    public static final String IMAP_ENABLED_PROPERTY = "imap.enabled";
+    public static final boolean IMAP_ENABLED_DEFAULT = true;
     public static final Duration DEFAULT_HANDSHAKE_TIMEOUT = Duration.ofSeconds(30);
     private static final int IMAP_DEFAULT_PORT = 143;
     public static final boolean ENFORCE_VERIFIED_BACKEND_TLS_DEFAULT = true;
@@ -89,6 +93,10 @@ public record MigrationProxyConfiguration(Backend imapOld, Backend imapNew, Dura
                 requireVerifiedAdminDelegation(imapNew);
             }
         }
+    }
+
+    public static boolean isImapEnabled(Configuration configuration) {
+        return configuration.getBoolean(IMAP_ENABLED_PROPERTY, IMAP_ENABLED_DEFAULT);
     }
 
     public static MigrationProxyConfiguration from(Configuration configuration) {
