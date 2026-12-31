@@ -24,6 +24,8 @@ byte-proxy and the migrated-users routing.
 
 == IMAP byte-proxy
 
+On by default. With `imap.enabled=false` it is not started, and the proxy only routes mails.
+
 * `ProxyImapProcessor` is a minimal `ImapProcessor` that only answers `CAPABILITY`, negotiates
 `STARTTLS` (delegated to James' `ImapSession#startTLS`) and authenticates the client. TLS (plaintext /
 STARTTLS / implicit SSL) is provided by reusing James' `IMAPServer`.
