@@ -41,6 +41,7 @@ import play.api.libs.json.{JsArray, JsBoolean, JsNull, JsNumber, JsObject, JsStr
 import reactor.core.scala.publisher.{SFlux, SMono}
 import reactor.core.scheduler.Schedulers
 
+import scala.annotation.tailrec
 import scala.jdk.CollectionConverters._
 import scala.jdk.OptionConverters._
 import scala.util.Try
@@ -177,10 +178,22 @@ object ToolEmail {
       .map(name => s"$name <${mailbox.getAddress}>")
       .getOrElse(mailbox.getAddress)
 
-  private def attachmentNames(entity: Entity): Seq[String] = entity.getBody match {
-    case multipart: Multipart => multipart.getBodyParts.asScala.toSeq.flatMap(attachmentNames)
-    case _ => Option(entity.getFilename).filter(_ => entity.getDispositionType != "inline").toSeq
+  // Walked with an explicit stack: the nesting of the parts of an incoming mail is not bounded
+  private[tools] def attachmentNames(entity: Entity): Seq[String] = {
+    @tailrec
+    def walk(toVisit: List[Entity], names: Vector[String]): Vector[String] = toVisit match {
+      case Nil => names
+      case current :: rest => current.getBody match {
+        case multipart: Multipart => walk(multipart.getBodyParts.asScala.toList ::: rest, names)
+        case _ => walk(rest, names ++ attachmentName(current))
+      }
+    }
+
+    walk(List(entity), Vector())
   }
+
+  private def attachmentName(entity: Entity): Option[String] =
+    Option(entity.getFilename).filter(_ => entity.getDispositionType != "inline")
 
   def parse(content: => InputStream): SMono[Message] =
     SMono.fromCallable(() => {
