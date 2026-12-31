@@ -20,6 +20,7 @@ package com.linagora.tmail.james.jmap.upload
 
 import java.io.InputStream
 
+import org.apache.james.core.Username
 import org.apache.james.jmap.api.model.UploadMetaData
 import reactor.core.scala.publisher.SMono
 
@@ -27,7 +28,9 @@ import reactor.core.scala.publisher.SMono
 case class DownloadedRemoteFile(contentType: Option[String], content: InputStream)
 
 trait RemoteFileDownloader {
+  /** `user` is the one who logged in: imports made on behalf of delegated accounts count against their own limit. */
   def withDownloadedFile(remoteUrl: ValidatedRemoteUrl,
-                         maximumSize: Long)
+                         maximumSize: Long,
+                         user: Username)
                         (use: DownloadedRemoteFile => SMono[UploadMetaData]): SMono[UploadMetaData]
 }

@@ -51,6 +51,8 @@ It also fails when the source sends nothing for 10 seconds, instead of 1 minute:
 
 A TMail node runs at most 20 imports at once, as each one holds its file in memory: more are rejected with `429`. See `upload.from.url.max.concurrent.imports`.
 
+A single user runs at most 3 of them at once, imports made on behalf of delegated accounts included: more are rejected with `429`. See `upload.from.url.max.concurrent.imports.per.user`.
+
 ### TWP RabbitMQ: `amqps` management URI default
 
 Concerned products: deployments using the TWP RabbitMQ consumers or Twake Space with an `amqps` URI, without `twp.rabbitmq.management.uri`

@@ -34,9 +34,11 @@ object UploadFromUrlConfiguration {
   val SOURCE_TOTAL_TIMEOUT_PROPERTY: String = "upload.from.url.source.total.timeout"
   val SOURCE_TRUST_ALL_SSL_CERTS_PROPERTY: String = "upload.from.url.source.trust.all.ssl.certs"
   val MAX_CONCURRENT_IMPORTS_PROPERTY: String = "upload.from.url.max.concurrent.imports"
+  val MAX_CONCURRENT_IMPORTS_PER_USER_PROPERTY: String = "upload.from.url.max.concurrent.imports.per.user"
   val DEFAULT_SOURCE_RESPONSE_TIMEOUT: Duration = Duration.ofSeconds(10)
   val DEFAULT_SOURCE_TOTAL_TIMEOUT: Duration = Duration.ofSeconds(30)
   val DEFAULT_MAX_CONCURRENT_IMPORTS: Int = 20
+  val DEFAULT_MAX_CONCURRENT_IMPORTS_PER_USER: Int = 3
   val DISABLED: UploadFromUrlConfiguration = UploadFromUrlConfiguration(enabled = false,
     allowedSources = Seq.empty,
     sourceResponseTimeout = DEFAULT_SOURCE_RESPONSE_TIMEOUT)
@@ -73,6 +75,8 @@ object UploadFromUrlConfiguration {
     val sourceTrustAllSslCerts = configuration.getBoolean(SOURCE_TRUST_ALL_SSL_CERTS_PROPERTY, false)
     val maxConcurrentImports: Int = configuration.getInt(MAX_CONCURRENT_IMPORTS_PROPERTY, DEFAULT_MAX_CONCURRENT_IMPORTS)
     require(maxConcurrentImports > 0, s"`$MAX_CONCURRENT_IMPORTS_PROPERTY` must be strictly positive")
+    val maxConcurrentImportsPerUser: Int = configuration.getInt(MAX_CONCURRENT_IMPORTS_PER_USER_PROPERTY, DEFAULT_MAX_CONCURRENT_IMPORTS_PER_USER)
+    require(maxConcurrentImportsPerUser > 0, s"`$MAX_CONCURRENT_IMPORTS_PER_USER_PROPERTY` must be strictly positive")
     require(!sourceResponseTimeout.isZero && !sourceResponseTimeout.isNegative,
       s"`$SOURCE_RESPONSE_TIMEOUT_PROPERTY` must be strictly positive")
     require(!sourceTotalTimeout.isZero && !sourceTotalTimeout.isNegative,
@@ -80,7 +84,8 @@ object UploadFromUrlConfiguration {
     require(!sourceTrustAllSslCerts || allowedSources.nonEmpty,
       s"`$SOURCE_TRUST_ALL_SSL_CERTS_PROPERTY` requires `$ALLOWED_SOURCES_PROPERTY`")
 
-    logWarnings(UploadFromUrlConfiguration(enabled, allowedSources, sourceResponseTimeout, sourceTrustAllSslCerts, sourceTotalTimeout, maxConcurrentImports))
+    logWarnings(UploadFromUrlConfiguration(enabled, allowedSources, sourceResponseTimeout, sourceTrustAllSslCerts, sourceTotalTimeout,
+      maxConcurrentImports, maxConcurrentImportsPerUser))
   }
 }
 
@@ -89,7 +94,8 @@ case class UploadFromUrlConfiguration(enabled: Boolean,
                                       sourceResponseTimeout: Duration = UploadFromUrlConfiguration.DEFAULT_SOURCE_RESPONSE_TIMEOUT,
                                       sourceTrustAllSslCerts: Boolean = false,
                                       sourceTotalTimeout: Duration = UploadFromUrlConfiguration.DEFAULT_SOURCE_TOTAL_TIMEOUT,
-                                      maxConcurrentImports: Int = UploadFromUrlConfiguration.DEFAULT_MAX_CONCURRENT_IMPORTS) {
+                                      maxConcurrentImports: Int = UploadFromUrlConfiguration.DEFAULT_MAX_CONCURRENT_IMPORTS,
+                                      maxConcurrentImportsPerUser: Int = UploadFromUrlConfiguration.DEFAULT_MAX_CONCURRENT_IMPORTS_PER_USER) {
   def isEnabled: Boolean = enabled
 
   def usesSsrfProtection: Boolean = allowedSources.isEmpty

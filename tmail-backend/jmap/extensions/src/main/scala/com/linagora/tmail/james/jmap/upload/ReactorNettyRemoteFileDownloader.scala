@@ -19,7 +19,7 @@
 package com.linagora.tmail.james.jmap.upload
 
 import java.io.InputStream
-import java.util.concurrent.{Semaphore, TimeoutException}
+import java.util.concurrent.{ConcurrentHashMap, Semaphore, TimeoutException}
 
 import io.netty.channel.ConnectTimeoutException
 import io.netty.handler.codec.http.HttpHeaderNames.{ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE}
@@ -30,6 +30,7 @@ import io.netty.handler.ssl.util.InsecureTrustManagerFactory
 import io.netty.handler.timeout.{ReadTimeoutException, WriteTimeoutException}
 import jakarta.inject.{Inject, Singleton}
 import org.apache.commons.io.output.UnsynchronizedByteArrayOutputStream
+import org.apache.james.core.Username
 import org.apache.james.jmap.api.model.UploadMetaData
 import org.apache.james.util.ReactorUtils
 import org.reactivestreams.Publisher
@@ -76,24 +77,50 @@ class ReactorNettyRemoteFileDownloader @Inject()(configuration: UploadFromUrlCon
 
   // Each import holds its file in memory
   private val availableImports: Semaphore = new Semaphore(configuration.maxConcurrentImports)
+  // Without it, one user could take every import slot of the node
+  private val importsByUser: ConcurrentHashMap[Username, Integer] = new ConcurrentHashMap()
 
   override def withDownloadedFile(remoteUrl: ValidatedRemoteUrl,
-                                  maximumSize: Long)
+                                  maximumSize: Long,
+                                  user: Username)
                                  (use: DownloadedRemoteFile => SMono[UploadMetaData]): SMono[UploadMetaData] =
-    SMono(Mono.using[UploadMetaData, Semaphore](
-      () => acquireImport(),
-      (_: Semaphore) => download(remoteUrl, maximumSize)
+    SMono(Mono.using[UploadMetaData, Username](
+      () => acquireImport(user),
+      (_: Username) => download(remoteUrl, maximumSize)
         // Not bounded by the total timeout: interrupting the storage could leave a blob that nothing references
         .flatMap(file => SMono.defer(() => use(file)).subscribeOn(ReactorUtils.BLOCKING_CALL_WRAPPER))
         .asJava(),
-      (imports: Semaphore) => imports.release()))
+      (holder: Username) => releaseImport(holder)))
 
-  private def acquireImport(): Semaphore =
-    if (availableImports.tryAcquire()) {
-      availableImports
-    } else {
+  private def acquireImport(user: Username): Username = {
+    acquireUserSlot(user)
+    if (!availableImports.tryAcquire()) {
+      releaseUserSlot(user)
       throw RemoteUploadCapacityException()
     }
+    user
+  }
+
+  // Checked first: a user at their limit does not take a slot of the node, even briefly
+  private def acquireUserSlot(user: Username): Unit =
+    importsByUser.compute(user, (_, count) => Option(count).map(_.intValue()) match {
+      case None => Integer.valueOf(1)
+      case Some(current) if current >= configuration.maxConcurrentImportsPerUser => throw RemoteUploadCapacityException()
+      case Some(current) => Integer.valueOf(current + 1)
+    })
+
+  private def releaseImport(user: Username): Unit = {
+    availableImports.release()
+    releaseUserSlot(user)
+  }
+
+  // Drops the entry with the last import, so that the map does not grow with the number of users
+  private def releaseUserSlot(user: Username): Unit =
+    importsByUser.computeIfPresent(user, (_, count) => if (count.intValue() <= 1) {
+      null
+    } else {
+      Integer.valueOf(count.intValue() - 1)
+    })
 
   private def download(remoteUrl: ValidatedRemoteUrl, maximumSize: Long): SMono[DownloadedRemoteFile] =
     SMono.defer(() =>

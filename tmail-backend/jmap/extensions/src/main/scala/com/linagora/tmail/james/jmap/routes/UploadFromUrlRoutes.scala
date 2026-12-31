@@ -51,6 +51,7 @@ import reactor.core.publisher.Mono
 import reactor.core.scala.publisher.SMono
 import reactor.netty.http.server.{HttpServerRequest, HttpServerResponse}
 
+import scala.jdk.OptionConverters._
 import scala.util.Try
 
 object UploadFromUrlRoutes {
@@ -165,13 +166,18 @@ class UploadFromUrlRoutes @Inject()(@Named(InjectionKeys.RFC_8621) authenticator
       .flatMap(contentLocation => validateEmptyBody(request).map(_ => contentLocation))
       .map(remoteUrlPolicy.validate)
       .flatMap(remoteUrl => downloader.withDownloadedFile(remoteUrl,
-        configuration.maxUploadSize.value.value) {
+        configuration.maxUploadSize.value.value,
+        loggedInUser(mailboxSession)) {
         downloadedFile => uploadContent(selectContentType(request, downloadedFile.contentType),
           downloadedFile,
           mailboxSession)
       })
       .map(metadata => toUploadResponse(metadata, accountId))
       .flatMap(uploadResponse => writeUploadResponse(response, uploadResponse))
+
+  // Not the account of the URL: a delegate would otherwise get one allowance per delegated account
+  private def loggedInUser(mailboxSession: MailboxSession): Username =
+    mailboxSession.getLoggedInUser.toScala.getOrElse(mailboxSession.getUser)
 
   private def uploadContent(contentType: ContentType,
                             downloadedFile: DownloadedRemoteFile,

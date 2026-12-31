@@ -110,6 +110,12 @@ from slow sources.
 TMail node, each of them holding its file in memory. More are rejected with `429`.
 Defaults to `20`.
 
+| `upload.from.url.max.concurrent.imports.per.user`
+| Optional integer. Configures the maximum number of simultaneous imports of a
+single user on a TMail node, so that one user cannot take every import of the node.
+Imports made on behalf of delegated accounts count for the user who logged in.
+More are rejected with `429`. Defaults to `3`.
+
 | `upload.from.url.source.trust.all.ssl.certs`
 | Optional boolean. Defaults to `false`. When enabled, certificate-chain
 validation is disabled for source HTTPS connections while hostname verification
