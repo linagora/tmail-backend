@@ -55,6 +55,8 @@ class SmtpRelayOnlyTest {
     private static final String DOMAIN = "managed.tld";
     private static final String BOB = "bob@" + DOMAIN;
     private static final String SENDER = "sender@external.tld";
+    private static final String MIGRATED_BUT_NOT_MANAGED = "carol@unmanaged.tld";
+    private static final String RELAYING_DENIED = "550 5.7.1";
     private static final String PASSWORD = "secret";
     private static final int PUBLIC_SMTP_PORT = 10025;
 
@@ -155,6 +157,28 @@ class SmtpRelayOnlyTest {
             client.command("EHLO client.tld");
 
             assertThat(client.reply("AUTH PLAIN " + ProxySmtpClient.plainResponse(BOB, PASSWORD))).startsWith("235 ");
+        }
+    }
+
+    @Test
+    void publicPortShouldOnlyAcceptRecipientsOfManagedDomainsWhoeverTheSenderIs() throws Exception {
+        start(new SmtpRelayOnlyConfiguration(workingDirectory));
+        given()
+            .put("/migratedUsers/" + MIGRATED_BUT_NOT_MANAGED)
+        .then()
+            .statusCode(HttpStatus.NO_CONTENT_204);
+
+        for (String sender : List.of(SENDER, "alice@" + DOMAIN, BOB, "")) {
+            try (ProxySmtpClient client = ProxySmtpClient.plain(PUBLIC_SMTP_PORT)) {
+                client.greeting();
+                client.command("EHLO mx.external.tld");
+
+                assertThat(client.reply("MAIL FROM:<" + sender + ">")).startsWith("250 ");
+                assertThat(client.reply("RCPT TO:<someone@external.tld>")).as(sender).startsWith(RELAYING_DENIED);
+                assertThat(client.reply("RCPT TO:<@" + DOMAIN + ":someone@external.tld>")).as(sender).startsWith(RELAYING_DENIED);
+                assertThat(client.reply("RCPT TO:<" + MIGRATED_BUT_NOT_MANAGED + ">")).as(sender).startsWith(RELAYING_DENIED);
+                assertThat(client.reply("RCPT TO:<" + BOB + ">")).as(sender).startsWith("250 ");
+            }
         }
     }
 
