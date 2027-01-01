@@ -36,14 +36,36 @@ import com.google.common.annotations.VisibleForTesting;
  * </p>
  */
 public class SpfDnsValidator {
+    private static final char QUOTE = '"';
+
+    /**
+     * Strips the quotes, and the blanks around them, from both ends of a TXT record.
+     *
+     * <p>Iterative on purpose: a TXT record can hold thousands of quotes.</p>
+     */
     static String unquote(String txtRecord) {
-        if (txtRecord.startsWith("\"")) {
-            return unquote(txtRecord.substring(1).trim());
+        if (!isQuoted(txtRecord)) {
+            return txtRecord;
         }
-        if (txtRecord.endsWith("\"")) {
-            return unquote(txtRecord.substring(0, txtRecord.length() - 1).trim());
+        int start = 0;
+        int end = txtRecord.length();
+        while (start < end && isQuoteOrBlank(txtRecord.charAt(start))) {
+            start++;
         }
-        return txtRecord;
+        while (end > start && isQuoteOrBlank(txtRecord.charAt(end - 1))) {
+            end--;
+        }
+        return txtRecord.substring(start, end);
+    }
+
+    private static boolean isQuoted(String txtRecord) {
+        return !txtRecord.isEmpty()
+            && (txtRecord.charAt(0) == QUOTE || txtRecord.charAt(txtRecord.length() - 1) == QUOTE);
+    }
+
+    private static boolean isQuoteOrBlank(char character) {
+        // Same notion of blank as String#trim
+        return character == QUOTE || character <= ' ';
     }
 
     private static final String SPF_PREFIX = "v=spf1";

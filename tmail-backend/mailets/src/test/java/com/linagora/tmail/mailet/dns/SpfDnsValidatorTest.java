@@ -104,4 +104,41 @@ class SpfDnsValidatorTest {
         assertThat(result).isPresent();
         assertThat(result.get().message()).contains("No SPF record found");
     }
+
+    @Test
+    void shouldFailWhenTxtRecordIsManyEmptyStrings() {
+        SpfDnsValidator validator = new SpfDnsValidator(dnsService, "_spf.twake.app");
+
+        dnsService.registerRecord("example.com", ImmutableList.of(), ImmutableList.of(),
+            ImmutableList.of("\"\" ".repeat(30_000)));
+
+        Optional<SpfValidationFailure> result = validator.validate(Domain.of("example.com"));
+
+        assertThat(result).isPresent();
+        assertThat(result.get().message()).contains("No SPF record found");
+    }
+
+    @Test
+    void shouldIdentifySpfRecordSurroundedByManyQuotes() {
+        SpfDnsValidator validator = new SpfDnsValidator(dnsService, "_spf.twake.app");
+
+        String quotes = "\" ".repeat(30_000);
+
+        assertThat(validator.isSpfRecord(quotes + "v=spf1 include:_spf.twake.app ~all" + quotes)).isTrue();
+    }
+
+    @Test
+    void unquoteShouldStripQuotesAndBlanksFromBothEnds() {
+        assertThat(SpfDnsValidator.unquote(" \"  v=spf1 ~all \" \"")).isEqualTo("v=spf1 ~all");
+    }
+
+    @Test
+    void unquoteShouldLeaveUnquotedRecordUnchanged() {
+        assertThat(SpfDnsValidator.unquote(" v=spf1 ~all ")).isEqualTo(" v=spf1 ~all ");
+    }
+
+    @Test
+    void unquoteShouldReturnEmptyWhenOnlyQuotes() {
+        assertThat(SpfDnsValidator.unquote("\"\" \"\"")).isEmpty();
+    }
 }

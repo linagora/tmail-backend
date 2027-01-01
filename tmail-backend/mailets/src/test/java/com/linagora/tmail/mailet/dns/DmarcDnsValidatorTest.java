@@ -169,4 +169,17 @@ class DmarcDnsValidatorTest {
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("Invalid DMARC policy");
     }
+
+    @Test
+    void shouldFailWhenDmarcTxtRecordIsManyEmptyStrings() {
+        DmarcDnsValidator validator = new DmarcDnsValidator(dnsService, "quarantine");
+
+        dnsService.registerRecord("_dmarc.example.com", ImmutableList.of(), ImmutableList.of(),
+            ImmutableList.of("\"\" ".repeat(30_000)));
+
+        Optional<DmarcValidationFailure> result = validator.validate(Domain.of("example.com"));
+
+        assertThat(result).isPresent();
+        assertThat(result.get().message()).contains("No valid DMARC record found");
+    }
 }
