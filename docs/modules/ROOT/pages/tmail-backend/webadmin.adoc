@@ -772,6 +772,98 @@ Return codes:
 - `400` the team mailbox address is invalid, or a body is supplied
 - `404` the team mailbox does not exist
 
+== Organisation templates
+
+Each domain can have one templates mailbox:
+`#OrganisationFolders:organisation-folders@domain.tld:Templates`. Its owner, `organisation-folders@domain.tld`, is a
+system user. Its admins, chosen through the routes below, add and edit the templates.
+
+Admins get a fixed set of rights, `lrswite`, on the templates mailbox:
+
+ - `l` and `r`: see the mailbox and read the templates,
+ - `i`: add a template,
+ - `w`: set keywords,
+ - `s`: keep templates seen. Without it the `\Seen` flag would be dropped on save, and as this flag is shared, every
+ template would show unread to everyone who reads the mailbox,
+ - `t` and `e`: remove a template. Editing a template adds the new version, then removes the old one.
+
+Admins can not create, rename or delete folders (no `k` nor `x`), and can not change the ACL (no `a`): the ACL is managed
+through these routes only.
+
+=== Creating the templates mailbox of a domain
+
+....
+curl -XPUT http://ip:port/domains/domain.tld/organisation-templates
+....
+
+Creates the templates mailbox of `domain.tld`. Calling it again leaves the existing mailbox, its templates and its admins
+unchanged.
+
+Return codes:
+
+ - `204` the templates mailbox exists
+ - `400` invalid domain
+ - `404` the domain does not exist
+
+=== Testing the existence of the templates mailbox of a domain
+
+....
+curl -XHEAD http://ip:port/domains/domain.tld/organisation-templates
+....
+
+Return codes:
+
+ - `204` the templates mailbox exists
+ - `400` invalid domain
+ - `404` the templates mailbox does not exist, or the domain does not exist
+
+=== Listing the admins of the templates mailbox
+
+....
+curl -XGET http://ip:port/domains/domain.tld/organisation-templates/admins
+....
+
+Returns the admins of the templates mailbox of `domain.tld`, the users who hold all the admin rights on it, sorted by
+username:
+
+....
+["alice@domain.tld", "bob@domain.tld"]
+....
+
+Return codes:
+
+ - `200` the admins were returned, an empty list when there is none
+ - `400` invalid domain
+ - `404` the templates mailbox does not exist, or the domain does not exist
+
+=== Adding an admin to the templates mailbox
+
+....
+curl -XPUT http://ip:port/domains/domain.tld/organisation-templates/admins/bob@domain.tld
+....
+
+Grants `bob@domain.tld` the admin rights on the templates mailbox. Any other rights the user held on it are replaced.
+
+Return codes:
+
+ - `204` the user is an admin
+ - `400` invalid domain or username, or the user does not belong to the domain
+ - `404` the domain, the templates mailbox or the user does not exist
+
+=== Removing an admin from the templates mailbox
+
+....
+curl -XDELETE http://ip:port/domains/domain.tld/organisation-templates/admins/bob@domain.tld
+....
+
+Removes every right `bob@domain.tld` holds on the templates mailbox. A deleted user can be removed too.
+
+Return codes:
+
+ - `204` the user is not an admin anymore
+ - `400` invalid domain or username, or the user does not belong to the domain
+ - `404` the templates mailbox does not exist, or the domain does not exist
+
 == Twake Space
 
 Available when the xref:tmail-backend/features/twake-space.adoc[Twake Space extension] is enabled.
