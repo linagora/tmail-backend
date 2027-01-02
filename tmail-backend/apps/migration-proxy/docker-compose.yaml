@@ -29,6 +29,9 @@ services:
       - new-backend
       - postgres
       - ldap
+    environment:
+      # Optional: needed to PUT an SMTP relay with a password (openssl rand -base64 32)
+      SMTP_RELAY_ENCRYPTION_KEY: ${SMTP_RELAY_ENCRYPTION_KEY:-}
     ports:
       - "2525:25"    # SMTP public (inbound, no relay)
       - "2526:26"    # SMTP relay (reachable by old/new only)

@@ -251,7 +251,105 @@ Defaults to the PostgreSQL users repository. To use *LDAP* instead, declare a re
 | `GET /migratedUsers` | list the migrated users
 | `HEAD /migratedUsers/{user}` | `204` if the user is migrated, `404` otherwise
 | `PUT /domains/{domain}` | declare a managed (local) domain
+| `GET /domains/{domain}/migrationSettings` | read the migration settings of a domain, `404` if it has none
+| `PUT /domains/{domain}/migrationSettings` | create or replace them, and have the proxy manage the domain
+| `DELETE /domains/{domain}/migrationSettings` | delete them, and have the proxy stop managing the domain
 |===
+
+=== Migration settings of a domain
+
+A proxy serving several customers knows the old system of each of them through the migration settings of its
+domain. They are stored in PostgreSQL and apply without a restart.
+
+NOTE: The proxy stores the SMTP relay but does not deliver through it yet: mails of non-migrated users still go to
+the old gateway of `mailetcontainer.xml`.
+
+Write the settings in a file, so that the password does not end up in the shell history:
+
+[source,json]
+----
+{
+  "smtpRelay": {
+    "host": "smtp.old.example",
+    "port": 587,
+    "tls": "starttls",
+    "username": "relay",
+    "password": "secret"
+  }
+}
+----
+
+[source,bash]
+----
+curl -XPUT http://proxy:8000/domains/customer.tld/migrationSettings -H 'Content-Type: application/json' -d @settings.json
+----
+
+[options="header"]
+|===
+| Field of `smtpRelay` | Description
+| `host` | host name or IP address of the SMTP relay of the old system, in ASCII: write an internationalized name in its `xn--` form
+| `port` | its port
+| `tls` | `none`, `starttls`, or `ssl` for implicit TLS
+| `username` | optional, requires `tls` to be `starttls` or `ssl`. Without it, the stored login is removed
+| `password` | in clear, the proxy encrypts it before storing it, see <<relay-encryption-key>>. Without it, the stored password is kept. Required with `username` when none is stored
+|===
+
+`PUT` answers `204`, or `400` if the domain or a field is invalid, or if there is a password and no encryption key. It also declares the domain as managed: port 25
+then accepts its mails.
+
+`GET` never returns the password, only whether one is set:
+
+[source,json]
+----
+{
+  "smtpRelay": {
+    "host": "smtp.old.example",
+    "port": 587,
+    "tls": "starttls",
+    "username": "relay",
+    "passwordSet": true
+  }
+}
+----
+
+To list the settings of all the domains, read those of each domain of `GET /domains`. `DELETE /domains/{domain}` stops
+managing a domain but keeps its settings: delete the settings instead.
+
+`DELETE` answers `204`. Port 25 then refuses the mails of the domain, *including those of its migrated users*: run
+it as the last cleanup step, once the MX of the domain points to Twake. To change a relay, use `PUT`. Deleting the
+settings also removes the alias of the domain (`/domains/{destination}/aliases/{domain}`). A domain without settings is left as it is.
+
+If other domains are aliases of the deleted one (`GET /domains/{domain}/aliases` lists them), remove them first:
+port 25 still accepts their mails, and those of non-migrated users then end in the `var/mail/error` mail repository.
+
+With clustered proxies, do not change the same domain through two proxies at the same time. A `PUT` crossing a
+`DELETE` can leave the domain managed without settings: send a `PUT` then a `DELETE` to repair it. A `PUT` without
+password crossing a `PUT` with a new one can restore the old password: send the new password again.
+
+With `read.cache.enable` in `domainlist.xml`, port 25 may take up to `read.cache.expiracy` to follow a `PUT` or a `DELETE`.
+
+Deleting the settings of the default domain of `domainlist.xml` answers `400`, and a domain listed in its `domainnames` is
+managed again at the next restart: do not list there the domains that have migration settings.
+
+[[relay-encryption-key]]
+==== Encryption key of the relay passwords -- `migrationproxy.properties`
+
+[options="header"]
+|===
+| Key | Description
+| `smtpRelay.encryptionKey` | 32 random bytes in base64 (`openssl rand -base64 32`), the AES-256-GCM key of the stored passwords. Optional: without it, a `PUT` with a password answers `400`, and relays without a password still work. The proxy does not start if the key is malformed
+|===
+
+Clustered proxies must share the same key. The key is read at startup.
+
+Keep a copy of the key: the passwords stored with a lost or replaced key can no longer be read. Configure a key on
+all the proxies, then `PUT` each password again.
+
+The password is in clear in the `PUT` request, and webadmin has neither HTTPS nor authentication by default. Never
+expose its port outside the cluster. To protect it further, enable HTTPS and set a `password` in `webadmin.properties`,
+then send that password in the `Password` header of each request. The webadmin loggers do not print the body of
+the `PUT`, even at `DEBUG` level or when the URL is misspelt. The Jetty loggers do: never set `org.eclipse.jetty` nor
+the root logger to `DEBUG` in production.
 
 == TLS provider
 

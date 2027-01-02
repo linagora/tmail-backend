@@ -96,6 +96,14 @@ recipients are rejected at RCPT) and `:26` is exposed only to the old/new backen
 
 * The `/migratedUsers` webadmin route exposes `PUT` / `DELETE` / `GET` / `HEAD` to manage the list.
 
+== Migration settings
+
+* `SmtpRelayRepository` is backed by PostgreSQL (`PostgresSmtpRelayRepository`, table `smtp_relays`). It holds the
+SMTP relay of the old system of each domain.
+
+* The `/domains/{domain}/migrationSettings` webadmin route manages it. `MigrationSettingsService` adds the domain to
+the James domain list, which port 25 checks, when its settings are saved, and removes it when they are deleted.
+
 == Backend adaptation and mirroring
 
 The old and new backends are configured so that:

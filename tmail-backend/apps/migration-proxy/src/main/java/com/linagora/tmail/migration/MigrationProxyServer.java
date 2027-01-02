@@ -78,6 +78,7 @@ import com.linagora.tmail.migration.modules.MigrationProxyImapModule;
 import com.linagora.tmail.migration.modules.MigrationProxyMemoryEventBusModule;
 import com.linagora.tmail.migration.modules.MigrationProxyMigrationSwitchModule;
 import com.linagora.tmail.migration.modules.MigrationProxyRabbitMQEventBusModule;
+import com.linagora.tmail.migration.modules.MigrationSettingsModule;
 import com.linagora.tmail.migration.modules.SubmissionProxyModule;
 import com.linagora.tmail.migration.submission.SubmissionProxyConfiguration;
 
@@ -212,6 +213,7 @@ public class MigrationProxyServer {
     private static final Module MIGRATION_PROXY = Modules.combine(
         new MigrationProxyImapModule(),
         new MigratedUsersModule(),
+        new MigrationSettingsModule(),
         new MigrationProxyDisconnectorModule());
 
     public static void main(String[] args) throws Exception {

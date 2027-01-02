@@ -33,6 +33,11 @@
 
     <dependencies>
         <dependency>
+            <!-- Encrypts the passwords of the SMTP relays -->
+            <groupId>com.google.crypto.tink</groupId>
+            <artifactId>tink</artifactId>
+        </dependency>
+        <dependency>
             <!-- SLF4J provider: without it James logs to a NOP logger and startup errors are swallowed -->
             <groupId>ch.qos.logback</groupId>
             <artifactId>logback-classic</artifactId>
