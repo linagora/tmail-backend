@@ -24,6 +24,8 @@ byte-proxy and the migrated-users routing.
 
 == IMAP byte-proxy
 
+On by default. With `imap.enabled=false` it is not started; mail routing and the submission proxy are unaffected.
+
 * `ProxyImapProcessor` is a minimal `ImapProcessor` that only answers `CAPABILITY`, negotiates
 `STARTTLS` (delegated to James' `ImapSession#startTLS`) and authenticates the client. TLS (plaintext /
 STARTTLS / implicit SSL) is provided by reusing James' `IMAPServer`.
@@ -35,8 +37,8 @@ the proxy then holds no password and opens the backend session by SASL PLAIN del
 configured backend administrator (`ImapPlainImpersonationBackendDialog`). Either way the proxy verifies
 nothing itself -- it has no user database.
 
-* `BackendResolver` picks the backend: migrated user -> new, otherwise -> old (from the
-`MigratedUsersRepository`).
+* `BackendResolver` picks the side: migrated user -> new, otherwise -> old (from the
+`MigratedUsersRepository`). `ProxyImapProcessor` maps it to the IMAP backend.
 
 * `BackendRelay` opens a client connection to the resolved backend, authenticates there on the user's
 behalf (`ImapBackendDialog`: tagged `LOGIN`, or the delegation dialog under Kerberos), then pipes raw bytes both ways between the client and

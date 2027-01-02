@@ -85,7 +85,7 @@ public class MigrationProxyImapModule extends AbstractModule {
         Optional<SaslMechanism> gssapi = gssapiMechanism(configuration);
         PlainSaslMechanismFactory plainFactory = new PlainSaslMechanismFactory();
         return listenerConfiguration -> new ProxyImapProcessor(backendResolver, backendRelay, sslContextFactory,
-            connectionRegistry, configuration.handshakeTimeout(), gssapi, plainFactory.create(listenerConfiguration));
+            connectionRegistry, configuration, gssapi, plainFactory.create(listenerConfiguration));
     }
 
     /**

@@ -4,6 +4,21 @@
 The proxy reads its configuration from the `conf/` directory (see `sample-configuration/`). The
 entry point is `com.linagora.tmail.migration.MigrationProxyServer`.
 
+== SMTP relay only mode -- `migrationproxy.properties`
+
+A deployment that only needs the proxy to route mails turns IMAP off:
+
+----
+imap.enabled=false
+----
+
+The proxy then opens no IMAP port, and needs neither the IMAP backends (`imap.<target>.*`) nor
+`imapserver.xml`: both are ignored if present, and so are the `kerberos.*` keys. Users are still switched
+to the new backend through webadmin and RabbitMQ, which changes where their mails are routed. The
+submission proxy has its own switch, `submission.enabled`.
+
+IMAP is on by default.
+
 == IMAP backends -- `migrationproxy.properties`
 
 Old and new IMAP backends the proxy relays authenticated connections to. The SMTP old/new/external
@@ -12,6 +27,7 @@ targets live in `mailetcontainer.xml` instead.
 [options="header"]
 |===
 | Key | Description
+| `imap.enabled` | start the IMAP proxy (default `true`). `false` turns it off, see above
 | `imap.<target>.host` | backend host (`<target>` is `old` or `new`)
 | `imap.<target>.port` | backend port (default `143`)
 | `imap.<target>.ssl` | open an implicit TLS connection to the backend (default `false`; must be `true` when Kerberos enforces verified backend TLS)

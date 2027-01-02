@@ -20,6 +20,7 @@ package com.linagora.tmail.migration;
 
 import java.io.FileNotFoundException;
 import java.util.Set;
+import java.util.function.Predicate;
 
 import jakarta.inject.Inject;
 
@@ -72,6 +73,7 @@ import com.google.inject.util.Modules;
 import com.linagora.tmail.ScheduledReconnectionHandler;
 import com.linagora.tmail.blob.guice.BlobStoreConfiguration;
 import com.linagora.tmail.blob.guice.BlobStoreModulesChooser;
+import com.linagora.tmail.migration.core.MigrationProxyConfiguration;
 import com.linagora.tmail.migration.modules.MigratedUsersModule;
 import com.linagora.tmail.migration.modules.MigrationProxyDisconnectorModule;
 import com.linagora.tmail.migration.modules.MigrationProxyImapModule;
@@ -85,8 +87,8 @@ import com.linagora.tmail.migration.submission.SubmissionProxyConfiguration;
  * Migration proxy server: a mailbox-less Twake Mail MTA assembled from our own Guice module set.
  *
  * <p>SMTP behaves as a standard relaying MTA whose {@code mailetcontainer.xml} routes mail per
- * recipient to the old / new / external backends; IMAP is a byte-proxy ({@link MigrationProxyImapModule})
- * relaying each authenticated connection to old/new. The optional SMTP submission proxy
+ * recipient to the old / new / external backends; IMAP is a byte-proxy ({@link MigrationProxyImapModule}),
+ * on unless {@code imap.enabled=false}, relaying each authenticated connection to old/new. The optional SMTP submission proxy
  * ({@link SubmissionProxyModule}) does the same for authenticated submission. The migrated-users list
  * (Postgres + webadmin) drives the SMTP recipient routing as well as the IMAP and submission user routing.
  */
@@ -152,6 +154,30 @@ public class MigrationProxyServer {
     }
 
     /**
+     * The IMAP proxy is on unless turned off ({@code imap.enabled} in {@code migrationproxy.properties}):
+     * disabled, no IMAP listener is started and neither the IMAP backends nor {@code imapserver.xml} are needed.
+     */
+    public enum ImapProxyChoice {
+        DISABLED,
+        ENABLED;
+
+        public static ImapProxyChoice parse(PropertiesProvider propertiesProvider) {
+            if (isEnabled(propertiesProvider, MigrationProxyConfiguration::isImapEnabled, MigrationProxyConfiguration.IMAP_ENABLED_DEFAULT)) {
+                return ENABLED;
+            }
+            LOGGER.info("IMAP proxy disabled");
+            return DISABLED;
+        }
+
+        Module module() {
+            return switch (this) {
+                case DISABLED -> Modules.EMPTY_MODULE;
+                case ENABLED -> new MigrationProxyImapModule();
+            };
+        }
+    }
+
+    /**
      * The SMTP submission proxy is opt-in ({@code submission.enabled} in {@code migrationproxy.properties}):
      * disabled, no submission listener is started and {@code submissionproxy.xml} is not needed.
      */
@@ -160,17 +186,11 @@ public class MigrationProxyServer {
         ENABLED;
 
         public static SubmissionProxyChoice parse(PropertiesProvider propertiesProvider) {
-            try {
-                if (SubmissionProxyConfiguration.isEnabled(propertiesProvider.getConfiguration("migrationproxy"))) {
-                    LOGGER.info("SMTP submission proxy enabled");
-                    return ENABLED;
-                }
-                return DISABLED;
-            } catch (FileNotFoundException e) {
-                return DISABLED;
-            } catch (ConfigurationException e) {
-                throw new RuntimeException("migrationproxy.properties could not be read", e);
+            if (isEnabled(propertiesProvider, SubmissionProxyConfiguration::isEnabled, SubmissionProxyConfiguration.ENABLED_DEFAULT)) {
+                LOGGER.info("SMTP submission proxy enabled");
+                return ENABLED;
             }
+            return DISABLED;
         }
 
         Module module() {
@@ -178,6 +198,18 @@ public class MigrationProxyServer {
                 case DISABLED -> Modules.EMPTY_MODULE;
                 case ENABLED -> new SubmissionProxyModule();
             };
+        }
+    }
+
+    private static boolean isEnabled(PropertiesProvider propertiesProvider,
+                                     Predicate<org.apache.commons.configuration2.Configuration> setting,
+                                     boolean defaultWithoutFile) {
+        try {
+            return setting.test(propertiesProvider.getConfiguration("migrationproxy"));
+        } catch (FileNotFoundException e) {
+            return defaultWithoutFile;
+        } catch (ConfigurationException e) {
+            throw new RuntimeException("migrationproxy.properties could not be read", e);
         }
     }
 
@@ -210,7 +242,6 @@ public class MigrationProxyServer {
         PostgresUsersRepositoryModule.USER_CONFIGURATION_MODULE);
 
     private static final Module MIGRATION_PROXY = Modules.combine(
-        new MigrationProxyImapModule(),
         new MigratedUsersModule(),
         new MigrationProxyDisconnectorModule());
 
@@ -239,13 +270,15 @@ public class MigrationProxyServer {
         UsersRepositoryModuleChooser.Implementation usersRepositoryImplementation =
             UsersRepositoryModuleChooser.Implementation.parse(new FileConfigurationProvider(fileSystem, configuration));
 
-        SubmissionProxyChoice submissionProxyChoice =
-            SubmissionProxyChoice.parse(new PropertiesProvider(fileSystem, configuration.configurationPath()));
+        PropertiesProvider propertiesProvider = new PropertiesProvider(fileSystem, configuration.configurationPath());
+        ImapProxyChoice imapProxyChoice = ImapProxyChoice.parse(propertiesProvider);
+        SubmissionProxyChoice submissionProxyChoice = SubmissionProxyChoice.parse(propertiesProvider);
 
         return GuiceJamesServer.forConfiguration(configuration)
             .combineWith(Modules.override(PROTOCOLS, DATA, chooseSslModule(), eventBusModuleChoice.module(),
                     chooseBlobStoreModules(configuration))
-                .with(MIGRATION_PROXY, submissionProxyChoice.module(), WebAdminServerModule.defaultPasswordGenerationModule(false)))
+                .with(MIGRATION_PROXY, imapProxyChoice.module(), submissionProxyChoice.module(),
+                    WebAdminServerModule.defaultPasswordGenerationModule(false)))
             .combineWith(new UsersRepositoryModuleChooser(new PostgresUsersRepositoryModule())
                 .chooseModules(usersRepositoryImplementation));
     }

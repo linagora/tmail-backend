@@ -19,7 +19,6 @@
 package com.linagora.tmail.migration.imap;
 
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.Optional;
 import java.util.function.Supplier;
 
@@ -56,6 +55,7 @@ import com.linagora.tmail.migration.core.BackendDialog;
 import com.linagora.tmail.migration.core.BackendRelay;
 import com.linagora.tmail.migration.core.BackendResolver;
 import com.linagora.tmail.migration.core.BackendSslContextFactory;
+import com.linagora.tmail.migration.core.MigrationProxyConfiguration;
 import com.linagora.tmail.migration.core.MissingProxyInformationException;
 import com.linagora.tmail.migration.core.ProxyConnectionRegistry;
 import com.linagora.tmail.migration.core.ReflectiveChannelAccessor;
@@ -98,7 +98,7 @@ public class ProxyImapProcessor implements ImapProcessor {
     private final BackendRelay backendRelay;
     private final BackendSslContextFactory sslContextFactory;
     private final ProxyConnectionRegistry connectionRegistry;
-    private final Duration handshakeTimeout;
+    private final MigrationProxyConfiguration configuration;
     private final Optional<SaslMechanism> gssapi;
     private final SaslMechanism saslMechanism;
 
@@ -109,13 +109,13 @@ public class ProxyImapProcessor implements ImapProcessor {
      */
     public ProxyImapProcessor(BackendResolver backendResolver, BackendRelay backendRelay,
                               BackendSslContextFactory sslContextFactory,
-                              ProxyConnectionRegistry connectionRegistry, Duration handshakeTimeout,
+                              ProxyConnectionRegistry connectionRegistry, MigrationProxyConfiguration configuration,
                               Optional<SaslMechanism> gssapi, SaslMechanism plain) {
         this.backendResolver = backendResolver;
         this.backendRelay = backendRelay;
         this.sslContextFactory = sslContextFactory;
         this.connectionRegistry = connectionRegistry;
-        this.handshakeTimeout = handshakeTimeout;
+        this.configuration = configuration;
         this.gssapi = gssapi;
         // Kerberos is exclusive: it is offered precisely because the password must not transit any more.
         this.saslMechanism = gssapi.orElse(plain);
@@ -201,7 +201,7 @@ public class ProxyImapProcessor implements ImapProcessor {
             rejectForbiddenCharacters(clientChannel, tag, "LOGIN");
             return;
         }
-        relay(clientChannel, tag, username, backendResolver.resolve(username).block(),
+        relay(clientChannel, tag, username, resolveBackend(username),
             () -> new ImapBackendDialog(username.asString(), login.getPassword()), "LOGIN");
     }
 
@@ -340,7 +340,7 @@ public class ProxyImapProcessor implements ImapProcessor {
             rejectForbiddenCharacters(pending.clientChannel(), pending.tag(), "AUTHENTICATE");
             return;
         }
-        Backend backend = backendResolver.resolve(username).block();
+        Backend backend = resolveBackend(username);
         relay(pending.clientChannel(), pending.tag(), username, backend,
             backendDialog(pending.authenticator(), username, backend), "AUTHENTICATE");
     }
@@ -360,6 +360,12 @@ public class ProxyImapProcessor implements ImapProcessor {
             });
     }
 
+    private Backend resolveBackend(Username username) {
+        return backendResolver.resolveTarget(username)
+            .map(configuration::backend)
+            .block();
+    }
+
     private void rejectForbiddenCharacters(Channel clientChannel, String tag, String command) {
         LOGGER.info("{} rejected: the credentials hold CR, LF or NUL", command);
         writeLine(clientChannel, tag + " NO " + command + " credentials hold forbidden characters.");
@@ -374,7 +380,7 @@ public class ProxyImapProcessor implements ImapProcessor {
         try {
             backendChannel = backendRelay.connectAndAuthenticate(clientChannel,
                 new BackendRelay.RelayRequest(backend, dialogFactory,
-                    sslContextFactory.forBackend(backend), handshakeTimeout, inboundProxyInfo));
+                    sslContextFactory.forBackend(backend), configuration.handshakeTimeout(), inboundProxyInfo));
         } catch (MissingProxyInformationException e) {
             writeLine(clientChannel, tag + " NO Proxy protocol information required but missing.");
             return;
