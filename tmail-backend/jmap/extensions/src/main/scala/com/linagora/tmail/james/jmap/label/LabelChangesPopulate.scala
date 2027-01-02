@@ -48,9 +48,10 @@ class LabelChangesPopulate @Inject()(@Named(InjectionKeys.JMAP) eventBus: EventB
       saveChangesAndDispatchEvent(username,
         LabelChange(accountId = AccountId.fromUsername(username),
           state = state,
-          created = creationIds,
-          updated = updateIds,
-          destroyed = destroyIds))
+          // RFC 8620 §5.2: an id is reported once, and not at all when created then destroyed
+          created = creationIds -- destroyIds,
+          updated = updateIds -- creationIds -- destroyIds,
+          destroyed = destroyIds -- creationIds))
         .`then`(SMono.just(UuidState.fromJava(state)))
     }
   }

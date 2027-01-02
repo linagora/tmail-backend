@@ -32,7 +32,7 @@ import org.apache.james.jmap.core.SetError.SetErrorDescription
 import org.apache.james.jmap.core.{ClientId, Id, Invocation, JmapRfc8621Configuration, Properties, ServerId, SetError}
 import org.apache.james.jmap.mail.MailboxGet
 import org.apache.james.jmap.method.MailboxSetMethod.assertCapabilityIfSharedMailbox
-import org.apache.james.jmap.method.{InvocationWithContext, MethodWithoutAccountId}
+import org.apache.james.jmap.method.{InvocationWithContext, MethodWithoutAccountId, PostCreateTargets, SetTargetResolver}
 import org.apache.james.jmap.routes.{ProcessingContext, SessionSupplier}
 import org.apache.james.lifecycle.api.Startable
 import org.apache.james.mailbox.exception.{InsufficientRightsException, MailboxNotFoundException}
@@ -52,7 +52,7 @@ class FolderFilteringActionSetMethod @Inject()(val createPerformer: FolderFilter
                                                val updatePerformer: FolderFilteringActionSetUpdatePerformer,
                                                val metricFactory: MetricFactory,
                                                val sessionSupplier: SessionSupplier,
-                                               val configuration: JmapRfc8621Configuration) extends MethodWithoutAccountId[FolderFilteringActionSetRequest] with Startable {
+                                               val configuration: JmapRfc8621Configuration) extends MethodWithoutAccountId[FolderFilteringActionSetRequest] with PostCreateTargets with Startable {
   override val requiredCapabilities: Set[CapabilityIdentifier] = Set(JMAP_CORE, LINAGORA_FILTER)
   override val methodName: MethodName = MethodName("FolderFilteringAction/set")
 
@@ -62,8 +62,11 @@ class FolderFilteringActionSetMethod @Inject()(val createPerformer: FolderFilter
 
   override def doProcess(capabilities: Set[CapabilityIdentifier], invocation: InvocationWithContext, mailboxSession: MailboxSession, request: FolderFilteringActionSetRequest): Publisher[InvocationWithContext] =
     for {
+      _ <- FolderFilteringActionTargets.conflictingUpdateTargets(request, invocation.processingContext)
+        .fold(error => SMono.error[Unit](error), _ => SMono.just(()))
       createdResult <- createPerformer.create(request, mailboxSession, capabilities.contains(JAMES_SHARES))
-      updatedResult <- updatePerformer.update(request, mailboxSession.getUser)
+      contextAfterCreate = recordCreationIdInProcessingContext(createdResult, invocation.processingContext)
+      updatedResult <- updatePerformer.update(request, mailboxSession.getUser, contextAfterCreate)
     } yield InvocationWithContext(
       invocation = Invocation(methodName, Arguments(
         FolderFilteringActionSerializer.serializeSetResponse(
@@ -73,7 +76,7 @@ class FolderFilteringActionSetMethod @Inject()(val createPerformer: FolderFilter
             updated = updatedResult.updated.filter(_.nonEmpty),
             notUpdated = updatedResult.notUpdated.filter(_.nonEmpty))
         )), invocation.invocation.methodCallId),
-      processingContext = recordCreationIdInProcessingContext(createdResult, invocation.processingContext))
+      processingContext = contextAfterCreate)
 
   private def recordCreationIdInProcessingContext(results: FolderFilteringActionSetCreatePerformer.CreationResults,
                                                   processingContext: ProcessingContext): ProcessingContext =
@@ -82,6 +85,18 @@ class FolderFilteringActionSetMethod @Inject()(val createPerformer: FolderFilter
         case (ctx, (creationId, result)) =>
           ctx.recordCreatedId(ClientId(creationId.id), ServerId(Id.validate(result.id.asString()).toOption.get))
       })
+}
+
+private[method] object FolderFilteringActionTargets {
+  val keys: SetTargetResolver.TargetKeys[UnparsedFolderFilteringActionId] =
+    SetTargetResolver.TargetKeys("folder filtering action", _.id.value, serverId => UnparsedFolderFilteringActionId(serverId.value))
+
+  def conflictingUpdateTargets(request: FolderFilteringActionSetRequest, context: ProcessingContext): Either[IllegalArgumentException, Unit] =
+    SetTargetResolver.conflictingUpdateTargets(
+      targets = request.update.toSeq.flatMap(_.keys),
+      localCreationIds = request.create.toSeq.flatMap(_.keys).map(id => ClientId(id.id)).toSet,
+      keys = keys,
+      context = context)
 }
 
 object FolderFilteringActionSetCreatePerformer {
@@ -207,18 +222,19 @@ object FolderFilteringActionSetUpdatePerformer {
 class FolderFilteringActionSetUpdatePerformer @Inject()(val taskManager: TaskManager) {
   import FolderFilteringActionSetUpdatePerformer._
 
-  def update(request: FolderFilteringActionSetRequest, username: Username): SMono[UpdateResults] =
-    SFlux.fromIterable(request.update.getOrElse(Map()))
-      .flatMap({
-        case (unparsedId: UnparsedFolderFilteringActionId, patch: FolderFilteringActionUpdatePatchObject) =>
-          val either: Either[IllegalArgumentException, SMono[UpdateResult]] = for {
-            taskId <- unparsedId.asTaskId
-            validatedPatch <- patch.asUpdateRequest
-          } yield {
-            doUpdate(username, taskId, validatedPatch)
-          }
-          either.fold(e => SMono.just(UpdateFailure(unparsedId, e)),
-            updateMono => updateMono.onErrorResume(e => SMono.just(UpdateFailure(unparsedId, e))))
+  def update(request: FolderFilteringActionSetRequest, username: Username, processingContext: ProcessingContext): SMono[UpdateResults] =
+    SFlux.fromIterable(SetTargetResolver.updates(request.update.getOrElse(Map()).toSeq, FolderFilteringActionTargets.keys, processingContext))
+      .flatMap(target => {
+        val unparsedId: UnparsedFolderFilteringActionId = target.errorKey
+        val either: Either[Throwable, SMono[UpdateResult]] = for {
+          patch <- target.resolution.map(_._2)
+          taskId <- unparsedId.asTaskId
+          validatedPatch <- patch.asUpdateRequest
+        } yield {
+          doUpdate(username, taskId, validatedPatch)
+        }
+        either.fold(e => SMono.just[UpdateResult](UpdateFailure(unparsedId, e)),
+          updateMono => updateMono.onErrorResume(e => SMono.just[UpdateResult](UpdateFailure(unparsedId, e))))
       }, maxConcurrency = ReactorUtils.DEFAULT_CONCURRENCY)
       .collectSeq()
       .map(UpdateResults)

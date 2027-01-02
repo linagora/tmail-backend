@@ -27,7 +27,8 @@ import org.apache.james.core.Username
 import org.apache.james.jmap.core.CapabilityIdentifier.{CapabilityIdentifier, JMAP_CORE}
 import org.apache.james.jmap.core.Invocation.MethodName
 import org.apache.james.jmap.core.{Capability, CapabilityFactory, CapabilityProperties, UrlPrefixes}
-import org.apache.james.jmap.method.{InvocationWithContext, Method}
+import org.apache.james.jmap.method.{IdArguments, InvocationWithContext, Method}
+import org.apache.james.jmap.routes.IdPaths
 import org.apache.james.mailbox.MailboxSession
 import org.reactivestreams.Publisher
 import play.api.libs.json.{JsObject, Json}
@@ -84,8 +85,10 @@ class CustomMethodModule extends AbstractModule {
   }
 }
 
-class CustomMethod extends Method {
+class CustomMethod extends Method with IdArguments {
   override val methodName: MethodName = MethodName("Linagora/echo")
+
+  override val idPaths: IdPaths = IdPaths.NONE
 
   override def process(capabilities: Set[CapabilityIdentifier], invocation: InvocationWithContext, mailboxSession: MailboxSession): Publisher[InvocationWithContext] = SMono.just(invocation)
 

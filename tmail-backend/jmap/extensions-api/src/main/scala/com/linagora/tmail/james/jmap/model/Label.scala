@@ -25,7 +25,7 @@ import eu.timepit.refined
 import eu.timepit.refined.auto._
 import eu.timepit.refined.string.MatchesRegex
 import org.apache.james.jmap.core.Id.Id
-import org.apache.james.jmap.core.{AccountId, Id, Properties, SetError, UuidState}
+import org.apache.james.jmap.core.{AccountId, Id, IdOrCreationReference, Properties, SetError, TargetIdCompanion, UuidState}
 import org.apache.james.jmap.mail.Keyword
 import org.apache.james.jmap.method.WithAccountId
 
@@ -131,8 +131,12 @@ case class TooManyLabelsException(limit: Int) extends IllegalArgumentException(s
 case class LabelNotFoundException(id: LabelId) extends RuntimeException
 case class LabelReadOnlyException(id: LabelId) extends RuntimeException(s"Label '${id.serialize}' is read-only and cannot be modified via JMAP")
 
-case class UnparsedLabelId(id: Id) {
-  def asLabelId: LabelId = LabelId(id)
+object UnparsedLabelId extends TargetIdCompanion[UnparsedLabelId]("UnparsedLabelId", new UnparsedLabelId(_), _.id) {
+  def apply(id: Id): UnparsedLabelId = fromId(id)
+}
+
+case class UnparsedLabelId(id: IdOrCreationReference) {
+  def asLabelId: Either[IllegalArgumentException, LabelId] = Id.validate(id.value).map(LabelId(_))
 }
 
 case class LabelIds(list: List[UnparsedLabelId])

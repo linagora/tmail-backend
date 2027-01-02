@@ -22,18 +22,19 @@ import com.linagora.tmail.james.jmap.CheckedRefined.given
 import com.linagora.tmail.james.jmap.json.FirebaseSubscriptionSerializer
 import com.linagora.tmail.james.jmap.method.CapabilityIdentifier.LINAGORA_FIREBASE
 import com.linagora.tmail.james.jmap.method.FirebaseSubscriptionSetCreatePerformer.CreationResults
-import com.linagora.tmail.james.jmap.model.{FirebaseSubscriptionSetRequest, FirebaseSubscriptionSetResponse}
+import com.linagora.tmail.james.jmap.model.{FirebaseSubscriptionSetRequest, FirebaseSubscriptionSetResponse, UnparsedFirebaseSubscriptionId}
 import eu.timepit.refined.auto._
 import jakarta.inject.Inject
 import org.apache.james.jmap.core.CapabilityIdentifier.{CapabilityIdentifier, JMAP_CORE}
 import org.apache.james.jmap.core.Invocation.{Arguments, MethodName}
-import org.apache.james.jmap.core.{ClientId, Invocation, JmapRfc8621Configuration, ServerId}
-import org.apache.james.jmap.method.{InvocationWithContext, MethodWithoutAccountId}
+import org.apache.james.jmap.core.{ClientId, Id, Invocation, JmapRfc8621Configuration, ServerId}
+import org.apache.james.jmap.method.{InvocationWithContext, MethodWithoutAccountId, PostCreateTargets, SetTargetResolver}
 import org.apache.james.jmap.routes.{ProcessingContext, SessionSupplier}
 import org.apache.james.lifecycle.api.Startable
 import org.apache.james.mailbox.MailboxSession
 import org.apache.james.metrics.api.MetricFactory
 import org.reactivestreams.Publisher
+import reactor.core.scala.publisher.SMono
 
 class FirebaseSubscriptionSetMethod @Inject()(val serializer: FirebaseSubscriptionSerializer,
                                               val createPerformer: FirebaseSubscriptionSetCreatePerformer,
@@ -41,7 +42,7 @@ class FirebaseSubscriptionSetMethod @Inject()(val serializer: FirebaseSubscripti
                                               val deletePerformer: FirebaseSubscriptionSetDeletePerformer,
                                               val metricFactory: MetricFactory,
                                               val sessionSupplier: SessionSupplier,
-                                              val configuration: JmapRfc8621Configuration) extends MethodWithoutAccountId[FirebaseSubscriptionSetRequest] with Startable {
+                                              val configuration: JmapRfc8621Configuration) extends MethodWithoutAccountId[FirebaseSubscriptionSetRequest] with PostCreateTargets with Startable {
 
   override val requiredCapabilities: Set[CapabilityIdentifier] = Set(JMAP_CORE, LINAGORA_FIREBASE)
   override val methodName: MethodName = MethodName("FirebaseRegistration/set")
@@ -52,9 +53,12 @@ class FirebaseSubscriptionSetMethod @Inject()(val serializer: FirebaseSubscripti
 
   override def doProcess(capabilities: Set[CapabilityIdentifier], invocation: InvocationWithContext, mailboxSession: MailboxSession, request: FirebaseSubscriptionSetRequest): Publisher[InvocationWithContext] =
     for {
+      _ <- FirebaseSubscriptionTargets.conflictingUpdateTargets(request, invocation.processingContext)
+        .fold(error => SMono.error[Unit](error), _ => SMono.just(()))
       created <- createPerformer.create(request, mailboxSession.getUser)
-      updated <- updatePerformer.update(request, mailboxSession.getUser)
-      destroyed <- deletePerformer.deleteFirebaseSubscriptions(request, mailboxSession)
+      contextAfterCreate = recordCreationIdInProcessingContext(created, invocation.processingContext)
+      updated <- updatePerformer.update(request, mailboxSession.getUser, contextAfterCreate)
+      destroyed <- deletePerformer.deleteFirebaseSubscriptions(request, mailboxSession, contextAfterCreate)
     } yield InvocationWithContext(
       invocation = Invocation(
         methodName = methodName,
@@ -66,13 +70,25 @@ class FirebaseSubscriptionSetMethod @Inject()(val serializer: FirebaseSubscripti
           destroyed = Some(destroyed.destroyed).filter(_.nonEmpty),
           notDestroyed = Some(destroyed.retrieveErrors).filter(_.nonEmpty)))),
         methodCallId = invocation.invocation.methodCallId),
-      processingContext = recordCreationIdInProcessingContext(created, invocation.processingContext))
+      processingContext = contextAfterCreate)
 
   private def recordCreationIdInProcessingContext(results: CreationResults, processingContext: ProcessingContext):ProcessingContext =
     results.created.getOrElse(Map())
       .foldLeft(processingContext)({
         case (processingContext, (creationId, result)) =>
-          processingContext.recordCreatedId(ClientId(creationId.id), ServerId(result.id.asUnparsedFirebaseSubscriptionId.id))
+          processingContext.recordCreatedId(ClientId(creationId.id), ServerId(Id.validate(result.id.serialize).toOption.get))
       })
 
+}
+
+private[method] object FirebaseSubscriptionTargets {
+  val keys: SetTargetResolver.TargetKeys[UnparsedFirebaseSubscriptionId] =
+    SetTargetResolver.TargetKeys("Firebase registration", _.id.value, serverId => UnparsedFirebaseSubscriptionId(serverId.value))
+
+  def conflictingUpdateTargets(request: FirebaseSubscriptionSetRequest, context: ProcessingContext): Either[IllegalArgumentException, Unit] =
+    SetTargetResolver.conflictingUpdateTargets(
+      targets = request.update.toSeq.flatMap(_.keys),
+      localCreationIds = request.create.toSeq.flatMap(_.keys).map(id => ClientId(id.id)).toSet,
+      keys = keys,
+      context = context)
 }

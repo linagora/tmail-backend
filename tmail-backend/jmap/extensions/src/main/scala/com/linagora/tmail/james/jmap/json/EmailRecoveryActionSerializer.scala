@@ -18,7 +18,7 @@
 
 package com.linagora.tmail.james.jmap.json
 
-import com.linagora.tmail.james.jmap.json.ValueCodecs.{valueFormat, valueReads, valueWrites}
+import com.linagora.tmail.james.jmap.json.ValueCodecs.{valueReads, valueWrites}
 import com.linagora.tmail.james.jmap.model.{EmailRecoveryAction, EmailRecoveryActionCreationId, EmailRecoveryActionCreationRequest, EmailRecoveryActionCreationResponse, EmailRecoveryActionGetRequest, EmailRecoveryActionGetResponse, EmailRecoveryActionIds, EmailRecoveryActionSetRequest, EmailRecoveryActionSetResponse, EmailRecoveryActionUpdatePatchObject, EmailRecoveryActionUpdateRequest, EmailRecoveryActionUpdateResponse, EmailRecoveryActionUpdateStatus, EmailRecoveryDeletedAfter, EmailRecoveryDeletedBefore, EmailRecoveryHasAttachment, EmailRecoveryReceivedAfter, EmailRecoveryReceivedBefore, EmailRecoveryRecipient, EmailRecoverySender, EmailRecoverySubject, ErrorRestoreCount, SuccessfulRestoreCount, UnparsedEmailRecoveryActionId}
 import org.apache.james.jmap.core.{Properties, SetError}
 import org.apache.james.jmap.json.{accumulatingMapReads, jsObjectReads, mapWrites}
@@ -27,6 +27,8 @@ import org.apache.james.task.TaskManager.Status
 import play.api.libs.json._
 
 object EmailRecoveryActionSerializer {
+
+  private implicit val unparsedIdFormat: Format[UnparsedEmailRecoveryActionId] = UnparsedEmailRecoveryActionId.format
 
   private implicit val creationIdReads: Reads[EmailRecoveryActionCreationId] = valueReads[EmailRecoveryActionCreationId]
 
@@ -44,7 +46,7 @@ object EmailRecoveryActionSerializer {
 
   private implicit val mapUpdateRequest: Reads[Map[UnparsedEmailRecoveryActionId, EmailRecoveryActionUpdatePatchObject]] =
     accumulatingMapReads[UnparsedEmailRecoveryActionId, EmailRecoveryActionUpdatePatchObject](
-      string => valueReads[UnparsedEmailRecoveryActionId].reads(JsString(string))) {
+      string => unparsedIdFormat.reads(JsString(string))) {
       emailRecoveryActionUpdatePatchObjectReads
     }
 
@@ -80,7 +82,6 @@ object EmailRecoveryActionSerializer {
 
   private implicit val emailRecoveryActionSetRequestReads: Reads[EmailRecoveryActionSetRequest] = Json.reads[EmailRecoveryActionSetRequest]
 
-  private implicit val idFormat: Format[UnparsedEmailRecoveryActionId] = valueFormat[UnparsedEmailRecoveryActionId]
   private implicit val emailRecoveryActionIdsReads: Reads[EmailRecoveryActionIds] = valueReads[EmailRecoveryActionIds]
   private implicit val emailRecoveryActionGetRequestReads: Reads[EmailRecoveryActionGetRequest] = Json.reads[EmailRecoveryActionGetRequest]
 

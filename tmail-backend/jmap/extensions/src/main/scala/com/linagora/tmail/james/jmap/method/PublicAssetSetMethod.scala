@@ -23,7 +23,7 @@ import com.google.common.base.Preconditions
 import com.linagora.tmail.james.jmap.CheckedRefined.given
 import com.linagora.tmail.james.jmap.json.PublicAssetSerializer
 import com.linagora.tmail.james.jmap.method.CapabilityIdentifier.LINAGORA_PUBLIC_ASSETS
-import com.linagora.tmail.james.jmap.publicAsset.{ImageContentType, PublicAssetBlobIdNotFoundException, PublicAssetCreationFailure, PublicAssetCreationId, PublicAssetCreationParseException, PublicAssetCreationRequest, PublicAssetCreationResponse, PublicAssetCreationResult, PublicAssetCreationResults, PublicAssetCreationSuccess, PublicAssetDeletionFailure, PublicAssetDeletionResult, PublicAssetDeletionResults, PublicAssetDeletionSuccess, PublicAssetException, PublicAssetId, PublicAssetInvalidBlobIdException, PublicAssetPatchObject, PublicAssetRepository, PublicAssetSetCreationRequest, PublicAssetSetRequest, PublicAssetSetResponse, PublicAssetSetService, PublicAssetStorage, PublicAssetUpdateFailure, PublicAssetUpdateResult, PublicAssetUpdateResults, PublicAssetUpdateSuccess, UnparsedPublicAssetId, ValidatedPublicAssetPatchObject}
+import com.linagora.tmail.james.jmap.publicAsset.{ImageContentType, PublicAssetBlobIdNotFoundException, PublicAssetCreationFailure, PublicAssetCreationId, PublicAssetCreationParseException, PublicAssetCreationRequest, PublicAssetCreationResponse, PublicAssetCreationResult, PublicAssetCreationResults, PublicAssetCreationSuccess, PublicAssetDeletionFailure, PublicAssetDeletionResult, PublicAssetDeletionResults, PublicAssetDeletionSuccess, PublicAssetException, PublicAssetId, PublicAssetInvalidBlobIdException, PublicAssetRepository, PublicAssetSetCreationRequest, PublicAssetSetRequest, PublicAssetSetResponse, PublicAssetSetService, PublicAssetStorage, PublicAssetUpdateFailure, PublicAssetUpdateResult, PublicAssetUpdateResults, PublicAssetUpdateSuccess, UnparsedPublicAssetId, ValidatedPublicAssetPatchObject}
 import eu.timepit.refined.auto._
 import jakarta.inject.Inject
 import org.apache.james.jmap.api.model.IdentityId
@@ -31,7 +31,7 @@ import org.apache.james.jmap.core.CapabilityIdentifier.{CapabilityIdentifier, JM
 import org.apache.james.jmap.core.Invocation.{Arguments, MethodName}
 import org.apache.james.jmap.core.SetError.SetErrorDescription
 import org.apache.james.jmap.core.{ClientId, Id, Invocation, JmapRfc8621Configuration, Properties, ServerId, SessionTranslator, SetError, UuidState}
-import org.apache.james.jmap.method.{InvocationWithContext, MethodRequiringAccountId}
+import org.apache.james.jmap.method.{InvocationWithContext, MethodRequiringAccountId, PostCreateTargets, SetTargetResolver}
 import org.apache.james.jmap.routes.{Blob, BlobNotFoundException, BlobResolvers, ProcessingContext, SessionSupplier}
 import org.apache.james.mailbox.MailboxSession
 import org.apache.james.metrics.api.MetricFactory
@@ -51,16 +51,19 @@ class PublicAssetSetMethod @Inject()(val createPerformer: PublicAssetSetCreatePe
                                      val metricFactory: MetricFactory,
                                      val sessionTranslator: SessionTranslator,
                                      val sessionSupplier: SessionSupplier,
-                                     val configuration: JmapRfc8621Configuration) extends MethodRequiringAccountId[PublicAssetSetRequest] {
+                                     val configuration: JmapRfc8621Configuration) extends MethodRequiringAccountId[PublicAssetSetRequest] with PostCreateTargets {
 
   override val methodName: Invocation.MethodName = MethodName("PublicAsset/set")
   override val requiredCapabilities: Set[CapabilityIdentifier] = Set(JMAP_CORE, LINAGORA_PUBLIC_ASSETS)
 
   override def doProcess(capabilities: Set[CapabilityIdentifier], invocation: InvocationWithContext, mailboxSession: MailboxSession, request: PublicAssetSetRequest): Publisher[InvocationWithContext] =
     for {
+      _ <- PublicAssetTargets.conflictingUpdateTargets(request, invocation.processingContext)
+        .fold(error => SMono.error[Unit](error), _ => SMono.just(()))
       creationResults <- createPerformer.createPublicAssets(mailboxSession, request)
-      updateResults <- updatePerformer.updatePublicAssets(mailboxSession, request)
-      deletionResults <- destroyPerformer.deletePublicAssets(mailboxSession, request)
+      contextAfterCreate = recordCreationIdInProcessingContext(creationResults, invocation.processingContext)
+      updateResults <- updatePerformer.updatePublicAssets(mailboxSession, request, contextAfterCreate)
+      deletionResults <- destroyPerformer.deletePublicAssets(mailboxSession, request, contextAfterCreate)
     } yield {
       InvocationWithContext(
         invocation = Invocation(
@@ -77,7 +80,7 @@ class PublicAssetSetMethod @Inject()(val createPerformer: PublicAssetSetCreatePe
               destroyed = Some(deletionResults.destroyed).filter(_.nonEmpty),
               notDestroyed = Some(deletionResults.retrieveErrors).filter(_.nonEmpty))).as[JsObject]),
           methodCallId = invocation.invocation.methodCallId),
-        processingContext = recordCreationIdInProcessingContext(creationResults, invocation.processingContext))
+        processingContext = contextAfterCreate)
     }
 
   override def getRequest(mailboxSession: MailboxSession, invocation: Invocation): Either[Exception, PublicAssetSetRequest] =
@@ -177,8 +180,8 @@ class PublicAssetSetCreatePerformer @Inject()(val publicAssetRepository: PublicA
 class PublicAssetSetUpdatePerformer @Inject()(val publicAssetRepository: PublicAssetRepository,
                                               val publicAssetSetService: PublicAssetSetService) {
 
-  def updatePublicAssets(mailboxSession: MailboxSession, request: PublicAssetSetRequest): SMono[PublicAssetUpdateResults] =
-    tryGetValidateUpdateRequest(request)
+  def updatePublicAssets(mailboxSession: MailboxSession, request: PublicAssetSetRequest, processingContext: ProcessingContext): SMono[PublicAssetUpdateResults] =
+    tryGetValidateUpdateRequest(request, processingContext)
       .flatMap({
         case Left(updateFailure) => SMono.just(updateFailure)
         case Right((publicAssetId, validatedPath)) => updatePublicAsset(publicAssetId, validatedPath, mailboxSession)
@@ -207,33 +210,38 @@ class PublicAssetSetUpdatePerformer @Inject()(val publicAssetRepository: PublicA
       .`then`(SMono.just[PublicAssetUpdateResult](PublicAssetUpdateSuccess(publicAssetId)))
       .onErrorResume(e => SMono.just(PublicAssetUpdateFailure(UnparsedPublicAssetId(publicAssetId.value.toString), e)))
 
-  private def tryGetValidateUpdateRequest(request: PublicAssetSetRequest): SFlux[Either[PublicAssetUpdateFailure, (PublicAssetId, ValidatedPublicAssetPatchObject)]] =
-    SFlux.fromIterable(request.update.getOrElse(Map.empty))
-      .map({
-        case (unparsedPublicAssetId: UnparsedPublicAssetId, patch: PublicAssetPatchObject) =>
-          (for {
-            publicAssetId <- unparsedPublicAssetId.tryAsPublicAssetId
-            validatedPath <- patch.validate
-          } yield (publicAssetId, validatedPath))
-            .left.map(e => PublicAssetUpdateFailure(unparsedPublicAssetId, e))
-      })
+  private def tryGetValidateUpdateRequest(request: PublicAssetSetRequest, processingContext: ProcessingContext): SFlux[Either[PublicAssetUpdateFailure, (PublicAssetId, ValidatedPublicAssetPatchObject)]] =
+    SFlux.fromIterable(SetTargetResolver.updates(request.update.getOrElse(Map.empty).toSeq, PublicAssetTargets.keys, processingContext))
+      .map(target =>
+        (for {
+          patch <- target.resolution.map(_._2)
+          publicAssetId <- target.errorKey.tryAsPublicAssetId
+          validatedPath <- patch.validate
+        } yield (publicAssetId, validatedPath))
+          .left.map(e => PublicAssetUpdateFailure(target.errorKey, e)))
 }
 
 class PublicAssetSetDestroyPerformer @Inject()(val publicAssetRepository: PublicAssetRepository) {
 
-  def deletePublicAssets(mailboxSession: MailboxSession, request: PublicAssetSetRequest): SMono[PublicAssetDeletionResults] =
-    SFlux.fromIterable(request.destroy.getOrElse(Seq()))
-      .flatMap(unparsedId => deletePublicAsset(unparsedId, mailboxSession)
-        .onErrorRecover(e => PublicAssetDeletionFailure(unparsedId, e)),
-        maxConcurrency = ReactorUtils.DEFAULT_CONCURRENCY)
-      .collectSeq()
+  def deletePublicAssets(mailboxSession: MailboxSession, request: PublicAssetSetRequest, processingContext: ProcessingContext): SMono[PublicAssetDeletionResults] =
+    SetTargetResolver.destroyEach(request.destroy.getOrElse(Seq()), PublicAssetTargets.keys, processingContext, ReactorUtils.DEFAULT_CONCURRENCY)(
+        deletePublicAsset(_, mailboxSession), (unparsedId, e) => PublicAssetDeletionFailure(unparsedId, e))
       .map(PublicAssetDeletionResults)
 
   private def deletePublicAsset(unparsedId: UnparsedPublicAssetId, mailboxSession: MailboxSession): SMono[PublicAssetDeletionResult] =
-    unparsedId.tryAsPublicAssetId match {
-      case Left(argumentException) => SMono.just(PublicAssetDeletionFailure(unparsedId, argumentException))
-      case Right(publicAssetId) => SMono.fromPublisher(publicAssetRepository.remove(mailboxSession.getUser, publicAssetId))
-        .`then`(SMono.just[PublicAssetDeletionResult](PublicAssetDeletionSuccess(publicAssetId)))
-        .onErrorResume(e => SMono.just(PublicAssetDeletionFailure(unparsedId, e)))
-    }
+    unparsedId.tryAsPublicAssetId
+      .fold(e => SMono.error(e), publicAssetId => SMono.fromPublisher(publicAssetRepository.remove(mailboxSession.getUser, publicAssetId))
+        .`then`(SMono.just[PublicAssetDeletionResult](PublicAssetDeletionSuccess(publicAssetId))))
+}
+
+private[method] object PublicAssetTargets {
+  val keys: SetTargetResolver.TargetKeys[UnparsedPublicAssetId] =
+    SetTargetResolver.TargetKeys("public asset", _.id, serverId => UnparsedPublicAssetId(serverId.value.value))
+
+  def conflictingUpdateTargets(request: PublicAssetSetRequest, context: ProcessingContext): Either[IllegalArgumentException, Unit] =
+    SetTargetResolver.conflictingUpdateTargets(
+      targets = request.update.toSeq.flatMap(_.keys),
+      localCreationIds = request.create.toSeq.flatMap(_.keys).map(id => ClientId(id.id)).toSet,
+      keys = keys,
+      context = context)
 }

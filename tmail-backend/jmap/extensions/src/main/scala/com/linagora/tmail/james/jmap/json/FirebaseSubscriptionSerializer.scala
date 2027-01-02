@@ -18,7 +18,7 @@
 
 package com.linagora.tmail.james.jmap.json
 
-import com.linagora.tmail.james.jmap.json.ValueCodecs.{valueFormat, valueReads, valueWrites}
+import com.linagora.tmail.james.jmap.json.ValueCodecs.{valueReads, valueWrites}
 import com.linagora.tmail.james.jmap.method.{ApiKey, AppId, AuthDomain, DatabaseUrl, FirebaseCapabilityProperties, MessagingSenderId, ProjectId, StorageBucket, VapidPublicKey}
 import com.linagora.tmail.james.jmap.model.{DeviceClientId, FirebaseSubscription, FirebaseSubscriptionCreation, FirebaseSubscriptionCreationId, FirebaseSubscriptionCreationParseException, FirebaseSubscriptionCreationRequest, FirebaseSubscriptionCreationResponse, FirebaseSubscriptionExpiredTime, FirebaseSubscriptionGetRequest, FirebaseSubscriptionGetResponse, FirebaseSubscriptionId, FirebaseSubscriptionIds, FirebaseSubscriptionPatchObject, FirebaseSubscriptionSetRequest, FirebaseSubscriptionSetResponse, FirebaseSubscriptionUpdateResponse, FirebaseToken, UnparsedFirebaseSubscriptionId}
 import eu.timepit.refined.collection.NonEmpty
@@ -45,7 +45,7 @@ object FirebaseSubscriptionSerializer {
 }
 
 class FirebaseSubscriptionSerializer @Inject()(typeStateFactory: TypeStateFactory) {
-  private implicit val unparsedFirebaseSubscriptionIdReads: Reads[UnparsedFirebaseSubscriptionId] = valueReads[UnparsedFirebaseSubscriptionId]
+  private implicit val unparsedFirebaseSubscriptionIdFormat: Format[UnparsedFirebaseSubscriptionId] = UnparsedFirebaseSubscriptionId.format
 
   private implicit val deviceClientIdFormat: Format[DeviceClientId] = Json.valueFormat[DeviceClientId]
   private implicit val firebaseDeviceTokenFormat: Format[FirebaseToken] = Json.valueFormat[FirebaseToken]
@@ -72,14 +72,13 @@ class FirebaseSubscriptionSerializer @Inject()(typeStateFactory: TypeStateFactor
 
   private implicit val mapUpdateRequestBySubscriptionCreationId: Reads[Map[UnparsedFirebaseSubscriptionId, FirebaseSubscriptionPatchObject]] =
     accumulatingMapReads[UnparsedFirebaseSubscriptionId, FirebaseSubscriptionPatchObject] { string =>
-      unparsedFirebaseSubscriptionIdReads.reads(JsString(string))}
+      unparsedFirebaseSubscriptionIdFormat.reads(JsString(string))}
 
   private implicit val firebaseSubscriptionUpdateResponseWrites :Writes[FirebaseSubscriptionUpdateResponse] = Json.writes[FirebaseSubscriptionUpdateResponse]
 
   private implicit val subscriptionMapUpdateResponseWrites: Writes[Map[FirebaseSubscriptionId, FirebaseSubscriptionUpdateResponse]] =
     mapWrites[FirebaseSubscriptionId, FirebaseSubscriptionUpdateResponse](_.serialize, firebaseSubscriptionUpdateResponseWrites)
 
-  private implicit val idFormat: Format[UnparsedFirebaseSubscriptionId] = valueFormat[UnparsedFirebaseSubscriptionId]
   private implicit val firebaseSubscriptionIdsReads: Reads[FirebaseSubscriptionIds] = valueReads[FirebaseSubscriptionIds]
   private implicit val firebaseSubscriptionGetResponseWrites: Writes[FirebaseSubscriptionGetResponse] = Json.writes[FirebaseSubscriptionGetResponse]
   private implicit val firebaseSubscriptionIdsWrites: Writes[FirebaseSubscriptionIds] = Json.writes[FirebaseSubscriptionIds]

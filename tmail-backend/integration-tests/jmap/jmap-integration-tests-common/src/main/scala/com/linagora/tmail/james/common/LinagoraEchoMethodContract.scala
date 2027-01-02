@@ -105,6 +105,43 @@ trait LinagoraEchoMethodContract {
   }
 
   @Test
+  def echoMethodShouldReturnCreationReferencesUnchanged(): Unit = {
+    val response: String = `given`()
+      .header(ACCEPT.toString, ACCEPT_RFC8621_VERSION_HEADER)
+      .body(
+        """{
+          |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:echo"],
+          |  "createdIds": {"x": "serverId"},
+          |  "methodCalls": [
+          |    ["Linagora/echo", {
+          |      "id": "#x",
+          |      "ids": ["#x"],
+          |      "update": {"#x": {"mailboxId": "#x"}},
+          |      "destroy": ["#x"]
+          |    }, "c1"]
+          |  ]
+          |}""".stripMargin)
+    .when()
+      .post()
+    .`then`
+      .statusCode(SC_OK)
+      .contentType(JSON)
+      .extract()
+      .body()
+      .asString()
+
+    assertThatJson(response)
+      .inPath("methodResponses[0]")
+      .isEqualTo(
+        """["Linagora/echo", {
+          |  "id": "#x",
+          |  "ids": ["#x"],
+          |  "update": {"#x": {"mailboxId": "#x"}},
+          |  "destroy": ["#x"]
+          |}, "c1"]""".stripMargin)
+  }
+
+  @Test
   def echoMethodShouldRespondWithRFC8621VersionAndUnsupportedMethod(): Unit = {
     val request =
       """{

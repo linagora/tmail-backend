@@ -18,10 +18,8 @@
 
 package com.linagora.tmail.james.jmap.json
 
-import com.linagora.tmail.james.jmap.json.ValueCodecs.{valueFormat, valueReads, valueWrites}
+import com.linagora.tmail.james.jmap.json.ValueCodecs.{valueReads, valueWrites}
 import com.linagora.tmail.james.jmap.model._
-import eu.timepit.refined.refineV
-import org.apache.james.jmap.core.Id.IdConstraint
 import org.apache.james.jmap.core.{Properties, SetError}
 import org.apache.james.jmap.json.{accumulatingMapReads, mapWrites}
 import org.apache.james.jmap.mail.UnparsedMailboxId
@@ -31,7 +29,7 @@ import play.api.libs.json._
 
 object FolderFilteringActionSerializer {
 
-  private implicit val idFormat: Format[UnparsedFolderFilteringActionId] = valueFormat[UnparsedFolderFilteringActionId]
+  private implicit val idFormat: Format[UnparsedFolderFilteringActionId] = UnparsedFolderFilteringActionId.format
   private implicit val folderFilteringActionIdsReads: Reads[FolderFilteringActionIds] = valueReads[FolderFilteringActionIds]
   private implicit val folderFilteringActionGetRequestReads: Reads[FolderFilteringActionGetRequest] = Json.reads[FolderFilteringActionGetRequest]
 
@@ -46,9 +44,7 @@ object FolderFilteringActionSerializer {
   }
   private implicit val mapUpdateRequestReads: Reads[Map[UnparsedFolderFilteringActionId, FolderFilteringActionUpdatePatchObject]] =
     accumulatingMapReads[UnparsedFolderFilteringActionId, FolderFilteringActionUpdatePatchObject](
-      string => refineV[IdConstraint](string)
-        .fold(e => JsError(s"FolderFilteringAction Id needs to match id constraints: $e"),
-          id => JsSuccess(UnparsedFolderFilteringActionId(id)))) {
+      string => idFormat.reads(JsString(string))) {
       folderFilteringActionUpdatePatchObjectReads
     }
   private implicit val folderFilteringActionUpdateStatusReads: Reads[FolderFilteringActionUpdateStatus] = Json.valueReads[FolderFilteringActionUpdateStatus]

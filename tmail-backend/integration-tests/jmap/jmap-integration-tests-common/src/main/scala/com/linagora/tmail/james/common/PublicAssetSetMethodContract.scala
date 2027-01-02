@@ -30,8 +30,10 @@ import com.linagora.tmail.james.jmap.{JMAPExtensionConfiguration, PublicAssetTot
 import io.netty.handler.codec.http.HttpHeaderNames.ACCEPT
 import io.restassured.RestAssured.{`given`, requestSpecification}
 import io.restassured.http.ContentType.JSON
+import io.restassured.path.json.JsonPath
 import net.javacrumbs.jsonunit.JsonMatchers
 import net.javacrumbs.jsonunit.assertj.JsonAssertions.assertThatJson
+import net.javacrumbs.jsonunit.core.Option
 import org.apache.http.HttpStatus
 import org.apache.http.HttpStatus.SC_OK
 import org.apache.james.GuiceJamesServer
@@ -1867,7 +1869,7 @@ trait PublicAssetSetMethodContract {
            |    "notDestroyed": {
            |      "$invalidPublicAssetId": {
            |        "type": "invalidArguments",
-           |        "description": "Invalid UUID string: $invalidPublicAssetId"
+           |        "description": "$${json-unit.regex}Unable to resolve public asset reference '$invalidPublicAssetId': .*"
            |      }
            |    }
            |  },
@@ -2214,4 +2216,273 @@ trait PublicAssetSetMethodContract {
       .body("methodResponses[0][1].notFound", is(contains(publicAssetIdA)))
   }
 
+  @Test
+  def updateShouldTargetThePublicAssetCreatedByTheSameCall(): Unit = {
+    val previousId = createPublicAssetId()
+    val identityId = getIdentityIds().head
+    val blobId = uploadAsset().blobId
+
+    val response = postPublicAssetRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:public:assets"],
+         |  "createdIds": {"x": "$previousId"},
+         |  "methodCalls": [
+         |    ["PublicAsset/set", {
+         |      "accountId": "$bobAccountId",
+         |      "create": {"x": {"blobId": "$blobId"}},
+         |      "update": {"#x": {"identityIds/$identityId": true}}
+         |    }, "c1"],
+         |    ["PublicAsset/get", {"accountId": "$bobAccountId", "ids": null}, "c2"]
+         |  ]
+         |}""".stripMargin)
+
+    val createdId = createdPublicAssetId(response)
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].updated")
+      .isEqualTo(s"""{"$createdId": null}""")
+    assertThatJson(response)
+      .withOptions(Option.IGNORING_ARRAY_ORDER, Option.IGNORING_EXTRA_FIELDS)
+      .inPath("methodResponses[1][1].list")
+      .isEqualTo(
+        s"""[
+           |  {"id": "$previousId", "identityIds": {}},
+           |  {"id": "$createdId", "identityIds": {"$identityId": true}}
+           |]""".stripMargin)
+  }
+
+  @Test
+  def destroyShouldTargetThePublicAssetCreatedByTheSameCall(): Unit = {
+    val previousId = createPublicAssetId()
+    val blobId = uploadAsset().blobId
+
+    val response = postPublicAssetRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:public:assets"],
+         |  "createdIds": {"x": "$previousId"},
+         |  "methodCalls": [
+         |    ["PublicAsset/set", {
+         |      "accountId": "$bobAccountId",
+         |      "create": {"x": {"blobId": "$blobId"}},
+         |      "destroy": ["#x"]
+         |    }, "c1"],
+         |    ["PublicAsset/get", {"accountId": "$bobAccountId", "ids": null}, "c2"]
+         |  ]
+         |}""".stripMargin)
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].destroyed")
+      .isEqualTo(s"""["${createdPublicAssetId(response)}"]""")
+    assertThatJson(response)
+      .withOptions(Option.IGNORING_EXTRA_FIELDS)
+      .inPath("methodResponses[1][1].list")
+      .isEqualTo(s"""[{"id": "$previousId", "identityIds": {}}]""")
+  }
+
+  @Test
+  def updateShouldTargetThePreviousPublicAssetWhenTheSameCallCreationFails(): Unit = {
+    val previousId = createPublicAssetId()
+    val identityId = getIdentityIds().head
+
+    val response = postPublicAssetRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:public:assets"],
+         |  "createdIds": {"x": "$previousId"},
+         |  "methodCalls": [
+         |    ["PublicAsset/set", {
+         |      "accountId": "$bobAccountId",
+         |      "create": {"x": {}},
+         |      "update": {"#x": {"identityIds/$identityId": true}}
+         |    }, "c1"],
+         |    ["PublicAsset/get", {"accountId": "$bobAccountId", "ids": null}, "c2"]
+         |  ]
+         |}""".stripMargin)
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].notCreated.x.type")
+      .isEqualTo("invalidArguments")
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].updated")
+      .isEqualTo(s"""{"$previousId": null}""")
+    assertThatJson(response)
+      .withOptions(Option.IGNORING_EXTRA_FIELDS)
+      .inPath("methodResponses[1][1].list")
+      .isEqualTo(s"""[{"id": "$previousId", "identityIds": {"$identityId": true}}]""")
+  }
+
+  @Test
+  def destroyShouldTargetThePreviousPublicAssetWhenTheSameCallCreationFails(): Unit = {
+    val previousId = createPublicAssetId()
+
+    val response = postPublicAssetRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:public:assets"],
+         |  "createdIds": {"x": "$previousId"},
+         |  "methodCalls": [
+         |    ["PublicAsset/set", {
+         |      "accountId": "$bobAccountId",
+         |      "create": {"x": {}},
+         |      "destroy": ["#x"]
+         |    }, "c1"],
+         |    ["PublicAsset/get", {"accountId": "$bobAccountId", "ids": null}, "c2"]
+         |  ]
+         |}""".stripMargin)
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].notCreated.x.type")
+      .isEqualTo("invalidArguments")
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].destroyed")
+      .isEqualTo(s"""["$previousId"]""")
+    assertThatJson(response)
+      .inPath("methodResponses[1][1].list")
+      .isEqualTo("[]")
+  }
+
+  @Test
+  def updateShouldRejectSeveralKeysTargetingTheSamePublicAsset(): Unit = {
+    val previousId = createPublicAssetId()
+    val identityId = getIdentityIds().head
+    val blobId = uploadAsset().blobId
+
+    val response = postPublicAssetRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:public:assets"],
+         |  "createdIds": {"x": "$previousId"},
+         |  "methodCalls": [
+         |    ["PublicAsset/set", {
+         |      "accountId": "$bobAccountId",
+         |      "create": {"y": {"blobId": "$blobId"}},
+         |      "update": {
+         |        "#x": {"identityIds/$identityId": true},
+         |        "$previousId": {"identityIds": {}}
+         |      }
+         |    }, "c1"],
+         |    ["PublicAsset/get", {"accountId": "$bobAccountId", "ids": null}, "c2"]
+         |  ]
+         |}""".stripMargin)
+
+    assertThatJson(response)
+      .inPath("methodResponses[0]")
+      .isEqualTo(
+        s"""["error", {
+           |  "type": "invalidArguments",
+           |  "description": "Multiple update keys resolve to the same public asset: '#x', '$previousId'"
+           |}, "c1"]""".stripMargin)
+    assertThatJson(response)
+      .withOptions(Option.IGNORING_EXTRA_FIELDS)
+      .inPath("methodResponses[1][1].list")
+      .isEqualTo(s"""[{"id": "$previousId", "identityIds": {}}]""")
+  }
+
+  @Test
+  def setShouldReportTargetsWithAnUnknownCreationId(): Unit = {
+    val response = postPublicAssetRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:public:assets"],
+         |  "methodCalls": [
+         |    ["PublicAsset/set", {
+         |      "accountId": "$bobAccountId",
+         |      "update": {"#unknown1": {"identityIds": {}}},
+         |      "destroy": ["#unknown2"]
+         |    }, "c1"]
+         |  ]
+         |}""".stripMargin)
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1]")
+      .isEqualTo(
+        s"""{
+           |  "accountId": "$bobAccountId",
+           |  "oldState": "$${json-unit.ignore}",
+           |  "newState": "$${json-unit.ignore}",
+           |  "notUpdated": {
+           |    "#unknown1": {
+           |      "type": "invalidArguments",
+           |      "description": "$${json-unit.regex}Unable to resolve public asset reference '#unknown1': .*"
+           |    }
+           |  },
+           |  "notDestroyed": {
+           |    "#unknown2": {
+           |      "type": "invalidArguments",
+           |      "description": "$${json-unit.regex}Unable to resolve public asset reference '#unknown2': .*"
+           |    }
+           |  }
+           |}""".stripMargin)
+  }
+
+  @Test
+  def createdIdsShouldLetTheNextRequestGetTheCreatedPublicAsset(): Unit = {
+    val blobId = uploadAsset().blobId
+
+    val createResponse = postPublicAssetRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:public:assets"],
+         |  "createdIds": {},
+         |  "methodCalls": [
+         |    ["PublicAsset/set", {
+         |      "accountId": "$bobAccountId",
+         |      "create": {"x": {"blobId": "$blobId"}}
+         |    }, "c1"]
+         |  ]
+         |}""".stripMargin)
+    val createdId = createdPublicAssetId(createResponse)
+    assertThatJson(createResponse)
+      .inPath("createdIds")
+      .isEqualTo(s"""{"x": "$createdId"}""")
+
+    val getResponse = postPublicAssetRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:public:assets"],
+         |  "createdIds": {"x": "$createdId"},
+         |  "methodCalls": [
+         |    ["PublicAsset/get", {"accountId": "$bobAccountId", "ids": ["#x"]}, "c1"]
+         |  ]
+         |}""".stripMargin)
+    assertThatJson(getResponse)
+      .withOptions(Option.IGNORING_EXTRA_FIELDS)
+      .inPath("methodResponses[0][1].list")
+      .isEqualTo(s"""[{"id": "$createdId", "identityIds": {}}]""")
+  }
+
+  @Test
+  def setShouldAcceptAReferenceToACreationIdOfMaximalLength(): Unit = {
+    val previousId = createPublicAssetId()
+    val identityId = getIdentityIds().head
+    val longestCreationId = "x".repeat(255)
+
+    val response = postPublicAssetRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:public:assets"],
+         |  "createdIds": {"$longestCreationId": "$previousId"},
+         |  "methodCalls": [
+         |    ["PublicAsset/set", {
+         |      "accountId": "$bobAccountId",
+         |      "update": {"#$longestCreationId": {"identityIds/$identityId": true}},
+         |      "destroy": ["#$longestCreationId"]
+         |    }, "c1"]
+         |  ]
+         |}""".stripMargin)
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].updated")
+      .isEqualTo(s"""{"$previousId": null}""")
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].destroyed")
+      .isEqualTo(s"""["$previousId"]""")
+  }
+
+  private def postPublicAssetRequest(request: String): String =
+    `given`()
+      .body(request)
+    .when()
+      .post()
+    .`then`
+      .statusCode(SC_OK)
+      .contentType(JSON)
+      .extract()
+      .body()
+      .asString()
+
+  private def createdPublicAssetId(response: String): String =
+    JsonPath.from(response).getString("methodResponses[0][1].created.x.id")
 }

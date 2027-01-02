@@ -24,14 +24,15 @@ import java.util.concurrent.atomic.AtomicReference
 
 import com.google.common.hash.Hashing
 import com.linagora.tmail.encrypted.KeyId
-import com.linagora.tmail.james.common.LinagoraKeystoreSetMethodContract.{PGP_KEY, PGP_KEY_ARMORED, PGP_KEY_ID}
+import com.linagora.tmail.james.common.LinagoraKeystoreSetMethodContract.{OTHER_PGP_KEY_ARMORED, PGP_KEY, PGP_KEY_ARMORED, PGP_KEY_ID}
 import com.linagora.tmail.james.common.probe.JmapGuiceKeystoreManagerProbe
 import io.netty.handler.codec.http.HttpHeaderNames.ACCEPT
 import io.restassured.RestAssured.{`given`, requestSpecification}
 import io.restassured.http.ContentType.JSON
 import io.restassured.http.Header
+import io.restassured.path.json.JsonPath
 import net.javacrumbs.jsonunit.assertj.JsonAssertions.assertThatJson
-import net.javacrumbs.jsonunit.core.Option.IGNORING_ARRAY_ORDER
+import net.javacrumbs.jsonunit.core.Option.{IGNORING_ARRAY_ORDER, IGNORING_EXTRA_FIELDS}
 import org.apache.http.HttpStatus
 import org.apache.http.HttpStatus.SC_OK
 import org.apache.james.GuiceJamesServer
@@ -60,6 +61,11 @@ object LinagoraKeystoreSetMethodContract {
     .readAllBytes()
 
   private val PGP_KEY_ARMORED: String = new String(PGP_KEY, StandardCharsets.UTF_8)
+    .replace("\n", "\\n")
+
+  private val OTHER_PGP_KEY_ARMORED: String = new String(ClassLoader.getSystemClassLoader
+    .getResourceAsStream("gpg2.pub")
+    .readAllBytes(), StandardCharsets.UTF_8)
     .replace("\n", "\\n")
 
   private val PGP_KEY_ID: String = "3BA423385C8C80D453D7E6F95BF4E866E9CC6FA2"
@@ -888,4 +894,167 @@ trait LinagoraKeystoreSetMethodContract {
            |	"c1"
            |]""".stripMargin)
   }
+
+  @Test
+  def destroyShouldTargetTheKeyCreatedByTheSameCall(): Unit = {
+    val previousId = createPreviousKey()
+
+    val response = postKeystoreRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:pgp"],
+         |  "createdIds": {"x": "$previousId"},
+         |  "methodCalls": [
+         |    ["Keystore/set", {
+         |      "accountId": "$bobAccountId",
+         |      "create": {"x": {"key": "$OTHER_PGP_KEY_ARMORED"}},
+         |      "destroy": ["#x"]
+         |    }, "c1"],
+         |    ["Keystore/get", {"accountId": "$bobAccountId", "ids": null}, "c2"]
+         |  ]
+         |}""".stripMargin)
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].destroyed")
+      .isEqualTo(s"""["${createdKeyId(response)}"]""")
+    assertThatJson(response)
+      .withOptions(IGNORING_EXTRA_FIELDS)
+      .inPath("methodResponses[1][1].list")
+      .isEqualTo(s"""[{"id": "$previousId"}]""")
+  }
+
+  @Test
+  def destroyShouldTargetThePreviousKeyWhenTheSameCallCreationFails(): Unit = {
+    val previousId = createPreviousKey()
+
+    val response = postKeystoreRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:pgp"],
+         |  "createdIds": {"x": "$previousId"},
+         |  "methodCalls": [
+         |    ["Keystore/set", {
+         |      "accountId": "$bobAccountId",
+         |      "create": {"x": {}},
+         |      "destroy": ["#x"]
+         |    }, "c1"],
+         |    ["Keystore/get", {"accountId": "$bobAccountId", "ids": null}, "c2"]
+         |  ]
+         |}""".stripMargin)
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].notCreated.x.type")
+      .isEqualTo("invalidArguments")
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].destroyed")
+      .isEqualTo(s"""["$previousId"]""")
+    assertThatJson(response)
+      .inPath("methodResponses[1][1].list")
+      .isEqualTo("[]")
+  }
+
+  @Test
+  def destroyShouldReportTargetsWithAnUnknownCreationId(): Unit = {
+    val response = postKeystoreRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:pgp"],
+         |  "methodCalls": [
+         |    ["Keystore/set", {
+         |      "accountId": "$bobAccountId",
+         |      "destroy": ["#unknown"]
+         |    }, "c1"]
+         |  ]
+         |}""".stripMargin)
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1]")
+      .isEqualTo(
+        s"""{
+           |  "accountId": "$bobAccountId",
+           |  "notDestroyed": {
+           |    "#unknown": {
+           |      "type": "invalidArguments",
+           |      "description": "$${json-unit.regex}Unable to resolve key reference '#unknown': .*"
+           |    }
+           |  }
+           |}""".stripMargin)
+  }
+
+  @Test
+  def createdIdsShouldLetTheNextRequestGetTheCreatedKey(): Unit = {
+    val createResponse = postKeystoreRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:pgp"],
+         |  "createdIds": {},
+         |  "methodCalls": [
+         |    ["Keystore/set", {
+         |      "accountId": "$bobAccountId",
+         |      "create": {"x": {"key": "$OTHER_PGP_KEY_ARMORED"}}
+         |    }, "c1"]
+         |  ]
+         |}""".stripMargin)
+    val createdId = createdKeyId(createResponse)
+    assertThatJson(createResponse)
+      .inPath("createdIds")
+      .isEqualTo(s"""{"x": "$createdId"}""")
+
+    val getResponse = postKeystoreRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:pgp"],
+         |  "createdIds": {"x": "$createdId"},
+         |  "methodCalls": [
+         |    ["Keystore/get", {"accountId": "$bobAccountId", "ids": ["#x"]}, "c1"]
+         |  ]
+         |}""".stripMargin)
+    assertThatJson(getResponse)
+      .withOptions(IGNORING_EXTRA_FIELDS)
+      .inPath("methodResponses[0][1].list")
+      .isEqualTo(s"""[{"id": "$createdId"}]""")
+  }
+
+  @Test
+  def destroyShouldAcceptAReferenceToACreationIdOfMaximalLength(): Unit = {
+    val previousId = createPreviousKey()
+    val longestCreationId = "x".repeat(255)
+
+    val response = postKeystoreRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:pgp"],
+         |  "createdIds": {"$longestCreationId": "$previousId"},
+         |  "methodCalls": [
+         |    ["Keystore/set", {
+         |      "accountId": "$bobAccountId",
+         |      "destroy": ["#$longestCreationId"]
+         |    }, "c1"]
+         |  ]
+         |}""".stripMargin)
+
+    assertThatJson(response)
+      .inPath("methodResponses[0][1].destroyed")
+      .isEqualTo(s"""["$previousId"]""")
+  }
+
+  private def createPreviousKey(): String =
+    createdKeyId(postKeystoreRequest(
+      s"""{
+         |  "using": ["urn:ietf:params:jmap:core", "com:linagora:params:jmap:pgp"],
+         |  "methodCalls": [
+         |    ["Keystore/set", {"accountId": "$bobAccountId", "create": {"x": {"key": "$PGP_KEY_ARMORED"}}}, "c1"]
+         |  ]
+         |}""".stripMargin))
+
+  private def postKeystoreRequest(request: String): String =
+    `given`()
+      .header(ACCEPT.toString, ACCEPT_RFC8621_VERSION_HEADER)
+      .body(request)
+    .when()
+      .post()
+    .`then`
+      .log().ifValidationFails()
+      .statusCode(SC_OK)
+      .contentType(JSON)
+      .extract()
+      .body()
+      .asString()
+
+  private def createdKeyId(response: String): String =
+    JsonPath.from(response).getString("methodResponses[0][1].created.x.id")
 }
