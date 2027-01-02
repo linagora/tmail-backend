@@ -24,16 +24,22 @@ import com.google.inject.AbstractModule;
 import com.google.inject.Scopes;
 import com.google.inject.multibindings.Multibinder;
 import com.linagora.tmail.james.jmap.saas.SaaSCapabilitiesModule;
+import com.linagora.tmail.saas.api.DomainMigrationProxyRepository;
 import com.linagora.tmail.saas.api.SaaSAccountRepository;
 import com.linagora.tmail.saas.api.SaaSAccountUsernameChangeTaskStep;
+import com.linagora.tmail.saas.api.memory.MemoryDomainMigrationProxyRepository;
 import com.linagora.tmail.saas.api.memory.MemorySaaSAccountRepository;
+import com.linagora.tmail.webadmin.migrationproxy.DomainMigrationProxyRoutesModule;
 
 public class MemorySaaSModule extends AbstractModule {
     @Override
     protected void configure() {
         install(new SaaSCapabilitiesModule());
+        install(new DomainMigrationProxyRoutesModule());
 
         bind(SaaSAccountRepository.class).to(MemorySaaSAccountRepository.class)
+            .in(Scopes.SINGLETON);
+        bind(DomainMigrationProxyRepository.class).to(MemoryDomainMigrationProxyRepository.class)
             .in(Scopes.SINGLETON);
 
         Multibinder.newSetBinder(binder(), UsernameChangeTaskStep.class)

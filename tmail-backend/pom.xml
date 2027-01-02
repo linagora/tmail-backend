@@ -103,6 +103,7 @@
         <module>webadmin/webadmin-mailing-list</module>
         <module>webadmin/webadmin-domain-signature-templates</module>
         <module>webadmin/webadmin-dkim</module>
+        <module>webadmin/webadmin-migration-proxy</module>
         <module>webadmin/webadmin-tmail-tasks</module>
         <module>healthcheck</module>
 
@@ -366,6 +367,11 @@
             <dependency>
                 <groupId>${project.groupId}</groupId>
                 <artifactId>webadmin-dkim</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>${project.groupId}</groupId>
+                <artifactId>webadmin-migration-proxy</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

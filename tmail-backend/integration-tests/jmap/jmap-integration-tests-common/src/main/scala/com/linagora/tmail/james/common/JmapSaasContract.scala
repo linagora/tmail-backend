@@ -27,7 +27,8 @@ import com.linagora.tmail.rate.limiter.api.model.RateLimitingDefinition
 import com.linagora.tmail.saas.model.SaaSAccount
 import io.restassured.RestAssured.{`given`, requestSpecification}
 import io.restassured.http.ContentType.JSON
-import org.apache.http.HttpStatus.SC_OK
+import io.restassured.specification.RequestSpecification
+import org.apache.http.HttpStatus.{SC_NOT_FOUND, SC_NO_CONTENT, SC_OK}
 import org.apache.james.GuiceJamesServer
 import org.apache.james.core.quota.QuotaSizeLimit
 import org.apache.james.core.{Domain, Username}
@@ -37,7 +38,8 @@ import org.apache.james.jmap.rfc8621.contract.Fixture.{authScheme, baseRequestSp
 import org.apache.james.jmap.rfc8621.contract.tags.CategoryTags
 import org.apache.james.mailbox.model.{MailboxPath, QuotaRoot}
 import org.apache.james.modules.{MailboxProbeImpl, QuotaProbesImpl}
-import org.apache.james.utils.DataProbeImpl
+import org.apache.james.utils.{DataProbeImpl, WebAdminGuiceProbe}
+import org.apache.james.webadmin.WebAdminUtils
 import org.assertj.core.api.Assertions.assertThat
 import org.hamcrest.Matchers.{equalTo, hasKey, not}
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -94,6 +96,10 @@ trait JmapSaasContract {
          |    "mailDnsConfigurationValidated": $mailDnsConfigurationValidated
          |}""".stripMargin,
       DOMAIN_SUBSCRIPTION_ROUTING_KEY)
+
+  private def webAdminSpecification(server: GuiceJamesServer): RequestSpecification =
+    WebAdminUtils.buildRequestSpecification(server.getProbe(classOf[WebAdminGuiceProbe]).getWebAdminPort)
+      .build
 
   @AfterEach
   def tearDown(): Unit = stopJmapServer()
@@ -665,5 +671,65 @@ trait JmapSaasContract {
       DOMAIN_SUBSCRIPTION_ROUTING_KEY)
 
     awaitAtMostTenSeconds.untilAsserted(() => assertThat(server.getProbe(classOf[DomainProbe]).containsDomain(TEST_DOMAIN)).isFalse)
+  }
+
+  @Test
+  @Tag(CategoryTags.BASIC_FEATURE)
+  def migrationProxyShouldBeKeptWhenDomainSubscriptionMessage(): Unit = {
+    val server = setUpJmapServer(saasSupport = true)
+    val webAdmin = webAdminSpecification(server)
+    val migrationProxyPath = s"/domains/${TEST_DOMAIN.asString()}/migration-proxy"
+
+    `given`(webAdmin)
+      .get(migrationProxyPath)
+    .`then`
+      .statusCode(SC_OK)
+      .body("enabled", equalTo(false))
+
+    `given`(webAdmin)
+      .body("""{"enabled": true}""")
+      .put(migrationProxyPath)
+    .`then`
+      .statusCode(SC_NO_CONTENT)
+
+    publishAmqpSettingsMessage(
+      s"""{
+         |    "domain": "${TEST_DOMAIN.asString()}",
+         |    "mailDnsConfigurationValidated": true,
+         |    "isPaying": true,
+         |    "canUpgrade": false,
+         |    "features": {
+         |      "ai": {
+         |        "scribe": true
+         |      }
+         |    }
+         |}""".stripMargin,
+      DOMAIN_SUBSCRIPTION_ROUTING_KEY)
+
+    awaitAtMostTenSeconds.untilAsserted { () =>
+      `given`()
+        .when()
+        .get("/session")
+      .`then`
+        .statusCode(SC_OK)
+        .body("capabilities.'com:linagora:params:saas'.isPaying", equalTo(true))
+    }
+
+    `given`(webAdmin)
+      .get(migrationProxyPath)
+    .`then`
+      .statusCode(SC_OK)
+      .body("enabled", equalTo(true))
+  }
+
+  @Test
+  @Tag(CategoryTags.BASIC_FEATURE)
+  def migrationProxyRoutesShouldNotBeExposedWhenSaaSDisabled(): Unit = {
+    val server = setUpJmapServer()
+
+    `given`(webAdminSpecification(server))
+      .get(s"/domains/${TEST_DOMAIN.asString()}/migration-proxy")
+    .`then`
+      .statusCode(SC_NOT_FOUND)
   }
 }

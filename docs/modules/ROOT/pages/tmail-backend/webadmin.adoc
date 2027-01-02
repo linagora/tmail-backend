@@ -2310,6 +2310,51 @@ Return codes:
 - `400` Invalid domain
 - `404` The domain does not exist
 
+== Domain migration proxy
+
+While a domain migrates to Twake Mail, some of its users are still on the old mail system. The `migration_proxy` flag
+tells which domains are in that state. It is stored in the `domains` table and is off by default.
+
+These routes are only available when the xref:tmail-backend/configure/twake-workplace.adoc#_configuring_software_as_a_service_integration[SaaS module]
+is enabled. SaaS subscription messages do not change the flag of an existing domain.
+
+With the Cassandra and PostgreSQL backends, removing a domain also removes its flag. With the memory backend, turn the
+flag off before removing the domain.
+
+=== Getting the migration proxy flag of a domain
+
+....
+curl -XGET http://ip:port/domains/domain.tld/migration-proxy
+....
+
+Response body:
+
+....
+{
+  "enabled": true
+}
+....
+
+Return codes:
+
+- `200` The flag of the domain
+- `400` Invalid domain
+- `404` The domain does not exist
+
+=== Setting the migration proxy flag of a domain
+
+....
+curl -XPUT http://ip:port/domains/domain.tld/migration-proxy \
+  -H "Content-Type: application/json" \
+  -d '{"enabled": true}'
+....
+
+Return codes:
+
+- `204` The flag was turned on or off
+- `400` Invalid domain, or a body without a valid `enabled`
+- `404` The domain does not exist
+
 == Templates provisioning
 
 Email templates are simply messages stored in a user's `Templates` mailbox. These endpoints allow

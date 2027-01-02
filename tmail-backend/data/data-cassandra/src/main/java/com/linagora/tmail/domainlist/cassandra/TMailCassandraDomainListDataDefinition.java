@@ -49,6 +49,7 @@ public interface TMailCassandraDomainListDataDefinition {
     CqlIdentifier DKIM_SELECTOR = CqlIdentifier.fromCql("dkim_selector");
     CqlIdentifier DKIM_PRIVATE_KEY = CqlIdentifier.fromCql("dkim_private_key");
     CqlIdentifier DKIM_PUBLIC_KEY = CqlIdentifier.fromCql("dkim_public_key");
+    CqlIdentifier MIGRATION_PROXY = CqlIdentifier.fromCql("migration_proxy");
 
     CassandraDataDefinition MODULE = CassandraDataDefinition.table(TABLE_NAME)
         .comment("Holds domains this TMail server is operating on.")
@@ -74,6 +75,7 @@ public interface TMailCassandraDomainListDataDefinition {
             .withColumn(SIGNATURE_HTML_PER_LANGUAGE, DataTypes.frozenMapOf(DataTypes.TEXT, DataTypes.TEXT))
             .withColumn(DKIM_SELECTOR, DataTypes.TEXT)
             .withColumn(DKIM_PRIVATE_KEY, DataTypes.TEXT)
-            .withColumn(DKIM_PUBLIC_KEY, DataTypes.TEXT))
+            .withColumn(DKIM_PUBLIC_KEY, DataTypes.TEXT)
+            .withColumn(MIGRATION_PROXY, DataTypes.BOOLEAN))
         .build();
 }

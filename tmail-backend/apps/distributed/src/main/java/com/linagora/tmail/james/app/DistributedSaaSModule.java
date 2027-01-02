@@ -34,19 +34,25 @@ import com.google.inject.Scopes;
 import com.google.inject.Singleton;
 import com.google.inject.multibindings.Multibinder;
 import com.linagora.tmail.james.jmap.saas.SaaSCapabilitiesModule;
+import com.linagora.tmail.saas.api.DomainMigrationProxyRepository;
 import com.linagora.tmail.saas.api.SaaSAccountRepository;
 import com.linagora.tmail.saas.api.SaaSAccountUsernameChangeTaskStep;
+import com.linagora.tmail.saas.api.cassandra.CassandraDomainMigrationProxyRepository;
 import com.linagora.tmail.saas.api.cassandra.CassandraSaaSAccountRepository;
 import com.linagora.tmail.saas.api.cassandra.CassandraSaaSDataDefinition;
 import com.linagora.tmail.saas.rabbitmq.subscription.SaaSSubscriptionModule;
+import com.linagora.tmail.webadmin.migrationproxy.DomainMigrationProxyRoutesModule;
 
 public class DistributedSaaSModule extends AbstractModule {
     @Override
     protected void configure() {
         install(new SaaSCapabilitiesModule());
         install(new SaaSSubscriptionModule());
+        install(new DomainMigrationProxyRoutesModule());
 
         bind(SaaSAccountRepository.class).to(CassandraSaaSAccountRepository.class)
+            .in(Scopes.SINGLETON);
+        bind(DomainMigrationProxyRepository.class).to(CassandraDomainMigrationProxyRepository.class)
             .in(Scopes.SINGLETON);
 
         Multibinder.newSetBinder(binder(), UsernameChangeTaskStep.class)
